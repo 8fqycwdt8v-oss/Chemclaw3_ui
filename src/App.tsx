@@ -311,7 +311,7 @@ export function AppShell({
         key: 'j',
         mod: true,
         label: 'Write a message',
-        run: () => document.getElementById('composer')?.focus(),
+        run: () => document.getElementById('composer-input')?.focus(),
       },
       {
         key: '?',

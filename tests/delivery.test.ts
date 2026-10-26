@@ -325,7 +325,9 @@ describe('the push lane', () => {
       /run:\s*node scripts\/contract-check\.mjs --pinned-sha\s*$/m.test(s.text),
     );
     const checkoutAt = steps.findIndex((s) =>
-      /repository:\s*8fqycwdt8v-oss\/Chemclaw3\b/.test(s.text),
+      /repository:\s*(?:8fqycwdt8v-oss|\$\{\{\s*github\.repository_owner\s*\}\})\/Chemclaw3\b/.test(
+        s.text,
+      ),
     );
     expect(
       pinAt,

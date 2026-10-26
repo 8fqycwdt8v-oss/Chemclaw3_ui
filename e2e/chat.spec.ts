@@ -63,6 +63,19 @@ test('stop ends the turn and unlocks the composer', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
 });
 
+test('the "write a message" shortcut puts the caret in the composer', async ({ page }) => {
+  await page.goto('/');
+  const input = page.getByPlaceholder(/Ask about a reaction/);
+  await expect(input).toBeVisible();
+  // Focus must leave the textarea first, or the assertion is satisfied before the shortcut runs.
+  await page.getByRole('heading', { name: 'Chemclaw', level: 1 }).click();
+  await expect(input).not.toBeFocused();
+
+  await page.keyboard.press('ControlOrMeta+j');
+
+  await expect(input).toBeFocused();
+});
+
 test('the trace panel reports its own expanded state', async ({ page }) => {
   await page.goto('/');
   await page.getByPlaceholder(/Ask about a reaction/).fill('What is the pKa of acetic acid?');

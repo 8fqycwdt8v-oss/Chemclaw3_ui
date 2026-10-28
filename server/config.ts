@@ -398,7 +398,7 @@ export const cfg: BffConfig = {
   bindHost: str('BIND_HOST', '0.0.0.0'),
   metricsPort: num('METRICS_PORT', 8082),
   rawMetricsPort: str('METRICS_PORT'),
-  clientDir: str('CLIENT_DIR', new URL('./client', import.meta.url).pathname),
+  clientDir: str('CLIENT_DIR', decodeURIComponent(new URL('./client', import.meta.url).pathname)),
   // The Chemclaw3 service. In compose this is the service name; locally, a uvicorn on :8080.
   apiUrl: str('CHEMCLAW_API_URL', 'http://127.0.0.1:8080'),
   authMode,

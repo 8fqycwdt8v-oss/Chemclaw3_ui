@@ -52,6 +52,9 @@ import {
   type AcceptedStructure,
 } from './StructureInput.tsx';
 
+/** A picture of a structure: uploaded as an image the structure reader can be asked about. */
+const IMAGE_FILE = /\.(png|jpe?g)$/i;
+
 /**
  * What a paste turned out to be, and where it landed: `raw` at `at`. The span matters because
  * SMILES are often infixes of each other, so the write-back and invalidation both check this exact
@@ -538,10 +541,13 @@ export function Composer({ conversationId }: { conversationId: string }): React.
         onProgress: (fraction) =>
           setUpload((u) => (u?.state === 'busy' ? { ...u, progress: fraction } : u)),
       });
-      // rows is 0 for a non-tabular format, so only mention it when there is a table.
+      // rows is 0 for a non-tabular format, so only mention it when there is a table. An image has
+      // no text to read; what it is for is the structure reader, so say how to reach it.
       setUpload({
         state: 'ok',
-        text: `Attached ${summary.name}${summary.rows > 0 ? ` (${summary.rows} rows)` : ''}.`,
+        text: IMAGE_FILE.test(file.name)
+          ? `Attached ${summary.name}. Ask to read the structure in it.`
+          : `Attached ${summary.name}${summary.rows > 0 ? ` (${summary.rows} rows)` : ''}.`,
       });
     } catch (err) {
       if (abort.signal.aborted) {
@@ -740,8 +746,9 @@ export function Composer({ conversationId }: { conversationId: string }): React.
             ref={fileRef}
             type="file"
             className="hidden"
-            // Restrict the picker to the types the service accepts.
-            accept=".csv,.tsv,.txt,.json,.md,.pdf,.docx,.xlsx,text/*,application/pdf"
+            // Restrict the picker to the types the service accepts; PNG and JPEG are pictures of a
+            // structure, which the service keeps as images for the structure reader.
+            accept=".csv,.tsv,.txt,.json,.md,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,text/*,application/pdf,image/png,image/jpeg"
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) void onUpload(file);

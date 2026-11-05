@@ -91,7 +91,7 @@ beforeEach(() => {
     sheetOpen: false,
     tab: 'artefacts',
     focus: {},
-    dismissedThisTurn: false,
+    dismissedThisTurn: {},
     widthPx: PANE_DEFAULT_PX,
     refs: {},
   });
@@ -100,9 +100,12 @@ beforeEach(() => {
     conversations: { [CONVERSATION]: conversation },
     order: [CONVERSATION],
     activeId: CONVERSATION,
-    streaming: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
   });
 });
 
@@ -116,7 +119,7 @@ afterEach(() => {
 
 describe('a new document being drafted', () => {
   it('opens the column on its first frame, by the auto-open rule, and never the sheet', () => {
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted(CONVERSATION);
     draftArrived(SID, draft());
     expect(useExhibitPane.getState().open).toBe(true);
     expect(useExhibitPane.getState().sheetOpen).toBe(false);
@@ -124,8 +127,8 @@ describe('a new document being drafted', () => {
   });
 
   it('does not reopen a pane the reader closed this turn', () => {
-    useExhibitPane.getState().turnStarted();
-    useExhibitPane.getState().close();
+    useExhibitPane.getState().turnStarted(CONVERSATION);
+    useExhibitPane.getState().close(CONVERSATION);
     draftArrived(SID, draft());
     expect(useExhibitPane.getState().open).toBe(false);
     // It is still held: the reader can open the pane on it.
@@ -158,7 +161,7 @@ describe('a new document being drafted', () => {
   it('is shown in the pane as a draft, growing, before the session has any artefact', async () => {
     const stub = stubFetch(() => json(200, { enabled: true, exhibits: [] }));
     restore = stub.restore;
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted(CONVERSATION);
     act(() => draftArrived(SID, draft()));
     render(<RightColumn conversationId={CONVERSATION} />);
 
@@ -191,7 +194,7 @@ describe('replacement and discard', () => {
       queryKey: keys.exhibits(SID),
       queryFn: async () => (await fetch('/x')).json(),
     });
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted(CONVERSATION);
     draftArrived(SID, draft());
 
     listed = [{ ...VIEW, exhibit_id: NEW_XID, kind: 'document' }];

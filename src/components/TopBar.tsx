@@ -60,8 +60,14 @@ export function TopBar({
 }): React.JSX.Element {
   const { auth, refresh, failure } = useAuth();
   const [drawer, setDrawer] = useState(false);
-  const banner = useChatStore((s) => s.banner);
   const activeId = useChatStore((s) => s.activeId);
+  // The conversation on screen's own banner first, then the account's. A background turn's failure
+  // is another conversation's banner and never shows here.
+  const conversationBanner = useChatStore((s) => (s.activeId ? s.banners[s.activeId] : undefined));
+  const accountBanner = useChatStore((s) => s.accountBanner);
+  const banner = conversationBanner ?? accountBanner;
+  /** Whose banner is shown: the target of its reset and dismiss. `null`: the account's. */
+  const bannerOwner = conversationBanner ? activeId : null;
   const offline = useOffline();
 
   /**
@@ -245,11 +251,11 @@ export function TopBar({
               Sign in again
             </Button>
           )}
-          {banner.action === 'reset' && activeId && (
+          {banner.action === 'reset' && bannerOwner && (
             <Button
               variant="outline-destructive"
               size="xs"
-              onClick={() => void resetSession(activeId, auth)}
+              onClick={() => void resetSession(bannerOwner, auth)}
             >
               Start a fresh session
             </Button>
@@ -260,7 +266,7 @@ export function TopBar({
             size="icon-xs"
             aria-label="Dismiss"
             className="tap-target ml-auto"
-            onClick={() => useChatStore.getState().setBanner(null)}
+            onClick={() => useChatStore.getState().setBanner(null, bannerOwner ?? undefined)}
           >
             <X />
           </Button>

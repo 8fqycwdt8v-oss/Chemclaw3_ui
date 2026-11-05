@@ -15,8 +15,9 @@ import type {
   AssistantMessage,
   Banner,
   ChatMessage,
-  ComposerLock,
   Conversation,
+  HeldSend,
+  LiveTurn,
   TraceEntry,
   UserMessage,
 } from './types.ts';
@@ -163,6 +164,21 @@ function migrateV2toV3(state: Partial<PersistedState>): Partial<PersistedState> 
   };
 }
 
+function migrateV3toV4(state: Partial<PersistedState>): Partial<PersistedState> {
+  const conversations: Record<string, Conversation> = {};
+  for (const [id, conversation] of Object.entries(state.conversations ?? {})) {
+    if (!conversation) continue;
+    // Both default to the conversation's own last write: nothing reads as unread after the
+    // upgrade, and the sidebar keeps the order it had.
+    conversations[id] = {
+      ...conversation,
+      lastViewedAt: conversation.lastViewedAt ?? conversation.updatedAt,
+      lastActivityAt: conversation.lastActivityAt ?? conversation.updatedAt,
+    };
+  }
+  return { ...state, conversations };
+}
+
 /**
  * Bring whatever is on disk up to the current shape, as a chain of per-version steps. Unknown or
  * pre-v1 state becomes a clean slate.
@@ -170,6 +186,7 @@ function migrateV2toV3(state: Partial<PersistedState>): Partial<PersistedState> 
  * - v1 -> v2: repairs messages left mid-stream (there is no resume endpoint).
  * - v2 -> v3: adds the durable job feed and notification preference; `sessionOrigin` defaults to
  *   `'local'`.
+ * - v3 -> v4: adds `lastViewedAt` and `lastActivityAt` to every conversation.
  */
 export function migratePersisted(persisted: unknown, version: number): PersistedState {
   // A version from the future is discarded, not migrated: an older bundle (canary or rollback)
@@ -179,6 +196,7 @@ export function migratePersisted(persisted: unknown, version: number): Persisted
   const steps: ((s: Partial<PersistedState>) => Partial<PersistedState>)[] = [];
   if (version < 2) steps.push(migrateV1toV2);
   if (version < 3) steps.push(migrateV2toV3);
+  if (version < 4) steps.push(migrateV3toV4);
 
   const state = persisted as Partial<PersistedState> | undefined;
   if (!state?.conversations || !state.order) return emptyPersistedState();
@@ -201,7 +219,7 @@ export function migratePersisted(persisted: unknown, version: number): Persisted
 }
 
 /** The schema version this build writes, and the ceiling `migratePersisted` refuses above. */
-const CHAT_PERSIST_VERSION = 3;
+const CHAT_PERSIST_VERSION = 4;
 
 const emptyPersistedState = (): PersistedState => ({
   conversations: {},
@@ -279,6 +297,8 @@ export function newConversation(): Conversation {
     title: 'New conversation',
     createdAt: now,
     updatedAt: now,
+    lastActivityAt: now,
+    lastViewedAt: now,
     messages: [],
     contextLost: false,
     // Locally minted until something says otherwise; the server merge and the shared-link
@@ -560,8 +580,32 @@ export interface ChatState {
   conversations: Record<string, Conversation>;
   order: string[];
   activeId: string | null;
-  composerLock: ComposerLock;
-  banner: Banner | null;
+  /**
+   * The turn each conversation is running or following, by conversation id. Not persisted:
+   * `partialize` turns a streaming message into an interrupted one, which the next boot recovers.
+   * At most one per conversation; the service's per-user cap bounds the total (`turns.ts`).
+   */
+  turns: Record<string, LiveTurn>;
+  /**
+   * Conversations whose budget the service says is spent. Per conversation until a second one hits
+   * it (the service does not say which budget yet), then `accountLock`.
+   */
+  budgetLocked: Record<string, true>;
+  /** The account's budget is spent: no conversation can send. Cleared by a reload. */
+  accountLock: false | 'budget_exhausted';
+  /**
+   * What went wrong in a conversation, shown while it is on screen. Keyed by the conversation the
+   * failure belongs to, so a background turn's error neither appears on another conversation nor
+   * resets the wrong session.
+   */
+  banners: Record<string, Banner>;
+  /** Failures that belong to no conversation (sign-out, a list read). Cleared on navigation. */
+  accountBanner: Banner | null;
+  /**
+   * A message waiting for a free turn slot, per conversation (at most one). See `HeldSend` and
+   * `heldSends.ts`. Not persisted: a reload hands the text back through the draft.
+   */
+  heldSends: Record<string, HeldSend>;
   /** Unsent text per conversation (the composer does not unmount on a conversation switch). */
   drafts: Record<string, string>;
   /**
@@ -606,21 +650,6 @@ export interface ChatState {
   /** Opt-in, and deliberately separate from `Notification.permission` — a browser-level
    *  revocation must read as "blocked", not as "off". */
   notifyOnJobComplete: boolean;
-  streaming: {
-    conversationId: string;
-    messageId: string;
-    abort: AbortController;
-    /**
-     * Stop the turn on the server, then abort the local stream. Aborting alone would leave the turn
-     * running, since the backend detaches on disconnect.
-     */
-    stop: () => void;
-    /**
-     * The same cancellation sent while the document is discarded: only a `keepalive` request
-     * survives navigation. See `src/state/sendMessage.ts`.
-     */
-    abandon: () => void;
-  } | null;
 
   createConversation: () => string;
   selectConversation: (id: string) => void;
@@ -681,11 +710,32 @@ export interface ChatState {
     error: { kind: ApiErrorKind; message: string },
   ) => void;
 
-  setComposerLock: (lock: ComposerLock) => void;
-  setBanner: (banner: Banner | null) => void;
+  /**
+   * Lock a conversation's composer for a spent budget. With `scope: 'account'`, or when a second
+   * conversation hits it and the service did not say, the whole account is locked.
+   */
+  lockBudget: (conversationId: string, scope?: 'session' | 'account') => void;
+  /**
+   * Show or clear a banner. With a conversation id it belongs to that conversation; without, to
+   * the account.
+   */
+  setBanner: (banner: Banner | null, conversationId?: string) => void;
   setDraft: (conversationId: string, text: string) => void;
   setSessionProfile: (conversationId: string, profile: string) => void;
-  setStreaming: (s: ChatState['streaming']) => void;
+  /** Register (or with `null`, clear) the conversation's running turn. */
+  setTurn: (conversationId: string, turn: LiveTurn | null) => void;
+  /** Hold (or with `null`, release) the conversation's message waiting for a slot. */
+  setHeldSend: (conversationId: string, held: HeldSend | null) => void;
+  /**
+   * Take a question and its unfinished answer back out of the transcript (a turn the service
+   * refused for the user cap, which is held and re-sent rather than shown as failed).
+   */
+  discardExchange: (conversationId: string, messageId: string) => void;
+  /**
+   * Record that the person has looked at the conversation. Never moves `updatedAt`, and only ever
+   * forward, so a late call cannot make something unread again.
+   */
+  markViewed: (conversationId: string, at?: number) => void;
   pushJobFinished: (event: JobTerminalEvent, sessionId: string) => void;
   /**
    * Record one `awaiting_answer` frame: add on `state: 'waiting'`, remove on anything else (an
@@ -963,7 +1013,16 @@ function mergeWithStored(name: string, next: PersistedState): PersistedState {
       return { ...winner, dismissed: mine.dismissed || theirs.dismissed };
     },
   ).slice(0, MAX_CHECK_INS);
-  const carried: PersistedState = { ...next, jobFeed, digests, checkIns };
+  // Reading is not content: the later of the two `lastViewedAt` wins whichever copy of the
+  // conversation does, so looking in one tab is not undone by the other tab's older write.
+  const viewed = { ...next.conversations };
+  for (const [id, theirs] of Object.entries(stored.conversations)) {
+    const ours = viewed[id];
+    if (ours && (theirs.lastViewedAt ?? 0) > (ours.lastViewedAt ?? 0)) {
+      viewed[id] = { ...ours, lastViewedAt: theirs.lastViewedAt as number };
+    }
+  }
+  const carried: PersistedState = { ...next, conversations: viewed, jobFeed, digests, checkIns };
 
   const extra = stored.order.filter((id) => {
     if (tombstoned.has(id)) return false;
@@ -974,8 +1033,15 @@ function mergeWithStored(name: string, next: PersistedState): PersistedState {
   });
   if (extra.length === 0) return carried;
 
-  const conversations = { ...next.conversations };
-  for (const id of extra) conversations[id] = stored.conversations[id] as Conversation;
+  const conversations = { ...carried.conversations };
+  for (const id of extra) {
+    const theirs = stored.conversations[id] as Conversation;
+    const mine = viewed[id];
+    conversations[id] =
+      mine && (mine.lastViewedAt ?? 0) > (theirs.lastViewedAt ?? 0)
+        ? { ...theirs, lastViewedAt: mine.lastViewedAt as number }
+        : theirs;
+  }
   return {
     ...carried,
     conversations,
@@ -1043,14 +1109,15 @@ if (typeof window !== 'undefined') {
 }
 
 /**
- * Cancel the running turn when the page is discarded (`pagehide` with `persisted: false`). A
- * disconnect only detaches, so otherwise the turn runs to completion holding an admission permit. A
- * back/forward-cache entry (`persisted: true`) is left alone; a reload is indistinguishable from a
- * close here and is cancelled too. In-app route changes are not affected.
+ * Cancel every running turn when the page is discarded (`pagehide` with `persisted: false`). A
+ * disconnect only detaches, so otherwise each turn runs to completion holding an admission permit.
+ * A back/forward-cache entry (`persisted: true`) is left alone; a reload is indistinguishable from
+ * a close here and is cancelled too (the service defers the stop until the reload has had a chance
+ * to reattach). In-app route changes are not affected.
  */
 function abandonTurnOnUnload(event: PageTransitionEvent): void {
   if (event.persisted) return;
-  useChatStore.getState().streaming?.abandon();
+  for (const turn of Object.values(useChatStore.getState().turns)) turn.abandon();
 }
 
 const chatStorage: PersistStorage<PersistedState> = {
@@ -1143,8 +1210,12 @@ export const useChatStore = create<ChatState>()(
       conversations: {},
       order: [],
       activeId: null,
-      composerLock: false,
-      banner: null,
+      turns: {},
+      budgetLocked: {},
+      accountLock: false,
+      banners: {},
+      accountBanner: null,
+      heldSends: {},
       drafts: {},
       digests: [],
       checkIns: [],
@@ -1157,32 +1228,29 @@ export const useChatStore = create<ChatState>()(
       awaiting: [],
       awaitingRevision: 0,
       notifyOnJobComplete: false,
-      streaming: null,
 
-      // Neither clears `composerLock`: the lock and the `streaming` slot are global (one turn at a
-      // time), and clearing it on a switch would let a second turn orphan the first.
+      // Neither touches `turns`: a turn belongs to its conversation, not to the screen, and keeps
+      // running while another conversation is open.
       createConversation() {
         const conversation = newConversation();
         set((s) => ({
           conversations: { ...s.conversations, [conversation.id]: conversation },
           order: [conversation.id, ...s.order],
           activeId: conversation.id,
-          banner: null,
+          accountBanner: null,
         }));
         return conversation.id;
       },
 
       selectConversation(id) {
         if (!get().conversations[id]) return;
-        set({ activeId: id, banner: null });
+        set({ activeId: id, accountBanner: null });
       },
 
       deleteConversation(id) {
         // Stop a turn belonging to the deleted conversation through `stop()` (server stop, then
         // abort), not `abort()`: a disconnect only detaches, so the turn would keep running.
-        const streaming = get().streaming;
-        const wasStreamingThis = streaming?.conversationId === id;
-        if (wasStreamingThis) streaming?.stop();
+        get().turns[id]?.stop();
 
         // The entity index is keyed by conversation and goes with it.
         useEntityStore.getState().forget(id);
@@ -1196,23 +1264,29 @@ export const useChatStore = create<ChatState>()(
           // Drop the conversation's profile choice too, or the map grows without bound.
           const { [id]: _profile, ...sessionProfiles } = s.sessionProfiles;
           const order = s.order.filter((x) => x !== id);
+          // Everything keyed by the conversation goes with it: the turn it waited on can no longer
+          // report back, and its banner, lock and held message have nobody to show to.
+          const { [id]: _turn, ...turns } = s.turns;
+          const { [id]: _locked, ...budgetLocked } = s.budgetLocked;
+          const { [id]: _banner, ...banners } = s.banners;
+          const { [id]: _held, ...heldSends } = s.heldSends;
           return {
             conversations: rest,
             drafts,
             sessionProfiles,
             order,
             activeId: s.activeId === id ? (order[0] ?? null) : s.activeId,
-            // Unlock the composer: the turn it waited on can no longer report back.
-            ...(wasStreamingThis
-              ? { streaming: null, composerLock: false as const, banner: null }
-              : {}),
+            turns,
+            budgetLocked,
+            banners,
+            heldSends,
           };
         });
       },
 
       clearAll() {
-        // Reset leaves nothing running: stop any in-flight turn on the server first.
-        get().streaming?.stop();
+        // Reset leaves nothing running: stop every in-flight turn on the server first.
+        for (const turn of Object.values(get().turns)) turn.stop();
         // Same reason as `deleteConversation`: every conversation these indexes describe is about
         // to stop existing.
         useEntityStore.getState().clear();
@@ -1238,10 +1312,13 @@ export const useChatStore = create<ChatState>()(
             jobStreamsFailing: [],
             awaiting: [],
             awaitingRevision: 0,
-            composerLock: false,
-            banner: null,
+            turns: {},
+            budgetLocked: {},
+            accountLock: false as const,
+            banners: {},
+            accountBanner: null,
+            heldSends: {},
             jobFeed: [],
-            streaming: null,
           };
         });
       },
@@ -1434,6 +1511,7 @@ export const useChatStore = create<ChatState>()(
                 ...conversation,
                 title: isFirst ? titleFrom(text) : conversation.title,
                 updatedAt: Date.now(),
+                lastActivityAt: Date.now(),
                 messages: [
                   ...conversation.messages,
                   { id, role: 'user' as const, text, at: Date.now() },
@@ -1704,8 +1782,18 @@ export const useChatStore = create<ChatState>()(
         });
       },
 
-      setComposerLock(composerLock) {
-        set({ composerLock });
+      lockBudget(conversationId, scope) {
+        set((s) => {
+          const locked = { ...s.budgetLocked, [conversationId]: true as const };
+          // Two conversations spent, and no word from the service on which budget: it is the
+          // account's. An explicit `session` scope is believed and never promoted.
+          const another = Object.keys(s.budgetLocked).some((id) => id !== conversationId);
+          const account = scope === 'account' || (scope === undefined && another);
+          return {
+            budgetLocked: locked,
+            ...(account ? { accountLock: 'budget_exhausted' as const } : {}),
+          };
+        });
       },
       setDraft(conversationId, text) {
         set((s) => ({ drafts: { ...s.drafts, [conversationId]: text } }));
@@ -1714,11 +1802,75 @@ export const useChatStore = create<ChatState>()(
         set((s) => ({ sessionProfiles: { ...s.sessionProfiles, [conversationId]: profile } }));
       },
 
-      setBanner(banner) {
-        set({ banner });
+      setBanner(banner, conversationId) {
+        set((s) => {
+          if (conversationId === undefined) {
+            return s.accountBanner === banner ? {} : { accountBanner: banner };
+          }
+          if (banner === null) {
+            if (!(conversationId in s.banners)) return {};
+            const { [conversationId]: _gone, ...rest } = s.banners;
+            return { banners: rest };
+          }
+          return { banners: { ...s.banners, [conversationId]: banner } };
+        });
       },
-      setStreaming(streaming) {
-        set({ streaming });
+      setTurn(conversationId, turn) {
+        set((s) => {
+          if (turn === null) {
+            if (!(conversationId in s.turns)) return {};
+            const { [conversationId]: _gone, ...rest } = s.turns;
+            return { turns: rest };
+          }
+          return { turns: { ...s.turns, [conversationId]: turn } };
+        });
+      },
+      setHeldSend(conversationId, held) {
+        set((s) => {
+          if (held === null) {
+            if (!(conversationId in s.heldSends)) return {};
+            const { [conversationId]: _gone, ...rest } = s.heldSends;
+            return { heldSends: rest };
+          }
+          return { heldSends: { ...s.heldSends, [conversationId]: held } };
+        });
+      },
+      discardExchange(conversationId, messageId) {
+        set((s) => {
+          const conversation = s.conversations[conversationId];
+          if (!conversation) return {};
+          const at = conversation.messages.findIndex((m) => m.id === messageId);
+          if (at < 0) return {};
+          // The question sits right before its answer; both go, so a re-send does not duplicate it.
+          const from = conversation.messages[at - 1]?.role === 'user' ? at - 1 : at;
+          const messages = conversation.messages.filter((_, i) => i < from || i > at);
+          return {
+            conversations: {
+              ...s.conversations,
+              [conversationId]: {
+                ...conversation,
+                messages,
+                // A conversation left empty by this is untitled again; the re-send retitles it.
+                title: messages.length === 0 ? 'New conversation' : conversation.title,
+              },
+            },
+          };
+        });
+      },
+      markViewed(conversationId, at = Date.now()) {
+        set((s) => {
+          const conversation = s.conversations[conversationId];
+          if (!conversation) return {};
+          const seen = conversation.lastViewedAt ?? 0;
+          if (at <= seen) return {};
+          // Not `updatedAt`: that is the cross-tab merge's clock for content, not for reading.
+          return {
+            conversations: {
+              ...s.conversations,
+              [conversationId]: { ...conversation, lastViewedAt: at },
+            },
+          };
+        });
       },
       pushJobFinished(event, sessionId) {
         set((s) => {
@@ -2004,6 +2156,11 @@ export const useChatStore = create<ChatState>()(
         const drafts: Record<string, string> = {};
         for (const [id, text] of Object.entries(state.drafts)) {
           if (text && conversations[id]) drafts[id] = text;
+        }
+        // A message still waiting for a slot is not sent by the next boot, but its words come back
+        // in the box rather than vanishing with the page.
+        for (const [id, held] of Object.entries(state.heldSends)) {
+          if (conversations[id] && !drafts[id]) drafts[id] = held.text;
         }
 
         return {

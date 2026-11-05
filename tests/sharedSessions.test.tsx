@@ -9,6 +9,7 @@
  * says whose each question was.
  */
 
+import { anyBanner } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -60,8 +61,8 @@ beforeEach(() => {
     order: [],
     activeId: null,
     drafts: {},
-    banner: null,
-    streaming: null,
+    banners: {},
+    accountBanner: null,
   });
 });
 
@@ -358,7 +359,7 @@ describe('sending into a conversation somebody else owns', () => {
       false,
     );
     expect(useChatStore.getState().conversations[id]?.sessionId).toBe(SID);
-    const banner = useChatStore.getState().banner;
+    const banner = anyBanner();
     expect(banner?.text).toMatch(/no longer have access to this shared conversation/);
     // And no "start a fresh session", which would leave the shared conversation just the same.
     expect(banner?.action).toBeUndefined();
@@ -368,6 +369,6 @@ describe('sending into a conversation somebody else owns', () => {
     restore = stubFetch(() => json(409, { detail: 'a turn is already running' })).restore;
     const id = seed({ owner: OWNER });
     await sendMessage({ conversationId: id, text: 'next', auth });
-    expect(useChatStore.getState().banner?.action).toBe('retry');
+    expect(anyBanner()?.action).toBe('retry');
   });
 });

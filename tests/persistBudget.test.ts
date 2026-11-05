@@ -112,7 +112,7 @@ describe('a payload that will not fit', () => {
     const { useChatStore, flushChatPersistence } = await freshStore();
     // The convergence property. Without it each flush repeats the whole refuse-shed-restringify
     // cycle, which is 37.5 ms of blocked main thread every 750 ms, for ever.
-    const { fake, refusals } = budgeted(12_000);
+    const { fake, refusals } = budgeted(14_000);
     vi.stubGlobal('localStorage', fake);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
@@ -327,14 +327,14 @@ describe('two tabs on one account', () => {
 describe('persisted state from a version this build has never seen', () => {
   it('is discarded rather than passed through into a renderer', async () => {
     // zustand calls `migrate` whenever the version *differs*, newer included, and every step is
-    // guarded `if (version < n)` — so a v4 slice used to be returned unchanged and cast. A canary
+    // guarded `if (version < n)` — so a newer slice used to be returned unchanged and cast. A canary
     // or a rollback produces exactly this, and `useJobNotifications` then does `.filter` on
     // whatever `jobFeed` turned out to be, which throws during the render of the whole shell.
     const { migratePersisted } = await freshStore();
 
     const fromTheFuture = migratePersisted(
       { conversations: {}, order: [], activeId: null, jobFeed: 'not an array' },
-      4,
+      99,
     );
 
     expect(Array.isArray(fromTheFuture.jobFeed)).toBe(true);

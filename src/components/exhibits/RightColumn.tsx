@@ -20,6 +20,7 @@
 import { lazy, Suspense } from 'react';
 import { Shapes } from 'lucide-react';
 import { useExhibitPane } from '../../state/exhibitPane.ts';
+import { useChatStore } from '../../state/chatStore.ts';
 import { createDraftOf, useExhibitDrafts } from '../../state/exhibitDrafts.ts';
 import { EntityRail } from '../EntityRail.tsx';
 import { Button } from '@/components/ui/button';
@@ -102,7 +103,9 @@ export function ExhibitPaneTrigger({
         aria-label={
           open ? `Hide artefacts: ${exhibits.length}` : `Show artefacts: ${exhibits.length}`
         }
-        onClick={() => (open ? useExhibitPane.getState().close() : reveal())}
+        onClick={() =>
+          open ? useExhibitPane.getState().close(useChatStore.getState().activeId) : reveal()
+        }
       >
         <Shapes aria-hidden />
         <span className="text-xs">{exhibits.length}</span>
@@ -115,7 +118,7 @@ export function ExhibitPaneTrigger({
       open={sheetOpen}
       onOpenChange={(next) => {
         if (next) reveal();
-        else useExhibitPane.getState().close();
+        else useExhibitPane.getState().close(useChatStore.getState().activeId);
       }}
     >
       <SheetTrigger asChild>

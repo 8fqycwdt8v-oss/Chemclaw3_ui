@@ -7,6 +7,7 @@
  * offered as a Retry, and the banner carries the reference an operator needs.
  */
 
+import { anyBanner } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -56,11 +57,14 @@ beforeEach(() => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     drafts: {},
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -103,9 +107,8 @@ describe('the llm_auth error code', () => {
     useChatStore.setState({ activeId: cid });
     await sendMessage({ conversationId: cid, text: 'what is the pKa?', auth: devAuth });
 
-    const state = useChatStore.getState();
-    expect(state.banner?.text).toContain(GATEWAY_AUTH_MESSAGE);
-    expect(state.banner?.text).toContain('turn-auth-1');
+    expect(anyBanner()?.text).toContain(GATEWAY_AUTH_MESSAGE);
+    expect(anyBanner()?.text).toContain('turn-auth-1');
 
     render(
       <MemoryRouter>

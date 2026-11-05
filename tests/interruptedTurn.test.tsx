@@ -12,6 +12,7 @@
  * `turn_status` and the 410, and one older than both, which must read exactly as before.
  */
 
+import { anyBanner, anyLock } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { api, type TranscriptMessage } from '../src/api/client.ts';
@@ -79,10 +80,13 @@ beforeEach(() => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -253,8 +257,8 @@ describe('a live turn cut off by a restart', () => {
       status: 'error',
       error: { kind: 'turn_interrupted', message: TURN_INTERRUPTED_TEXT },
     });
-    expect(useChatStore.getState().composerLock).toBe(false);
-    expect(useChatStore.getState().banner?.text).toContain(TURN_INTERRUPTED_TEXT);
+    expect(anyLock()).toBe(false);
+    expect(anyBanner()?.text).toContain(TURN_INTERRUPTED_TEXT);
     // The question is offered back by Retry, not dropped into the draft as well.
     expect(useChatStore.getState().drafts[cid] ?? '').toBe('');
   }, 20_000);
@@ -297,7 +301,7 @@ describe('a live turn cut off by a restart', () => {
       status: 'error',
       error: { kind: 'turn_interrupted' },
     });
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyLock()).toBe(false);
   });
 });
 

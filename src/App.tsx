@@ -3,7 +3,7 @@
  * not-found panel appear inside the normal chrome.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from './auth/AuthContext.tsx';
 import { useChatStore } from './state/chatStore.ts';
@@ -23,6 +23,7 @@ import { RightColumn } from './components/exhibits/RightColumn.tsx';
 // The transcript→messages mapping lives in its own module, tested against real payloads.
 import { transcriptToMessages } from './state/transcript.ts';
 import { resumeInterruptedTurn } from './state/sendMessage.ts';
+import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
 import { useMembers } from './components/MembersPanel.tsx';
 
@@ -56,14 +57,17 @@ function useRemoteTranscript(conversationId: string | undefined, nonce: number):
         remote = await api.getMessages(sessionId, auth);
       } catch (err) {
         if (!cancelled) {
-          useChatStore.getState().setBanner({
-            kind: 'warn',
-            text:
-              err instanceof Error
-                ? `Could not load this conversation’s earlier messages: ${err.message}`
-                : 'Could not load this conversation’s earlier messages.',
-            action: 'retry',
-          });
+          useChatStore.getState().setBanner(
+            {
+              kind: 'warn',
+              text:
+                err instanceof Error
+                  ? `Could not load this conversation’s earlier messages: ${err.message}`
+                  : 'Could not load this conversation’s earlier messages.',
+              action: 'retry',
+            },
+            conversationId,
+          );
         }
         return;
       }
@@ -121,25 +125,43 @@ function useRemoteTranscript(conversationId: string | undefined, nonce: number):
 }
 
 /**
- * Pick up an answer a reload interrupted, for the conversation on screen. Separate from
- * `useRemoteTranscript`, which runs only for an empty conversation. Torn down on navigation.
+ * Pick up every answer a reload interrupted, not only the one on screen: each was a turn running on
+ * the service, and the service drops a turn's deferred unload stop only when its page reattaches.
+ * The conversation on screen goes first, then the most recently used; each follows live while this
+ * browser has a free turn slot and polls the transcript after that. Separate from
+ * `useRemoteTranscript`, which runs only for an empty conversation.
  */
-function useResumeInterruptedTurn(conversationId: string | undefined): void {
+function useResumeInterruptedTurns(activeId: string | undefined): void {
   const { auth, ready } = useAuth();
-  // A boolean, not the message: this must fire when a conversation *acquires* an interrupted turn
-  // (a reload, or switching into one) and never again on the token flushes that follow.
-  const interrupted = useChatStore((s) =>
-    conversationId
-      ? (s.conversations[conversationId]?.messages.some(
-          (m) => m.role === 'assistant' && m.interruptedByReload,
-        ) ?? false)
-      : false,
-  );
+  // One primitive, so token flushes (which replace `conversations` every frame) change nothing and
+  // the effect fires only when a conversation acquires or loses an interrupted turn.
+  const interrupted = useChatStore((s) => interruptedKey(s, activeId));
+  /** The recovery each conversation was given, so a new arrival does not restart the others. */
+  const started = useRef(new Map<string, () => void>());
 
   useEffect(() => {
-    if (!ready || !conversationId || !interrupted) return;
-    return resumeInterruptedTurn(conversationId, auth);
-  }, [auth, ready, conversationId, interrupted]);
+    if (!ready) return;
+    const ids = interrupted ? interrupted.split(',') : [];
+    for (const [id, stop] of started.current) {
+      if (ids.includes(id)) continue;
+      stop();
+      started.current.delete(id);
+    }
+    for (const id of ids) {
+      if (started.current.has(id)) continue;
+      const free = runningTurnCount(useChatStore.getState()) < MAX_PARALLEL_TURNS;
+      const stop = resumeInterruptedTurn(id, auth, { follow: free });
+      if (stop) started.current.set(id, stop);
+    }
+  }, [auth, ready, interrupted]);
+
+  useEffect(
+    () => () => {
+      for (const stop of started.current.values()) stop();
+      started.current.clear();
+    },
+    [],
+  );
 }
 
 /**
@@ -326,7 +348,7 @@ export function AppShell({
 
   useVisualViewport();
   useRemoteTranscript(conversationId, rehydrateNonce);
-  useResumeInterruptedTurn(conversationId);
+  useResumeInterruptedTurns(conversationId);
   useSharedConversationSync(conversationId);
   useDigests();
   useCheckIns();
@@ -340,6 +362,8 @@ export function AppShell({
 
   // What the banner's Retry does: clear it and let the transcript read run again.
   const onRetry = useCallback(() => {
+    const { activeId } = useChatStore.getState();
+    useChatStore.getState().setBanner(null, activeId ?? undefined);
     useChatStore.getState().setBanner(null);
     setRehydrateNonce((n) => n + 1);
   }, []);

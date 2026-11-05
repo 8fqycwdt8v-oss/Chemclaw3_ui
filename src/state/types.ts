@@ -373,4 +373,6 @@ export interface Banner {
    * mistaken for a spent budget.
    */
   retryAfterSeconds?: number;
+  /** When that wait ends (epoch ms); set by `setBanner` so the countdown survives a remount. */
+  retryUntil?: number;
 }

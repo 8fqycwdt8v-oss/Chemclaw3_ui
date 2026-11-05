@@ -169,11 +169,20 @@ function migrateV3toV4(state: Partial<PersistedState>): Partial<PersistedState> 
   const conversations: Record<string, Conversation> = {};
   for (const [id, conversation] of Object.entries(state.conversations ?? {})) {
     if (!conversation) continue;
-    // Both default to the conversation's own last write: nothing reads as unread after the
-    // upgrade, and the sidebar keeps the order it had.
+    // Read through the newest thing the conversation already holds, not only `updatedAt`: an answer
+    // ends a moment after the write that stamps it, and a run's card arrives after both, so any
+    // earlier mark would make everything the person had seen read as news.
+    let seen = conversation.updatedAt;
+    for (const m of conversation.messages ?? []) {
+      if (m.role === 'assistant') seen = Math.max(seen, m.endedAt ?? 0);
+    }
+    for (const item of state.jobFeed ?? []) {
+      if (item.conversationId === id) seen = Math.max(seen, item.receivedAt);
+    }
     conversations[id] = {
       ...conversation,
-      lastViewedAt: conversation.lastViewedAt ?? conversation.updatedAt,
+      lastViewedAt: conversation.lastViewedAt ?? seen,
+      // The sidebar keeps the order it had.
       lastActivityAt: conversation.lastActivityAt ?? conversation.updatedAt,
     };
   }
@@ -187,7 +196,8 @@ function migrateV3toV4(state: Partial<PersistedState>): Partial<PersistedState> 
  * - v1 -> v2: repairs messages left mid-stream (there is no resume endpoint).
  * - v2 -> v3: adds the durable job feed and notification preference; `sessionOrigin` defaults to
  *   `'local'`.
- * - v3 -> v4: adds `lastViewedAt` and `lastActivityAt` to every conversation.
+ * - v3 -> v4: adds `lastViewedAt` (everything already held counts as seen) and `lastActivityAt`
+ *   (`updatedAt`) to every conversation.
  */
 export function migratePersisted(persisted: unknown, version: number): PersistedState {
   // A version from the future is discarded, not migrated: an older bundle (canary or rollback)
@@ -1808,7 +1818,14 @@ export const useChatStore = create<ChatState>()(
         set((s) => ({ sessionProfiles: { ...s.sessionProfiles, [conversationId]: profile } }));
       },
 
-      setBanner(banner, conversationId) {
+      setBanner(rawBanner, conversationId) {
+        // A wait is kept as a deadline, so a banner that survives a switch counts down from now.
+        const banner =
+          rawBanner &&
+          rawBanner.retryAfterSeconds !== undefined &&
+          rawBanner.retryUntil === undefined
+            ? { ...rawBanner, retryUntil: Date.now() + rawBanner.retryAfterSeconds * 1_000 }
+            : rawBanner;
         set((s) => {
           if (conversationId === undefined) {
             return s.accountBanner === banner ? {} : { accountBanner: banner };
@@ -1869,8 +1886,7 @@ export const useChatStore = create<ChatState>()(
           if (!conversation) return {};
           const seen = conversation.lastViewedAt ?? 0;
           if (at <= seen) return {};
-          // This conversation's completions are read along with it. Nothing else's: the old
-          // behaviour cleared every card whenever the tab became visible.
+          // This conversation's completions are read along with it, and nothing else's.
           const feedUnseen = s.jobFeed.some((j) => j.conversationId === conversationId && !j.seen);
           return {
             // Not `updatedAt`: that is the cross-tab merge's clock for content, not for reading.

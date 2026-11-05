@@ -1,14 +1,9 @@
 /**
- * Messages that could not start because the per-user turn cap is reached.
- *
- * A fifth send is not refused: it waits ("Waiting for a free slot"), can be cancelled, and goes out
- * by itself when one of this browser's turns ends or, if the cap is held by turns this browser does
- * not know of (another tab, a detached turn), after the service's `Retry-After` and then a growing
- * backoff. Held messages are released oldest first, one per free slot.
- *
- * The store keeps what the screen shows (`HeldSend`). The auth handle and attachments are not
- * serialisable and live here with the timers; the store is the truth, so a conversation that is
- * deleted or cleared drops its held message without this module being told.
+ * Messages that could not start because the per-user turn cap is reached. A fifth send is held, not
+ * refused: it can be cancelled, and goes out by itself when one of this browser's turns ends or, if
+ * the cap is held by turns this browser does not know of, after the service's `Retry-After` and a
+ * growing backoff. Oldest first, one per free slot. The store keeps what the screen shows; the
+ * auth handle and attachments are not serialisable and live here with the timers.
  */
 
 import { backoffMs } from '../lib/backoff.ts';

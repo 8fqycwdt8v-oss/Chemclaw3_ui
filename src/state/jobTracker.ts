@@ -1,22 +1,16 @@
 /**
- * Knowing that a calculation finished, without depending on being told.
+ * Knowing that a calculation finished without depending on being told.
  *
- * The service's push of a run's ending is a destructive claim shared with the model's next turn, so
- * a completion can be taken by someone else, and only a few conversations are watched at all.
- * `GET /jobs/{id}` is a read of the run registry: it can be asked at any time, for any run, and
- * answers the same every time. The tracker asks it, for every run this browser knows is open —
- * launched in any transcript, or reported by `/activity` — on a schedule that slows as a run ages,
- * and publishes an ending exactly as the stream would (`pushJobFinished` is idempotent on the job
- * id), so events stay the fast path and this is the one that cannot lose one.
+ * The push of a run's ending is a destructive claim shared with the model's next turn, so it can be
+ * lost; `GET /jobs/{id}` is a read of the run registry that can be repeated. The tracker asks it for
+ * every run this browser knows is open (launched in any transcript, or reported by `/activity`) and
+ * publishes an ending exactly as the stream would, so events stay the fast path and this is the one
+ * that cannot lose one. Only the tab that leads the job streams runs it: `publish` reaches the others.
  *
- * Only the tab that leads the job streams runs it (`jobStreamLeader.ts`): `publish` reaches the
- * other tabs over the same channel as any ending, and N tabs polling would be N times the reads.
- *
- * Bounds: a run is first asked after 15 s, then every 30 s, 60 s, and every 2 min; a registry that
- * does not know a run (404) is asked ever more slowly; at most `MAX_POLLS_PER_MINUTE` reads in any
- * minute, oldest overdue first, a rate limit pauses everything; a hidden tab asks at most once a
- * minute (the browser would throttle it to that anyway) because an ending that arrives while the
- * person is away is the one worth a notification.
+ * Bounds: first read after 15 s, then 30 s, 60 s, every 2 min; a run the registry does not know is
+ * asked ever more rarely; at most `MAX_POLLS_PER_MINUTE` reads a minute, oldest overdue first; a rate
+ * limit pauses all; a hidden tab asks at most once a minute rather than not at all, because an
+ * ending that lands while the person is away is the one worth a notification.
  */
 
 import type { TokenGetter } from '../api/client.ts';
@@ -146,7 +140,11 @@ export function createJobTracker(deps: JobTrackerDeps): JobTracker {
     let notFound = false;
     let limited: number | null = null;
     const result = await checkJob(deps.tab, entry.job, deps.getToken, deps.getJob, (error) => {
-      if (error instanceof ApiError && error.kind === 'session_not_found') notFound = true;
+      // A 404 (not heard of yet) and a 403 (a shared run this person may not read) are both a run
+      // the registry will not tell us about: asked rarely, never taken for an ending.
+      if (error instanceof ApiError && ['session_not_found', 'forbidden'].includes(error.kind)) {
+        notFound = true;
+      }
       if (error instanceof ApiError && (error.kind === 'rate_limited' || error.status === 429)) {
         limited =
           error.retryAfterSeconds > 0 ? error.retryAfterSeconds * 1_000 : RATE_LIMIT_PAUSE_MS;

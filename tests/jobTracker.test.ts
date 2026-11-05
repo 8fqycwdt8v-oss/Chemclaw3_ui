@@ -273,6 +273,20 @@ describe('the bounds', () => {
     expect(getJob.mock.calls.length).toBeLessThanOrEqual(10);
   });
 
+  it('treats a run this person may not read like one the registry does not know', async () => {
+    conversationWith(['shared']);
+    const getJob = vi.fn(async () => {
+      throw new ApiError('forbidden', 'not yours', 403);
+    });
+    const { tab, tracker: t } = tracker(getJob);
+    t.start();
+    await advance(30 * 60_000);
+    t.stop();
+
+    expect(tab.notes).toEqual([]);
+    expect(getJob.mock.calls.length).toBeLessThanOrEqual(10);
+  });
+
   it('pauses everything for the Retry-After of a rate limit', async () => {
     conversationWith(['j1', 'j2']);
     let limited = true;

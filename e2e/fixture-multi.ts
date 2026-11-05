@@ -1,23 +1,11 @@
 /**
- * Scripted multi-session behaviour for `e2e/fixture-service.ts`: what the single canned turn
- * cannot show.
- *
- * - Every `POST /sessions` mints its own id, so two conversations are two sessions.
- * - A spec registers a script for a session (`POST /__fixture/script`): the turns it will run, how
- *   long each takes, and the durable jobs they launch. Only registered sessions use any of this;
- *   every other session keeps the canned turn, so specs that never register one are unaffected.
- * - A scripted turn is *detached* like the service's: it runs on after its client disconnects,
- *   writes its exchange to the session transcript when it ends, can be followed again through
- *   `GET /turn/stream`, and is stopped by `POST /turn/stop` (an `unload` stop is deferred and
- *   dropped by a reattach, as upstream).
- * - Jobs end through the session's `/events` stream (a destructive claim: one consumer gets it)
- *   and through `GET /jobs/{id}` (always), each chosen per job by `via`.
- * - A script may join a `group`: at most `limit` of the group's turns run at once, the next gets
- *   the service's 429 for a per-user cap. Groups, not a global cap, because every spec is the same
- *   user and runs in parallel against this one process.
- * - Stubs for routes the service does not have yet (`/activity`, user `/events`, `/projects`,
- *   `PATCH /sessions/{id}`) answer only while `POST /__fixture/backend` has switched them on.
- *
+ * Scripted multi-session behaviour for `e2e/fixture-service.ts`. Every `POST /sessions` mints its
+ * own id. A spec registers a script for a session (`POST /__fixture/script`): turns with durations
+ * and durable jobs, optionally in a `group` that shares a concurrency cap (the service's 429).
+ * Scripted turns are detached as upstream: they outlive their client, can be followed again through
+ * `GET /turn/stream`, and `POST /turn/stop` ends them (an `unload` stop waits for a reattach). A job
+ * ends through the session `/events` stream and through `GET /jobs/{id}`, per its `via`. Stubs for
+ * `/activity`, user `/events`, `/projects` and `PATCH /sessions/{id}` answer only once switched on.
  * Imports are type-only, as in the fixture: it runs under Node's type stripping.
  */
 

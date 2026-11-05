@@ -188,8 +188,7 @@ describe('a tab that goes away mid-turn', () => {
 
   it('cancels every running turn, not only the one on screen', async () => {
     // One session per conversation, and a stop request per session: the unload handler walks all
-    // of `turns`. A single global slot cancelled whichever turn started last and left the rest
-    // running for nobody.
+    // of `turns`, so none is left running for nobody.
     const stopped: string[] = [];
     let minted = 0;
     const stub = stubFetch((url, init) => {

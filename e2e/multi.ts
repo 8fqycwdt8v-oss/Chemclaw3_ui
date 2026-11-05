@@ -98,7 +98,7 @@ export async function seedConversations(
 ): Promise<void> {
   const now = Date.now();
   const state = {
-    version: 4,
+    version: 3,
     state: {
       conversations: Object.fromEntries(
         conversations.map((c, i) => [

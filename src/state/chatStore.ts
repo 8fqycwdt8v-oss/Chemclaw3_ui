@@ -168,7 +168,12 @@ function migrateV2toV3(state: Partial<PersistedState>): Partial<PersistedState> 
   };
 }
 
-function migrateV3toV4(state: Partial<PersistedState>): Partial<PersistedState> {
+/**
+ * Gives every conversation the read-state fields. Run on every load, not as a version step: the
+ * schema number stays at 3 so a rollback to an older bundle keeps the history, and a conversation
+ * an older bundle wrote without them reads as seen.
+ */
+function withReadState(state: Partial<PersistedState>): Partial<PersistedState> {
   const conversations: Record<string, Conversation> = {};
   for (const [id, conversation] of Object.entries(state.conversations ?? {})) {
     if (!conversation) continue;
@@ -199,8 +204,9 @@ function migrateV3toV4(state: Partial<PersistedState>): Partial<PersistedState> 
  * - v1 -> v2: repairs messages left mid-stream (there is no resume endpoint).
  * - v2 -> v3: adds the durable job feed and notification preference; `sessionOrigin` defaults to
  *   `'local'`.
- * - v3 -> v4: adds `lastViewedAt` (everything already held counts as seen) and `lastActivityAt`
- *   (`updatedAt`) to every conversation.
+ * - Since v3, additive and without a version bump: `drafts`, `digests`, `checkIns`, and per
+ *   conversation `lastViewedAt` (everything already held counts as seen) and `lastActivityAt`
+ *   (`updatedAt`).
  */
 export function migratePersisted(persisted: unknown, version: number): PersistedState {
   // A version from the future is discarded, not migrated: an older bundle (canary or rollback)
@@ -210,7 +216,7 @@ export function migratePersisted(persisted: unknown, version: number): Persisted
   const steps: ((s: Partial<PersistedState>) => Partial<PersistedState>)[] = [];
   if (version < 2) steps.push(migrateV1toV2);
   if (version < 3) steps.push(migrateV2toV3);
-  if (version < 4) steps.push(migrateV3toV4);
+  steps.push(withReadState);
 
   const state = persisted as Partial<PersistedState> | undefined;
   if (!state?.conversations || !state.order) return emptyPersistedState();
@@ -233,7 +239,7 @@ export function migratePersisted(persisted: unknown, version: number): Persisted
 }
 
 /** The schema version this build writes, and the ceiling `migratePersisted` refuses above. */
-const CHAT_PERSIST_VERSION = 4;
+const CHAT_PERSIST_VERSION = 3;
 
 const emptyPersistedState = (): PersistedState => ({
   conversations: {},

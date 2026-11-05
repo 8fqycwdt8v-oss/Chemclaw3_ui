@@ -1085,6 +1085,7 @@ async function followReloadedTurn(
       });
   };
   const ours = (): boolean => useChatStore.getState().streaming?.messageId === messageId;
+  let followedDrafts = false;
 
   store.followInterruptedTurn(conversationId, messageId, true);
   store.setStreaming({ conversationId, messageId, abort: follow, stop, abandon });
@@ -1109,8 +1110,16 @@ async function followReloadedTurn(
         // Nothing after an abort: a frame already buffered when the turn turned out to be somebody
         // else's is still theirs.
         if (event.type === 'token' || follow.signal.aborted) return;
+        // A report the agent is still writing is shown while reattached, as on the turn that
+        // started it; a refused call takes its draft with it.
+        if (event.type === 'exhibit_draft') {
+          followedDrafts = true;
+          draftArrived(sessionId, event);
+          return;
+        }
         useChatStore.getState().applyEvent(conversationId, messageId, event);
         if (event.type === 'exhibit') exhibitArrived(sessionId, event);
+        if (event.type === 'tool_failed') draftToolFailed(sessionId, event);
         void useEntityStore.getState().ingest(conversationId, messageId, event);
       },
     });
@@ -1156,6 +1165,8 @@ async function followReloadedTurn(
       useChatStore.getState().setStreaming(null);
       useChatStore.getState().setComposerLock(false);
     }
+    // However the follow ended, a draft whose `exhibit` frame never came leaves the pane.
+    if (followedDrafts) draftsEnded(sessionId);
   }
 }
 

@@ -114,10 +114,15 @@ may differ (`TOO_COMPLEX_EXPLANATION`) without offering one.
 encoded; traversal is refused by `isTraversal`. A URL base that is not a compile-time string is
 outside the path-encoding scan. Changes if an ingress normalises paths before the service.
 
-### Issue 25: HTML artefact scripts run by default, and WebRTC is outside every wall
+### Issue 25: a running HTML artefact script can still reach the network over WebRTC
 
-Owner decision. Artefact scripts run in an opaque-origin frame on `SANDBOX_ORIGIN` under
-`connect-src 'none'`, but can still send data (including anything typed into the page) over
-WebRTC and write the clipboard after a click. Controls, strongest first: `HTML_SCRIPTS_DEFAULT=off`;
-browser policy (`WebRtcIPHandling=disable_non_proxied_udp`, `media.peerconnection.enabled=false`);
-a sandbox host on a separate registrable domain. See README, "HTML sandbox (artefacts)".
+Accepted risk. Artefact scripts are off until someone presses **Run scripts**
+(`HTML_SCRIPTS_DEFAULT=off`, the default). Once running, in an opaque-origin frame on
+`SANDBOX_ORIGIN` under `connect-src 'none'` and a `Permissions-Policy` that refuses every device
+and the async clipboard, a script can still send data (including anything typed into the page)
+over WebRTC from a nested frame, possibly through STUN/TURN host-name lookups, and write the
+clipboard after a click (`execCommand`). Unverified: whether `dns-prefetch`/`preconnect` hints
+leave the frame (needs a browser probe). The shell's `webrtc 'block'` closes WebRTC once browsers
+enforce it. Controls today: keep scripts off; Firefox `media.peerconnection.enabled=false`;
+egress filtering; a sandbox on a separate registrable domain (also keeps a busy script out of the
+app's process). See README, "HTML sandbox (artefacts)".

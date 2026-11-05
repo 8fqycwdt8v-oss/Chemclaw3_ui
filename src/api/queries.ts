@@ -117,10 +117,14 @@ export const exhibitDiffQuery = (
   ...IMMUTABLE,
 });
 
+/** How many rows "My artefacts" asks for at a time; the contract has a limit, not a cursor. */
+export const MY_EXHIBITS_PAGE = 50;
+
 /** Every artefact of the caller's, across sessions. */
-export const myExhibitsQuery = (auth: TokenGetter) => ({
-  queryKey: keys.myExhibits,
-  queryFn: () => api.listMyExhibits(auth),
+export const myExhibitsQuery = (auth: TokenGetter, limit = MY_EXHIBITS_PAGE) => ({
+  // Under the shared prefix, so invalidating `keys.myExhibits` reaches every page size.
+  queryKey: [...keys.myExhibits, limit] as const,
+  queryFn: () => api.listMyExhibits(auth, limit),
 });
 
 /**

@@ -167,14 +167,24 @@ describe('the auto-open rule', () => {
     expect(useExhibitPane.getState().open).toBe(false);
   });
 
-  it('refetches the session’s artefacts on every frame, whichever way it arrived', () => {
+  it('refetches what a frame can change, whichever way it arrived, and nothing immutable', () => {
     const spy = vi.spyOn(queryClient, 'invalidateQueries');
     exhibitArrived(SID, created({ op: 'revised' }));
     exhibitPushed(SID);
-    const invalidated = spy.mock.calls.map(([filters]) => filters?.queryKey);
-    expect(
-      invalidated.filter((key) => JSON.stringify(key) === JSON.stringify(keys.exhibits(SID))),
-    ).toHaveLength(2);
+    const predicates = spy.mock.calls.flatMap(([filters]) =>
+      filters?.predicate ? [filters.predicate] : [],
+    );
+    expect(predicates).toHaveLength(2);
+    const hits = (queryKey: readonly unknown[]): boolean[] =>
+      predicates.map((p) => p({ queryKey } as unknown as Parameters<typeof p>[0]));
+    // The list, the head and the history: refetched by both frames.
+    expect(hits(keys.exhibits(SID))).toEqual([true, true]);
+    expect(hits(keys.exhibit(SID, XID, 0))).toEqual([true, true]);
+    expect(hits(keys.exhibitRevisions(SID, XID))).toEqual([true, true]);
+    // A numbered revision and a diff never change, and another session is not this one.
+    expect(hits(keys.exhibit(SID, XID, 1))).toEqual([false, false]);
+    expect(hits(keys.exhibitDiff(SID, XID, 1, 2))).toEqual([false, false]);
+    expect(hits(keys.exhibits('b'.repeat(32)))).toEqual([false, false]);
     spy.mockRestore();
   });
 });
@@ -256,7 +266,9 @@ describe('the right column', () => {
     // The picker names each revision the way the contract writes it.
     const picker = await screen.findByRole('combobox', { name: 'Revision' });
     await waitFor(() =>
-      expect(picker.textContent).toMatch(/r2 · you · \d\d:\d\d \(latest\)r1 · agent · \d\d:\d\d/),
+      expect(picker.textContent).toMatch(
+        /r2 · you · \d\d:\d\d — “Corrected the 2-MeTHF yield” \(latest\)r1 · agent · \d\d:\d\d/,
+      ),
     );
     // The unverified figure, above the table.
     expect(screen.getByRole('note').textContent).toBe(
@@ -431,16 +443,35 @@ describe('the card in the answer', () => {
     );
     // The title comes off the list — a card rebuilt from a reloaded transcript has none.
     expect(await screen.findByText('Solvent ranking')).toBeTruthy();
-    expect(screen.getByText('created rev 1')).toBeTruthy();
-    expect(screen.getByText('now rev 2')).toBeTruthy();
+    expect(screen.getByText('created revision 1')).toBeTruthy();
+    expect(screen.getByText('now revision 2')).toBeTruthy();
     expect(screen.getByText('edited by chemist@example.com')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open artefact Solvent ranking' }));
     expect(useExhibitPane.getState()).toMatchObject({
       open: true,
-      sheetOpen: true,
+      // A wide screen (no `matchMedia` reads as wide): the sheet stays shut, or it would slide
+      // open by itself the next time the window is narrowed.
+      sheetOpen: false,
+      focusRequested: true,
       focus: { [SID]: { exhibitId: XID, revision: 0 } },
     });
+  });
+
+  it('opens the sheet as well on a narrow screen', () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    try {
+      useExhibitPane.getState().show(SID, XID);
+      expect(useExhibitPane.getState().sheetOpen).toBe(true);
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });
 

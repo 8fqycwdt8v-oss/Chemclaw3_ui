@@ -307,9 +307,7 @@ for (const theme of ['light', 'dark'] as const) {
       // or in the sheet below `lg`. Its own read-only fixture session (`GEOMETRY_SESSION`).
       await seedArtefactConversation(page, 'e2e-a11y-geometry', '2'.repeat(32));
       await page.goto('/c/e2e-a11y-geometry');
-      await page
-        .getByRole('button', { name: isMobile ? 'Artefacts (2)' : 'Show artefacts: 2' })
-        .click();
+      await page.getByRole('button', { name: isMobile ? 'Artefacts (2)' : 'Artefacts: 2' }).click();
       const pane = isMobile
         ? page.getByRole('dialog', { name: 'Artefacts' })
         : page.getByRole('complementary', { name: 'Artefacts' });
@@ -330,9 +328,7 @@ for (const theme of ['light', 'dark'] as const) {
       // title, and whose content axe scans *inside* the cross-origin frame.
       await seedArtefactConversation(page, 'e2e-a11y-wave3', '1'.repeat(32));
       await page.goto('/c/e2e-a11y-wave3');
-      await page
-        .getByRole('button', { name: isMobile ? 'Artefacts (3)' : 'Show artefacts: 3' })
-        .click();
+      await page.getByRole('button', { name: isMobile ? 'Artefacts (3)' : 'Artefacts: 3' }).click();
       const pane = isMobile
         ? page.getByRole('dialog', { name: 'Artefacts' })
         : page.getByRole('complementary', { name: 'Artefacts' });

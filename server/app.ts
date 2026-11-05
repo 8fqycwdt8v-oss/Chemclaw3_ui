@@ -41,12 +41,32 @@ import { SANDBOX_FRAME_PATH } from '../shared/sandbox.ts';
  * `dangerouslySetInnerHTML` (`src/components/Molecule.tsx`) from executing script, and a proxied
  * HTML-typed body must not run script on the origin that holds the bearer token.
  */
+/**
+ * The app needs no camera, microphone, location or screen, and keeps the clipboard to itself (the
+ * copy buttons): so it can never delegate any of them to a frame, the sandbox's included.
+ */
+export const APP_PERMISSIONS_POLICY = [
+  'camera=()',
+  'microphone=()',
+  'geolocation=()',
+  'display-capture=()',
+  'clipboard-read=(self)',
+  'clipboard-write=(self)',
+  'payment=()',
+  'usb=()',
+  'serial=()',
+  'hid=()',
+  'bluetooth=()',
+  'browsing-topics=()',
+].join(', ');
+
 export function setSecurityHeaders(res: http.ServerResponse, path = ''): void {
   // The RDKit worker script gets `RDKIT_WORKER_CSP`, keyed on the request path (not `sirv`'s hook,
   // which a 304 bypasses).
   res.setHeader('content-security-policy', isRdkitWorkerScript(path) ? RDKIT_WORKER_CSP : cfg.csp);
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('referrer-policy', 'same-origin');
+  res.setHeader('permissions-policy', APP_PERMISSIONS_POLICY);
   // Both anti-framing controls move together, and on their own switch: tying them to
   // `AUTH_MODE=dev` dropped them for the deployment that requires no sign-in at all.
   if (!cfg.allowFraming) res.setHeader('x-frame-options', 'DENY');

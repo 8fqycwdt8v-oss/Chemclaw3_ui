@@ -16,6 +16,7 @@ import {
   type ExhibitView,
   type RawExhibitSpec,
 } from '../../../shared/exhibits.ts';
+import type { Replay } from './useRevise.ts';
 
 /** A bindable position in a spec. */
 export type BoundTarget =
@@ -236,4 +237,17 @@ export function rawOf<K extends RawExhibitSpec['kind']>(
 ): Extract<RawExhibitSpec, { kind: K }> | null {
   const raw = view.raw_spec;
   return raw && raw.kind === kind ? (raw as Extract<RawExhibitSpec, { kind: K }>) : null;
+}
+
+/**
+ * A detach as a replay (`useRevise`): the same position detached on a newer head, from that head's
+ * stored and resolved specs, so the head's other changes are kept. `null` when the position is no
+ * longer bound there: nothing is left to detach, and re-sending the old spec would be an overwrite.
+ */
+export function detachReplay(target: BoundTarget): Replay {
+  return (head) => {
+    const raw = head.raw_spec;
+    if (!raw || !head.spec || !isBind(storedBinding(raw, target))) return null;
+    return detach(raw, head.spec, target);
+  };
 }

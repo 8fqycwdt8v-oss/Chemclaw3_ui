@@ -65,7 +65,7 @@ test('a toast hides itself, and not while the pointer is on it', async ({
   isMobile,
 }) => {
   test.skip(isMobile, 'hover is a pointer behaviour');
-  await twoConversations(page, request, { durationMs: 800, text: 'Quick result' });
+  await twoConversations(page, request, { durationMs: 1_500, text: 'Quick result' });
   await ask(page, 'Alpha question');
   await openConversation(page, false, 'Beta');
   const region = page.getByRole('region', { name: 'Notifications' });

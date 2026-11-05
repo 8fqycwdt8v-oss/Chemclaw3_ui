@@ -110,7 +110,7 @@ afterEach(() => {
 
 describe('what an ended turn means', () => {
   it('is the first line of the answer, with markup taken off', () => {
-    expect(eventForTurn(conv())).toMatchObject({
+    expect(eventForTurn(conv(), 'a1')).toMatchObject({
       kind: 'answer',
       tag: 'answer:a1',
       detail: 'Result',
@@ -129,10 +129,32 @@ describe('what an ended turn means', () => {
         }),
       ],
     });
-    expect(eventForTurn(asking)).toMatchObject({
+    expect(eventForTurn(asking, 'a1')).toMatchObject({
       kind: 'needs_you',
       detail: 'A plan needs your decision',
     });
+  });
+
+  it('says nothing when the answer is gone, as when a held message is taken back out', () => {
+    // The newest answer left is the previous, finished one: it must not be announced again.
+    expect(eventForTurn(conv(), 'the-discarded-one')).toBeNull();
+  });
+
+  it('does not call a plan that is somebody else’s to decide this person’s', () => {
+    const planned = (author: string | null): Conversation =>
+      conv({
+        messages: [
+          { id: 'u', role: 'user', text: 'q', at: 0 },
+          assistant({
+            latestPlanAuthor: author,
+            finalText: 'Here is the plan.',
+            trace: [{ id: 't', at: 1, kind: 'approval_request', approval: { prompt: 'Go?' } }],
+          }),
+        ],
+      });
+    useChatStore.setState({ viewer: 'me' });
+    expect(eventForTurn(planned('me'), 'a1')).toMatchObject({ kind: 'needs_you' });
+    expect(eventForTurn(planned('them'), 'a1')).toMatchObject({ kind: 'answer' });
   });
 
   it('is a failure for an error, and nothing for a stop or a reload cut', () => {
@@ -145,7 +167,7 @@ describe('what an ended turn means', () => {
         }),
       ],
     });
-    expect(eventForTurn(failed)).toMatchObject({
+    expect(eventForTurn(failed, 'a1')).toMatchObject({
       kind: 'answer_failed',
       detail: 'The model timed out.',
     });
@@ -155,11 +177,11 @@ describe('what an ended turn means', () => {
         assistant({ status: 'error', error: { kind: 'turn_interrupted', message: 'cut' } }),
       ],
     });
-    expect(eventForTurn(cut)).toBeNull();
+    expect(eventForTurn(cut, 'a1')).toBeNull();
     const stopped = conv({
       messages: [{ id: 'u', role: 'user', text: 'q', at: 0 }, assistant({ status: 'aborted' })],
     });
-    expect(eventForTurn(stopped)).toBeNull();
+    expect(eventForTurn(stopped, 'a1')).toBeNull();
   });
 });
 

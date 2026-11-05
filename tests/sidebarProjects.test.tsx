@@ -235,6 +235,36 @@ describe('a service with projects', () => {
   });
 });
 
+describe('the Activity link', () => {
+  it('carries the number of answers and calculations running', async () => {
+    serve(null);
+    const { a } = seed();
+    useChatStore.setState({
+      turns: {
+        [a]: {
+          conversationId: a,
+          messageId: 'x',
+          abort: new AbortController(),
+          stop: () => undefined,
+          abandon: () => undefined,
+          startedAt: Date.now(),
+        },
+      },
+    });
+    renderSidebar();
+    const link = await screen.findByRole('button', { name: /^Activity/ });
+    expect(within(link).getByLabelText('1 running')).toBeTruthy();
+  });
+
+  it('has no badge while nothing runs', async () => {
+    serve(null);
+    seed();
+    renderSidebar();
+    const link = await screen.findByRole('button', { name: /^Activity/ });
+    expect(within(link).queryByLabelText(/running/)).toBeNull();
+  });
+});
+
 describe('a row’s status', () => {
   it('is bold for news, and its name still starts with the title', async () => {
     serve(null);

@@ -1,0 +1,281 @@
+/**
+ * The activity board: the lanes, the project cards, what the snapshot adds, and that every item is
+ * a link.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { ActivityBoard } from '../src/components/ActivityBoard.tsx';
+import { boardModel, boardTotals, startOfDay } from '../src/state/activityBoard.ts';
+import { refreshActivity, useActivitySnapshot } from '../src/state/activitySync.ts';
+import { useKnownJobs } from '../src/state/knownJobs.ts';
+import { resetProjects, useProjects } from '../src/state/projects.ts';
+import { resetActivityProbe, type Activity } from '../src/api/activity.ts';
+import { useChatStore } from '../src/state/chatStore.ts';
+import type { AssistantMessage, Conversation, LiveTurn } from '../src/state/types.ts';
+import { stubFetch } from './helpers.ts';
+
+vi.mock('../src/auth/AuthContext.tsx', () => {
+  const value = { auth: { getAccessToken: async () => null, mode: 'dev' }, ready: true };
+  return { useAuth: () => value, useIsReviewer: () => true };
+});
+
+const now = Date.now();
+
+const assistant = (over: Partial<AssistantMessage> = {}): AssistantMessage => ({
+  id: 'a1',
+  role: 'assistant',
+  at: now - 10_000,
+  status: 'done',
+  streamedText: '',
+  finalText: 'The yield is 82 %.',
+  confidence: null,
+  unsupportedClaims: [],
+  reviewRequired: false,
+  verifiedBy: null,
+  degradedConnectors: [],
+  partialReason: null,
+  queued: false,
+  trace: [],
+  latestPlan: null,
+  latestPlanHash: null,
+  latestPlanScope: null,
+  endedAt: now - 5_000,
+  error: null,
+  ...over,
+});
+
+const conv = (id: string, title: string, over: Partial<Conversation> = {}): Conversation => ({
+  id,
+  sessionId: id.padEnd(32, '0'),
+  sessionOrigin: 'local',
+  title,
+  createdAt: 0,
+  updatedAt: now - 5_000,
+  lastViewedAt: now,
+  lastActivityAt: now - 1_000,
+  messages: [{ id: 'u1', role: 'user', text: 'q', at: now - 10_000 }, assistant()],
+  contextLost: false,
+  ...over,
+});
+
+const live = (id: string): LiveTurn => ({
+  conversationId: id,
+  messageId: 'a1',
+  abort: new AbortController(),
+  stop: () => undefined,
+  abandon: () => undefined,
+  startedAt: now - 3_000,
+});
+
+const seed = (list: Conversation[], turns: Record<string, LiveTurn> = {}): void => {
+  useChatStore.setState({
+    conversations: Object.fromEntries(list.map((c) => [c.id, c])),
+    order: list.map((c) => c.id),
+    activeId: null,
+    turns,
+    heldSends: {},
+    jobFeed: [],
+  });
+};
+
+const asking = (): Conversation['messages'] => [
+  { id: 'u1', role: 'user', text: 'q', at: now - 10_000 },
+  assistant({
+    trace: [
+      { id: 'q', at: now - 6_000, kind: 'question', question: { question: 'Which?', options: [] } },
+    ],
+  }),
+];
+
+const projects = [
+  { id: 'p1', name: 'Suzuki', color: 'teal' as const, archived: false },
+  { id: 'p2', name: 'Buchwald', color: 'rose' as const, archived: false },
+];
+
+beforeEach(() => {
+  cleanup();
+  resetProjects();
+  resetActivityProbe();
+  useActivitySnapshot.setState({ result: null, at: 0 });
+  useKnownJobs.getState().clear();
+  seed([]);
+});
+afterEach(cleanup);
+
+describe('the board model', () => {
+  it('puts each conversation in one lane of its project’s card', () => {
+    seed(
+      [
+        conv('a', 'Asks', { projectId: 'p1', messages: asking() }),
+        conv('r', 'Running', { projectId: 'p1' }),
+        conv('f', 'Failed turn', {
+          projectId: 'p2',
+          lastViewedAt: now - 60_000,
+          messages: [
+            { id: 'u', role: 'user', text: 'q', at: now - 10_000 },
+            assistant({ status: 'error', error: { kind: 'capacity', message: 'Shed.' } }),
+          ],
+        }),
+        conv('d', 'Done today', { lastViewedAt: now - 60_000 }),
+        conv('old', 'Done last week', {
+          messages: [
+            { id: 'u', role: 'user', text: 'q', at: now - 9e8 },
+            assistant({ endedAt: now - 8e8 }),
+          ],
+        }),
+      ],
+      { r: live('r') },
+    );
+    const cards = boardModel(useChatStore.getState(), projects, null, now);
+    expect(cards.map((c) => c.name)).toEqual(['Suzuki', 'Buchwald', 'No project']);
+    const ids = (card: number, lane: 'needs' | 'running' | 'finished' | 'failed') =>
+      cards[card]?.lanes[lane].map((i) => i.id);
+    expect(ids(0, 'needs')).toEqual(['a']);
+    expect(ids(0, 'running')).toEqual(['r']);
+    expect(ids(1, 'failed')).toEqual(['f']);
+    expect(ids(2, 'finished')).toEqual(['d']);
+    expect(cards[2]?.lanes.finished[0]).toMatchObject({
+      unread: true,
+      summary: 'The yield is 82 %.',
+    });
+    expect(boardTotals(cards)).toEqual({ needs: 1, running: 1, finished: 1, failed: 1 });
+    expect(startOfDay(now)).toBeLessThanOrEqual(now);
+  });
+
+  it('is one card for everything while the service has no projects', () => {
+    seed([conv('a', 'Asks', { messages: asking() })]);
+    expect(boardModel(useChatStore.getState(), null, null, now).map((c) => c.name)).toEqual([
+      'All conversations',
+    ]);
+  });
+
+  it('shows unread results before ones already seen', () => {
+    seed([
+      conv('seen', 'Seen'),
+      conv('new', 'New', { lastViewedAt: now - 60_000, lastActivityAt: now - 5_000 }),
+    ]);
+    const lane = boardModel(useChatStore.getState(), null, null, now)[0]?.lanes.finished ?? [];
+    expect(lane.map((i) => i.id)).toEqual(['new', 'seen']);
+  });
+
+  it('adds a turn running in another tab, and the runs the snapshot lists, from the snapshot', () => {
+    seed([conv('a', 'Elsewhere'), conv('b', 'With a run')]);
+    const activity: Activity = {
+      sessions: [
+        { sessionId: 'a'.padEnd(32, '0'), turnRunning: true, jobsRunning: 0, projectId: null },
+      ],
+      jobs: [
+        {
+          jobId: 'j1',
+          sessionId: 'b'.padEnd(32, '0'),
+          kind: 'xtb optimisation',
+          planStep: 'Optimise geometry',
+          startedAt: now - 60_000,
+          running: true,
+        },
+      ],
+    };
+    const running =
+      boardModel(useChatStore.getState(), null, activity, now)[0]?.lanes.running ?? [];
+    expect(running.map((i) => [i.id, i.elsewhere, i.runs.length])).toEqual([
+      ['a', true, 0],
+      ['b', false, 1],
+    ]);
+  });
+});
+
+describe('the board', () => {
+  const serve = (state: 'absent' | 'ok') => {
+    const stub = stubFetch(() =>
+      state === 'absent'
+        ? new Response('{"detail":"not found"}', { status: 404 })
+        : new Response(JSON.stringify({ sessions: [], jobs: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+    );
+    return stub;
+  };
+
+  it('links every item to its conversation and says it shows this browser only', async () => {
+    const { restore } = serve('absent');
+    seed([conv('a', 'Asks', { messages: asking() }), conv('r', 'Running one')], { r: live('r') });
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    const asks = await screen.findByRole('link', { name: /^Asks/ });
+    expect(asks.getAttribute('href')).toBe('/c/a');
+    expect(screen.getByRole('link', { name: /^Running one/ }).getAttribute('href')).toBe('/c/r');
+    expect(await screen.findByText(/This browser only/)).toBeTruthy();
+    const card = screen.getByRole('region', { name: 'All conversations' });
+    expect(within(card).getByRole('heading', { name: /Needs you/ })).toBeTruthy();
+    expect(within(card).getByRole('heading', { name: /Running/ })).toBeTruthy();
+    restore();
+  });
+
+  it('feeds the snapshot to the tracker and says what it covers', async () => {
+    const { restore } = serve('ok');
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/other devices/)).toBeTruthy();
+    expect(useActivitySnapshot.getState().result?.state).toBe('ok');
+    restore();
+  });
+
+  it('is calm when there is nothing', async () => {
+    const { restore } = serve('absent');
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Nothing running.')).toBeTruthy();
+    expect(screen.getByText('Start something and it shows up here.')).toBeTruthy();
+    restore();
+  });
+
+  it('shows one card per project when the service has them', async () => {
+    const { restore } = serve('absent');
+    useProjects.setState({ status: 'ready', projects });
+    seed([conv('a', 'Asks', { projectId: 'p1', messages: asking() })]);
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('region', { name: 'Suzuki' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Buchwald' })).toBeNull();
+    restore();
+  });
+});
+
+describe('reading the snapshot', () => {
+  it('replaces the tracker’s runs only when the service gave one', async () => {
+    useKnownJobs.setState({ jobs: { j0: { jobId: 'j0', sessionId: 's', startedAt: 1 } } });
+    const absent = stubFetch(() => new Response('{}', { status: 404 }));
+    expect((await refreshActivity(() => Promise.resolve(null))).state).toBe('absent');
+    expect(Object.keys(useKnownJobs.getState().jobs)).toEqual(['j0']);
+    absent.restore();
+    resetActivityProbe();
+    const ok = stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            sessions: [],
+            jobs: [{ job_id: 'j1', session_id: 's', state: 'running', started_at: 5 }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+    );
+    expect((await refreshActivity(() => Promise.resolve(null))).state).toBe('ok');
+    expect(Object.keys(useKnownJobs.getState().jobs)).toEqual(['j1']);
+    ok.restore();
+  });
+});

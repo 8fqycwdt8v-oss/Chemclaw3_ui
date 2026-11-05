@@ -519,7 +519,7 @@ for (const theme of ['light', 'dark'] as const) {
       const sb = newSessionId();
       await script(request, {
         sessionId: sa,
-        turns: [{ durationMs: 600, text: 'Alpha is ready' }],
+        turns: [{ durationMs: 3_000, text: 'Alpha is ready' }],
       });
       await seedConversations(page, [
         { id: 'c-alpha', sessionId: sa, title: 'Alpha' },
@@ -530,6 +530,40 @@ for (const theme of ['light', 'dark'] as const) {
       await openConversation(page, isMobile, 'Beta');
       const region = page.getByRole('region', { name: 'Notifications' });
       await expect(region).toContainText('Answer ready', { timeout: 15_000 });
+      await expectTheme(page, theme);
+      await scan(page);
+    });
+
+    test('the activity board', async ({ page }) => {
+      const sids = [newSessionId(), newSessionId(), newSessionId()];
+      await seedConversations(page, [
+        {
+          id: 'c-asks',
+          sessionId: sids[0] as string,
+          title: 'Asks a question',
+          messages: answered('q', { trace: [asking()] }),
+        },
+        {
+          id: 'c-new',
+          sessionId: sids[1] as string,
+          title: 'Has a new result',
+          viewedAgoMs: 120_000,
+          messages: answered('q'),
+        },
+        {
+          id: 'c-bad',
+          sessionId: sids[2] as string,
+          title: 'Failed',
+          viewedAgoMs: 120_000,
+          messages: answered('q', {
+            status: 'error',
+            error: { kind: 'capacity', message: 'Shed.' },
+          }),
+        },
+      ]);
+      await page.goto('/activity');
+      await expect(page.getByRole('heading', { name: 'Activity', level: 2 })).toBeVisible();
+      await expect(page.getByRole('link', { name: /^Asks a question/ })).toBeVisible();
       await expectTheme(page, theme);
       await scan(page);
     });

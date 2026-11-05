@@ -32,6 +32,7 @@ import { composerLockFor, interruptedKey, runningTurnCount } from '../src/state/
 import { attentionCount, statusKey } from '../src/state/conversationStatus.ts';
 import { jobFeedTitles } from '../src/components/JobFeed.tsx';
 import { sidebarLayoutKey } from '../src/state/sidebarLayout.ts';
+import { boardModel } from '../src/state/activityBoard.ts';
 
 const reset = (): void => {
   useChatStore.setState({
@@ -159,6 +160,8 @@ describe('a token flush', () => {
       statusKey(useChatStore.getState(), cid, true),
       statusKey(useChatStore.getState(), cid, false),
       attentionCount(useChatStore.getState(), true),
+      // The activity board's cards, as the one string it renders.
+      JSON.stringify(boardModel(useChatStore.getState(), null, null, 0)),
       // The sidebar's strip, groups, aggregates and running count, as the one string it renders.
       sidebarLayoutKey(useChatStore.getState(), '', true, null),
       sidebarLayoutKey(useChatStore.getState(), '', false, [

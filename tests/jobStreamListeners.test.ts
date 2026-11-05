@@ -37,6 +37,12 @@ const auth: AuthProvider = {
   handleUnauthorized: async () => false,
 };
 
+// Taking over also reads the account-wide snapshot (`tests/activityTakeover.test.tsx`); this file
+// counts the streams' own requests.
+vi.mock('../src/state/activitySync.ts', () => ({
+  refreshActivity: () => Promise.resolve({ state: 'absent' }),
+}));
+
 vi.mock('../src/auth/AuthContext.tsx', () => ({
   useAuth: () => ({ auth, ready: true, revision: 0, refresh: () => {} }),
 }));

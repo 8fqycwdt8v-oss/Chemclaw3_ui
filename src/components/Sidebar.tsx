@@ -9,6 +9,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
+  Activity,
   BookOpen,
   FileCheck2,
   FlaskConical,
@@ -575,6 +576,7 @@ function SidebarLink({
   children,
   onNavigate,
   count = 0,
+  countLabel = 'waiting on you',
 }: {
   to: string;
   icon: React.ReactNode;
@@ -583,6 +585,8 @@ function SidebarLink({
   /** How many things are waiting behind this link. `0` renders nothing at all — an empty badge
    *  reads as a broken one, and "nothing is waiting" is the state this app is in almost always. */
   count?: number;
+  /** What the count counts, said with it; the badge's tone follows (running work is not an alarm). */
+  countLabel?: string;
 }): React.JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
@@ -606,7 +610,11 @@ function SidebarLink({
       {children}
       {count > 0 && (
         // The count is in the accessible name, so it is announced with what it counts.
-        <Badge tone="warn" className="ml-auto" aria-label={`${count} waiting on you`}>
+        <Badge
+          tone={countLabel === 'running' ? 'brand' : 'warn'}
+          className="ml-auto"
+          aria-label={`${count} ${countLabel}`}
+        >
           {count}
         </Badge>
       )}
@@ -829,6 +837,16 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
       <div className="space-y-3 border-t border-border-subtle p-3">
         {/* Non-conversation screens, in the footer. */}
         <nav aria-label="Other views" className="flex flex-col gap-1">
+          {/* What is running and waiting across conversations; the count is the work in flight. */}
+          <SidebarLink
+            to="/activity"
+            icon={<Activity />}
+            onNavigate={onNavigate}
+            count={layout.working}
+            countLabel="running"
+          >
+            Activity
+          </SidebarLink>
           {/* A count on the link: an open question has a deadline in days and must stay visible. */}
           <SidebarLink to="/review" icon={<FileCheck2 />} onNavigate={onNavigate} count={awaiting}>
             Review queue

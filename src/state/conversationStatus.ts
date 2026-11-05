@@ -8,6 +8,7 @@
  */
 
 import { turnActivity } from './turnActivity.ts';
+import { planDecisionLock } from './planDecision.ts';
 import { RECONCILE_WINDOW_MS } from './jobReconcile.ts';
 import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
 import { knownJobsOf, useKnownJobs } from './knownJobs.ts';
@@ -55,6 +56,8 @@ export interface StatusContext {
   viewing: boolean;
   /** Runs open for this conversation that the transcript does not show. */
   knownJobs?: readonly KnownJob[];
+  /** Who is reading (the account id), to tell whose a plan decision is; unknown lets it through. */
+  viewer?: string | null;
   now?: number;
 }
 
@@ -64,8 +67,10 @@ interface Scan {
   openJobs: KnownJob[];
   /** Job ids a transcript row reports over, so a feed or tracker entry cannot reopen them. */
   endedJobIds: Set<string>;
-  /** The newest message is an assistant turn that asks the person something. */
-  asking: boolean;
+  /** The newest message is an assistant turn that asks the person a question. */
+  asksQuestion: boolean;
+  /** ... or puts a plan to them for a decision. */
+  asksApproval: boolean;
   /** Time of the newest failed-run row in any transcript. */
   lastJobFailureAt: number;
 }
@@ -95,14 +100,14 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
     }
   }
   const last = messages.at(-1);
-  const asking =
-    last?.role === 'assistant' &&
-    last.status !== 'streaming' &&
-    last.trace.some((e) => e.kind === 'question' || e.kind === 'approval_request');
+  const settled = last?.role === 'assistant' && last.status !== 'streaming';
+  const asksQuestion = settled && last.trace.some((e) => e.kind === 'question');
+  const asksApproval = settled && last.trace.some((e) => e.kind === 'approval_request');
   const scan: Scan = {
     openJobs: [...open.values()].filter((job) => !ended.has(job.jobId)),
     endedJobIds: ended,
-    asking,
+    asksQuestion,
+    asksApproval,
     lastJobFailureAt,
   };
   scans.set(messages, scan);
@@ -168,12 +173,16 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
     since: number | null,
   ): ConversationStatus => ({ state, runningJobs: jobs.length, line, since });
 
-  if (scan.asking && !ctx.turn) {
-    const approval = last?.trace.some((e) => e.kind === 'approval_request');
+  // A plan only its author (or the owner) may decide is not waiting on someone else in a shared
+  // conversation: the card tells them so, and the sidebar must not call it theirs.
+  const mayDecide =
+    scan.asksApproval &&
+    planDecisionLock(last?.latestPlanAuthor, ctx.viewer ?? null, conv.membership) === null;
+  if ((scan.asksQuestion || mayDecide) && !ctx.turn) {
     return result(
       'needs_you',
       // Not "Approve plan": that is the decision button's name, and a row must not answer to it.
-      approval ? 'Plan waits for your decision' : 'Question for you',
+      scan.asksQuestion ? 'Question for you' : 'Plan waits for your decision',
       last?.endedAt ?? null,
     );
   }
@@ -259,6 +268,7 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
     held: s.heldSends[id],
     jobFeed: s.jobFeed,
     viewing: viewing && s.activeId === id,
+    viewer: s.viewer,
     // Runs the activity snapshot reports for this conversation's session. A selector that reads
     // this must also subscribe to `useKnownJobs` (see `useConversationStatus`).
     knownJobs: knownJobsOf(useKnownJobs.getState().jobs, s.conversations[id]?.sessionId ?? null),

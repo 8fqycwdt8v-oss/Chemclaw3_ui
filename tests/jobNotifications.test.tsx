@@ -1,8 +1,8 @@
 /**
  * A backlog is not news.
  *
- * `jobFeed` is persisted and kept for seven days; `markJobsSeen` runs from the `visibilitychange`
- * effect and deliberately early-returns while `document.hidden`, so "unseen" accumulates exactly
+ * `jobFeed` is persisted and kept for seven days; `markDetachedJobsSeen` runs from the
+ * `visibilitychange` effect and deliberately early-returns while `document.hidden`, so "unseen" accumulates exactly
  * as designed; and `announced` is a fresh `Set` on every mount. Each of those three is right on
  * its own, and together they made a tab restored **in the background** announce its whole history
  * at once.
@@ -53,7 +53,7 @@ const backlog = (count: number, age: number): JobFeedItem[] =>
   }));
 
 /** The tab is in the background, which is the only state that notifies at all — and the state in
- *  which `markJobsSeen` will not clear the backlog. */
+ *  which `markDetachedJobsSeen` will not clear the backlog. */
 const hide = (hidden: boolean): void => {
   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
 };

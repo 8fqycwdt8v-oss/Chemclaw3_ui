@@ -29,6 +29,7 @@ import { useChatStore } from '../src/state/chatStore.ts';
 import { visibleConversationIds } from '../src/components/Sidebar.tsx';
 import { eventStreamBudget, watchedSessionKey } from '../src/hooks/useJobStreams.ts';
 import { composerLockFor, interruptedKey, runningTurnCount } from '../src/state/turns.ts';
+import { attentionCount, statusKey } from '../src/state/conversationStatus.ts';
 import { jobFeedTitles } from '../src/components/JobFeed.tsx';
 
 const reset = (): void => {
@@ -154,6 +155,9 @@ describe('a token flush', () => {
       interruptedKey(useChatStore.getState(), cid),
       eventStreamBudget(useChatStore.getState()),
       watchedSessionKey(useChatStore.getState()),
+      statusKey(useChatStore.getState(), cid, true),
+      statusKey(useChatStore.getState(), cid, false),
+      attentionCount(useChatStore.getState(), true),
     ];
     const before = read();
 

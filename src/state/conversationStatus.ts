@@ -1,0 +1,310 @@
+/**
+ * What a conversation is doing for the person, as one word and one line.
+ *
+ * One status language for every surface that lists conversations (sidebar row, switcher, board,
+ * tab title): the state decides the glyph, `line` is the sentence under the title, and `since` is
+ * when the state began so the surface can count up with the shared ticker rather than carry its
+ * own clock. Pure over the conversation and a small context, so it cannot drift from the store.
+ *
+ * Priority when several apply: needs you, failed, answering, in line, calculating, unread,
+ * interrupted, idle. The running-calculation count is reported whatever state wins.
+ *
+ * The scan that finds open jobs and open questions reads every trace, so it is cached per
+ * `messages` array: a streaming conversation rescans once per flush, every other conversation not
+ * at all.
+ */
+
+import { turnActivity } from './turnActivity.ts';
+import { RECONCILE_WINDOW_MS } from './jobReconcile.ts';
+import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
+import type { ChatState, JobFeedItem } from './chatStore.ts';
+import type { AssistantMessage, ChatMessage, Conversation, HeldSend, LiveTurn } from './types.ts';
+
+export type ConversationState =
+  | 'needs_you'
+  | 'failed'
+  | 'answering'
+  | 'in_line'
+  | 'calculating'
+  | 'unread'
+  | 'interrupted'
+  | 'idle';
+
+export interface ConversationStatus {
+  state: ConversationState;
+  /** Durable runs known to be open for this conversation, whichever state won. */
+  runningJobs: number;
+  /** The sentence under the title; empty when there is nothing to say. */
+  line: string;
+  /**
+   * When the winning state began (epoch ms): the turn's start, the oldest open run's launch (so
+   * "longest 1 h 12 m" is `now - since`), the moment a result arrived. `null` when it has no
+   * beginning worth counting from.
+   */
+  since: number | null;
+}
+
+/** A run known to be open that is not (only) in a transcript: from the tracker or `/activity`. */
+export interface KnownJob {
+  jobId: string;
+  startedAt: number;
+}
+
+export interface StatusContext {
+  /** This conversation's running or followed turn. */
+  turn: LiveTurn | undefined;
+  /** A message of this conversation waiting for a free slot. */
+  held: HeldSend | undefined;
+  /** Endings this browser has received; an ending here closes the run in any transcript. */
+  jobFeed: readonly JobFeedItem[];
+  /** The conversation is on screen and the tab visible: nothing in it is news. */
+  viewing: boolean;
+  /** Runs open for this conversation that the transcript does not show. */
+  knownJobs?: readonly KnownJob[];
+  now?: number;
+}
+
+/** What a trace scan finds. */
+interface Scan {
+  /** Runs launched in a transcript and never reported over, newest launch last. */
+  openJobs: KnownJob[];
+  /** Job ids a transcript row reports over, so a feed or tracker entry cannot reopen them. */
+  endedJobIds: Set<string>;
+  /** The newest message is an assistant turn that asks the person something. */
+  asking: boolean;
+  /** Time of the newest failed-run row in any transcript. */
+  lastJobFailureAt: number;
+}
+
+const scans = new WeakMap<readonly ChatMessage[], Scan>();
+
+function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
+  const cached = scans.get(messages);
+  if (cached) return cached;
+  const open = new Map<string, KnownJob>();
+  const ended = new Set<string>();
+  let lastJobFailureAt = 0;
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const entry of message.trace) {
+      if (entry.kind === 'job_completed' && entry.job?.jobId) ended.add(entry.job.jobId);
+      if (entry.kind === 'job_failed' && entry.jobFailure?.jobId) {
+        ended.add(entry.jobFailure.jobId);
+        lastJobFailureAt = Math.max(lastJobFailureAt, entry.at);
+      }
+      if (entry.kind === 'job_started' && entry.job?.jobId && !entry.job.settled) {
+        // A launch older than the feed's retention is history, as in `awaitedJobs`.
+        if (entry.at > now - RECONCILE_WINDOW_MS) {
+          open.set(entry.job.jobId, { jobId: entry.job.jobId, startedAt: entry.at });
+        }
+      }
+    }
+  }
+  const last = messages.at(-1);
+  const asking =
+    last?.role === 'assistant' &&
+    last.status !== 'streaming' &&
+    last.trace.some((e) => e.kind === 'question' || e.kind === 'approval_request');
+  const scan: Scan = {
+    openJobs: [...open.values()].filter((job) => !ended.has(job.jobId)),
+    endedJobIds: ended,
+    asking,
+    lastJobFailureAt,
+  };
+  scans.set(messages, scan);
+  return scan;
+}
+
+const newestAssistant = (messages: readonly ChatMessage[]): AssistantMessage | undefined => {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (m?.role === 'assistant') return m;
+  }
+  return undefined;
+};
+
+/** Feed items for this conversation that are news: received after it was last looked at. */
+const newFeed = (conv: Conversation, feed: readonly JobFeedItem[]): JobFeedItem[] => {
+  const viewed = viewedAt(conv);
+  return feed.filter(
+    (item) => item.conversationId === conv.id && !item.dismissed && item.receivedAt > viewed,
+  );
+};
+
+/**
+ * When something that counts as news last happened here: the newest answer to end or run to
+ * report. A primitive that moves only on such an event, for the effect that marks it viewed.
+ */
+export function newestEventAt(conv: Conversation, feed: readonly JobFeedItem[]): number {
+  const last = newestAssistant(conv.messages);
+  let at = last && last.status !== 'streaming' ? (last.endedAt ?? 0) : 0;
+  for (const item of feed) {
+    if (item.conversationId === conv.id && !item.dismissed) at = Math.max(at, item.receivedAt);
+  }
+  return at;
+}
+
+const countJobs = (n: number): string => `${n} ${n === 1 ? 'calculation' : 'calculations'}`;
+
+export function conversationStatus(conv: Conversation, ctx: StatusContext): ConversationStatus {
+  const now = ctx.now ?? Date.now();
+  const scan = scanMessages(conv.messages, now);
+  const last = newestAssistant(conv.messages);
+  const viewed = viewedAt(conv);
+
+  // Open runs: the transcript's, plus any the tracker or `/activity` knows of, less any this
+  // browser has seen end.
+  const endedByFeed = new Set(ctx.jobFeed.map((item) => item.event.job_id));
+  const open = new Map<string, KnownJob>();
+  for (const job of [...scan.openJobs, ...(ctx.knownJobs ?? [])]) {
+    if (endedByFeed.has(job.jobId) || scan.endedJobIds.has(job.jobId)) continue;
+    const held = open.get(job.jobId);
+    if (!held || job.startedAt < held.startedAt) open.set(job.jobId, job);
+  }
+  const jobs = [...open.values()];
+  const oldestJob = jobs.length > 0 ? Math.min(...jobs.map((j) => j.startedAt)) : null;
+  const result = (
+    state: ConversationState,
+    line: string,
+    since: number | null,
+  ): ConversationStatus => ({ state, runningJobs: jobs.length, line, since });
+
+  if (scan.asking && !ctx.turn) {
+    const approval = last?.trace.some((e) => e.kind === 'approval_request');
+    return result(
+      'needs_you',
+      approval ? 'Approve plan' : 'Question for you',
+      last?.endedAt ?? null,
+    );
+  }
+
+  const news = ctx.viewing ? [] : newFeed(conv, ctx.jobFeed);
+  const turnFailed =
+    !ctx.viewing &&
+    !ctx.turn &&
+    last?.status === 'error' &&
+    (last.endedAt ?? 0) > viewed &&
+    last.error?.kind !== 'turn_interrupted';
+  const jobFailed =
+    !ctx.viewing &&
+    (news.some((item) => item.event.type === 'job_failed') || scan.lastJobFailureAt > viewed);
+  if (turnFailed || jobFailed) {
+    const reason = turnFailed
+      ? (last?.error?.message ?? 'The answer failed')
+      : 'Calculation failed';
+    return result('failed', reason, turnFailed ? (last?.endedAt ?? null) : null);
+  }
+
+  if (ctx.turn) {
+    const message = last && last.id === ctx.turn.messageId ? last : undefined;
+    // A turn that has produced nothing yet and sits in a queue is waiting, not answering.
+    if (message && message.trace.length === 0 && !message.streamedText) {
+      const waiting = turnActivity(message);
+      if (waiting.kind === 'queued') return result('in_line', waiting.label, ctx.turn.startedAt);
+    }
+    const activity = message ? turnActivity(message) : null;
+    const line = activity
+      ? `${activity.label}${activity.detail ? ` · ${activity.detail}` : ''}`
+      : 'Answering';
+    return result('answering', line, ctx.turn.startedAt);
+  }
+
+  if (ctx.held) {
+    return result(
+      'in_line',
+      `Starts when one of your ${MAX_PARALLEL_TURNS} running answers finishes`,
+      ctx.held.since,
+    );
+  }
+
+  if (jobs.length > 0) {
+    // The longest run's age is `since`, counted up by the surface with the shared ticker: a
+    // duration in this string would be stale the moment it was built.
+    return result('calculating', countJobs(jobs.length), oldestJob);
+  }
+
+  if (!ctx.viewing) {
+    const answered = last && last.status === 'done' && (last.endedAt ?? 0) > viewed;
+    const finished = news.find((item) => item.event.type === 'job_completed');
+    if (answered || finished) {
+      return result(
+        'unread',
+        answered ? 'Answer ready' : 'Calculation finished',
+        answered ? (last.endedAt ?? null) : (finished?.receivedAt ?? null),
+      );
+    }
+  }
+
+  if (last?.interruptedByReload && !ctx.turn) {
+    return result('interrupted', 'Interrupted by reload — open to recover', last.endedAt ?? null);
+  }
+
+  return result('idle', '', null);
+}
+
+/** Whether something in the conversation is news the person has not looked at. */
+export function needsAttention(state: ConversationState): boolean {
+  return state === 'needs_you' || state === 'failed' || state === 'unread';
+}
+
+/* ── store access ──────────────────────────────────────────────────────────── */
+
+/**
+ * The context for one conversation from the store. `viewing` is passed in because the store does
+ * not know whether the tab is visible.
+ */
+export function statusContext(s: ChatState, id: string, viewing: boolean): StatusContext {
+  return {
+    turn: s.turns[id],
+    held: s.heldSends[id],
+    jobFeed: s.jobFeed,
+    viewing: viewing && s.activeId === id,
+  };
+}
+
+/**
+ * The conversation's status as one string, for a zustand selector: it changes when the state, the
+ * line, the count or the start does, and not when a token arrives, so a row subscribed to it does
+ * not render per token. Decode with `parseStatusKey`. Empty for an unknown conversation.
+ */
+export function statusKey(s: ChatState, id: string, viewing: boolean): string {
+  const conv = s.conversations[id];
+  if (!conv) return '';
+  const status = conversationStatus(conv, statusContext(s, id, viewing));
+  return JSON.stringify([status.state, status.runningJobs, status.line, status.since]);
+}
+
+const IDLE: ConversationStatus = { state: 'idle', runningJobs: 0, line: '', since: null };
+
+export function parseStatusKey(key: string): ConversationStatus {
+  if (!key) return IDLE;
+  try {
+    const [state, runningJobs, line, since] = JSON.parse(key) as [
+      ConversationState,
+      number,
+      string,
+      number | null,
+    ];
+    return { state, runningJobs, line, since };
+  } catch {
+    return IDLE;
+  }
+}
+
+/**
+ * How many conversations hold news — an answer, a failure, a question — that the person has not
+ * seen, as a number for the tab title. Feed items that belong to no conversation count one each.
+ */
+export function attentionCount(s: ChatState, viewing: boolean): number {
+  let count = 0;
+  for (const id of s.order) {
+    const conv = s.conversations[id];
+    if (!conv) continue;
+    const { state } = conversationStatus(conv, statusContext(s, id, viewing));
+    if (needsAttention(state)) count += 1;
+  }
+  for (const item of s.jobFeed) {
+    if (item.conversationId === null && !item.seen && !item.dismissed) count += 1;
+  }
+  return count;
+}

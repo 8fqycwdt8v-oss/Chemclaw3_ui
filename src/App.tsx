@@ -11,6 +11,7 @@ import { api } from './api/client.ts';
 import { logger } from './lib/logger.ts';
 import { useJobStreams } from './hooks/useJobStreams.ts';
 import { useJobNotifications } from './hooks/useJobNotifications.ts';
+import { useMarkViewed } from './hooks/useConversationStatus.ts';
 import { useVisualViewport } from './hooks/useVisualViewport.ts';
 import { useShortcuts, type Shortcut } from './hooks/useShortcuts.ts';
 import { ShortcutSheet } from './components/ShortcutSheet.tsx';
@@ -345,6 +346,7 @@ export function AppShell({
     [navigate],
   );
   useShortcuts(shortcuts);
+  useMarkViewed(conversationId);
 
   useVisualViewport();
   useRemoteTranscript(conversationId, rehydrateNonce);

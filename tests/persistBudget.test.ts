@@ -257,6 +257,48 @@ describe('the claimed-mailbox lists', () => {
 });
 
 describe('two tabs on one account', () => {
+  it('keeps the later of the two read markers, whichever copy of the conversation wins', async () => {
+    const { useChatStore, flushChatPersistence } = await freshStore();
+    const { fake, store } = budgeted(5_000_000);
+    vi.stubGlobal('localStorage', fake);
+
+    const mine = useChatStore.getState().createConversation();
+    const ours = useChatStore.getState().conversations[mine];
+    // The other tab looked at it later, and wrote an older copy of everything else.
+    store.set(
+      KEY,
+      JSON.stringify({
+        version: 4,
+        state: {
+          conversations: {
+            [mine]: { ...ours, updatedAt: 1, lastViewedAt: 9_999_999_999_999 },
+          },
+          order: [mine],
+          activeId: mine,
+          drafts: {},
+          jobFeed: [],
+          notifyOnJobComplete: false,
+        },
+      }),
+    );
+
+    // A write after the other tab's, so there is something to merge into.
+    useChatStore.getState().appendUserMessage(mine, 'a question');
+    flushChatPersistence();
+
+    const written = JSON.parse(store.get(KEY) ?? '{}') as {
+      state: {
+        conversations: Record<string, { lastViewedAt: number; updatedAt: number }>;
+      };
+    };
+    expect(written.state.conversations[mine]?.lastViewedAt).toBe(9_999_999_999_999);
+    // Content is still ours: reading elsewhere does not rewrite it.
+    expect(written.state.conversations[mine]?.updatedAt).toBe(
+      useChatStore.getState().conversations[mine]?.updatedAt,
+    );
+    expect(ours).toBeDefined();
+  });
+
   it('does not erase a conversation the other tab wrote', async () => {
     const { useChatStore, flushChatPersistence } = await freshStore();
     // Both tabs resolve to the same key, read it once at boot, and then write their whole map

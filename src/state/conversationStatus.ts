@@ -172,7 +172,8 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
     const approval = last?.trace.some((e) => e.kind === 'approval_request');
     return result(
       'needs_you',
-      approval ? 'Approve plan' : 'Question for you',
+      // Not "Approve plan": that is the decision button's name, and a row must not answer to it.
+      approval ? 'Plan waits for your decision' : 'Question for you',
       last?.endedAt ?? null,
     );
   }

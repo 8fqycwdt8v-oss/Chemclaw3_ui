@@ -4,10 +4,12 @@
  */
 
 import { DropdownMenu as M } from 'radix-ui';
+import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export const DropdownMenu = M.Root;
 export const DropdownMenuTrigger = M.Trigger;
+export const DropdownMenuSub = M.Sub;
 
 export function DropdownMenuContent({
   className,
@@ -97,5 +99,46 @@ export function DropdownMenuRadioItem({
       </span>
       {children}
     </M.RadioItem>
+  );
+}
+
+export function DropdownMenuSubTrigger({
+  className,
+  children,
+  ...props
+}: React.ComponentProps<typeof M.SubTrigger>): React.JSX.Element {
+  return (
+    <M.SubTrigger
+      className={cn(
+        'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none',
+        'focus:bg-surface-sunken data-[state=open]:bg-surface-sunken',
+        "[&_svg:not([class*='size-'])]:size-4 [&_svg]:text-ink-subtle",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      <ChevronRight className="ml-auto" aria-hidden />
+    </M.SubTrigger>
+  );
+}
+
+export function DropdownMenuSubContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof M.SubContent>): React.JSX.Element {
+  return (
+    <M.Portal>
+      <M.SubContent
+        sideOffset={4}
+        className={cn(
+          'z-50 min-w-44 overflow-hidden rounded-lg border border-border-subtle bg-surface-overlay p-1 shadow-md',
+          'data-[state=open]:animate-in data-[state=open]:fade-in-0',
+          'data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
+          className,
+        )}
+        {...props}
+      />
+    </M.Portal>
   );
 }

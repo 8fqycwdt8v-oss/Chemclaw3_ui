@@ -294,7 +294,7 @@ describe('the states', () => {
     });
     expect(conversationStatus(asking, ctx())).toMatchObject({
       state: 'needs_you',
-      line: 'Approve plan',
+      line: 'Plan waits for your decision',
       runningJobs: 1,
     });
 

@@ -44,6 +44,8 @@ function serve(): void {
             }),
       );
     }
+    // This service has no projects, so the list stays flat.
+    if (url.endsWith('/projects')) return Promise.resolve(new Response('', { status: 404 }));
     // The sessions listing this panel reads on mount.
     return Promise.resolve(
       new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }),

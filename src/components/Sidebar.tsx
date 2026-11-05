@@ -1,12 +1,12 @@
 /**
  * Conversation list: the server's sessions (`GET /sessions`) merged with the local list, so
- * conversations from another device appear; a local title wins. The panel body is shared by the
- * persistent column (>= lg) and the mobile Sheet, so navigation and "Reset app" are always
- * reachable.
+ * conversations from another device appear; a local title wins. Rows carry their status
+ * (`StatusGlyph`, a live line); what needs the person is pinned above the rest; with projects
+ * (`api/projects.ts`) the list is grouped by project. The panel body is shared by the persistent
+ * column (>= lg) and the mobile Sheet, so navigation and "Reset app" are always reachable.
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { useShallow } from 'zustand/react/shallow';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
   BookOpen,
@@ -15,6 +15,7 @@ import {
   GitBranch,
   LogOut,
   MoreHorizontal,
+  Pencil,
   Plus,
   Search,
   Server,
@@ -35,8 +36,6 @@ import { keys, useApiInfiniteQuery, useApiQuery } from '../api/queryClient.ts';
 import { sharedSessionsQuery } from '../api/queries.ts';
 import type { AuthProvider } from '../auth/types.ts';
 import { useChatStore, newConversation, forgetLocalHistory } from '../state/chatStore.ts';
-import type { ChatState } from '../state/chatStore.ts';
-import { activityAt } from '../state/turns.ts';
 import type { Conversation } from '../state/types.ts';
 import { announceStatus } from '../state/announce.ts';
 import { relativeTime } from '../lib/format.ts';
@@ -53,6 +52,24 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ConfirmDialog } from '@/components/chem/ConfirmDialog';
 import { StatusDot } from '@/components/chem/StatusDot';
+import { StatusGlyph, STATE_LABEL } from '@/components/chem/StatusGlyph';
+import { LiveLine } from './LiveLine.tsx';
+import { useConversationStatus } from '../hooks/useConversationStatus.ts';
+import {
+  applyPlacements,
+  createInCurrentProject,
+  loadProjects,
+  projectsEnabled,
+  useProjects,
+} from '../state/projects.ts';
+import {
+  SHARED,
+  parseSidebarLayout,
+  sidebarLayoutKey,
+  type SidebarGroup,
+} from '../state/sidebarLayout.ts';
+import { useDocumentVisible } from '../lib/visibility.ts';
+import { projectIdOf } from '../api/projects.ts';
 import { NotifyToggle } from '@/components/chem/NotifyToggle';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
@@ -94,6 +111,9 @@ function adoptSessions(remote: SessionSummary[]): number {
         lastViewedAt: Number.isNaN(touched) ? created : touched,
         // The backend has a transcript for this one, so the rehydrate effect should read it.
         sessionOrigin: 'server' as const,
+        // Where this person filed it, when the service says (the field is not in the pinned
+        // contract yet, so it is read off the summary rather than typed).
+        ...(projectIdOf(summary) ? { projectId: projectIdOf(summary) } : {}),
       };
       next[conversation.id] = conversation;
       ids.push(conversation.id);
@@ -174,6 +194,7 @@ function useServerSessions(): {
   moreFailed: 'retry' | 'final' | null;
 } {
   const { auth, ready } = useAuth();
+  const projectsOn = useProjects(projectsEnabled);
   /**
    * The listing as pages; `getNextPageParam` reads the cursor. Disabled until auth resolves (the
    * placeholder provider throws).
@@ -191,8 +212,13 @@ function useServerSessions(): {
   const pages = data?.pages;
   useEffect(() => {
     if (!pages) return;
-    for (const page of pages) adoptSessions(page.sessions);
-  }, [pages]);
+    for (const page of pages) {
+      adoptSessions(page.sessions);
+      applyPlacements(page.sessions);
+    }
+    // Placements are read only once the service has said it has projects, so a list that arrived
+    // first is read again then.
+  }, [pages, projectsOn]);
 
   // Note when the listing failed (missing route vs refused token look identical otherwise); clears
   // on the next success.
@@ -224,48 +250,6 @@ function useServerSessions(): {
     loadingMore: isFetchingNextPage,
     moreFailed,
   };
-}
-
-/**
- * Each conversation's searchable text, lowercased, cached per conversation object (replaced only
- * when it changes), so a streaming turn rebuilds one entry per frame. A `WeakMap` evicts exactly
- * when the conversation is gone.
- */
-const haystacks = new WeakMap<Conversation, string>();
-
-function haystack(c: Conversation): string {
-  const cached = haystacks.get(c);
-  if (cached !== undefined) return cached;
-  // Titles are derived from the first message, so searching them alone would miss anything said
-  // later — which is most of what a chemist wants to find again (a batch number, a ligand).
-  const built = [
-    c.title,
-    ...c.messages.map((m) => (m.role === 'user' ? m.text : m.finalText || m.streamedText)),
-  ]
-    .join('\n')
-    .toLowerCase();
-  haystacks.set(c, built);
-  return built;
-}
-
-/**
- * The conversation ids this panel lists, newest first, filtered by search. Pure, so the
- * subscription can be a shallow-compared array.
- */
-export function visibleConversationIds(state: ChatState, needle: string): string[] {
-  // The store prepends on create but server-merged stubs were appended, so a conversation used
-  // ten minutes ago could sit below one from last month. By the last time the person sent, not
-  // `updatedAt`, which moves on every token and would swap two streaming rows 60 times a second.
-  const at = (id: string): number => {
-    const c = state.conversations[id];
-    return c ? activityAt(c) : 0;
-  };
-  const sorted = [...state.order].sort((a, b) => at(b) - at(a));
-  if (!needle) return sorted;
-  return sorted.filter((id) => {
-    const c = state.conversations[id];
-    return c ? haystack(c).includes(needle) : false;
-  });
 }
 
 /**
@@ -336,7 +320,12 @@ async function forkConversation(
   }
 }
 
-function ConversationRow({
+/** What the row's title is drawn in: news and questions are bold, the rest as before. */
+const LOUD = new Set(['unread', 'needs_you', 'failed']);
+
+export const CONVERSATION_DRAG_TYPE = 'application/x-chemclaw-conversation';
+
+export function ConversationRow({
   id,
   active,
   onSelect,
@@ -345,61 +334,135 @@ function ConversationRow({
   active: boolean;
   onSelect: () => void;
 }): React.JSX.Element | null {
-  const conversation = useChatStore((s) => s.conversations[id]);
+  // Primitives only, so a token flush in this conversation does not render its row.
+  const exists = useChatStore((s) => Boolean(s.conversations[id]));
+  const title = useChatStore((s) => s.conversations[id]?.title ?? '');
+  const contextLost = useChatStore((s) => s.conversations[id]?.contextLost ?? false);
+  const member = useChatStore((s) => Boolean(s.conversations[id]?.membership));
+  const owner = useChatStore((s) => s.conversations[id]?.membership?.owner ?? '');
+  // While a turn runs the status line is the story; the clock for an idle row is read at rest.
+  const touched = useChatStore((s) => (s.turns[id] ? 0 : (s.conversations[id]?.updatedAt ?? 0)));
+  const status = useConversationStatus(id);
+  const enabled = useProjects(projectsEnabled);
   const { auth } = useAuth();
   const navigate = useNavigate();
-  if (!conversation) return null;
+  const [renaming, setRenaming] = useState(false);
+  // "Rename" was chosen. The field opens when the menu has finished closing, because a modal menu
+  // traps focus until then and would pull it back out of the field.
+  const openingRename = useRef(false);
+  if (!exists) return null;
 
   return (
-    <li className="group/row relative">
-      <button
-        type="button"
-        onClick={onSelect}
-        // `aria-current` marks the active row for assistive tech.
-        aria-current={active ? 'page' : undefined}
-        className={cn(
-          'w-full rounded-lg px-2.5 py-2 pr-9 text-left transition-colors',
-          'focus-ring',
-          active ? 'bg-surface-raised shadow-2xs' : 'hover:bg-surface-raised/60',
-        )}
-      >
-        <span className="flex items-center gap-1.5">
-          {conversation.contextLost && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">
-                  <TriangleAlert aria-hidden className="size-3 shrink-0 text-warn" />
-                  <span className="sr-only-live">Server session was replaced.</span>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>Server session was replaced</TooltipContent>
-            </Tooltip>
+    <li
+      className="group/row relative"
+      draggable={enabled && !renaming}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(CONVERSATION_DRAG_TYPE, id);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+    >
+      {renaming ? (
+        <RenameField
+          initial={title}
+          onDone={(next) => {
+            setRenaming(false);
+            if (next !== null) {
+              void import('../state/projectEdits.ts').then((m) =>
+                m.renameConversation(auth, id, next),
+              );
+            }
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={onSelect}
+          // `aria-current` marks the active row for assistive tech.
+          aria-current={active ? 'page' : undefined}
+          className={cn(
+            'flex w-full items-start gap-2 rounded-lg px-2.5 py-2 pr-9 text-left transition-colors',
+            'focus-ring',
+            active ? 'bg-surface-raised shadow-2xs' : 'hover:bg-surface-raised/60',
           )}
-          <span className="truncate text-sm">{conversation.title}</span>
-        </span>
-        <span className="mt-0.5 block truncate text-2xs text-ink-subtle">
-          {relativeTime(conversation.updatedAt)}
-          {conversation.membership?.owner && ` · from ${conversation.membership.owner}`}
-        </span>
-      </button>
+        >
+          <StatusGlyph
+            state={status.state}
+            runningJobs={status.runningJobs}
+            spoken={false}
+            className="mt-0.5"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              {contextLost && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex">
+                      <TriangleAlert aria-hidden className="size-3 shrink-0 text-warn" />
+                      <span className="sr-only-live">Server session was replaced.</span>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>Server session was replaced</TooltipContent>
+                </Tooltip>
+              )}
+              <span className={cn('truncate text-sm', LOUD.has(status.state) && 'font-semibold')}>
+                {title}
+              </span>
+              {/* After the title, so the row's name starts with it. */}
+              <span className="sr-only-live">{STATE_LABEL[status.state]}</span>
+            </span>
+            <span className="mt-0.5 block truncate text-2xs text-ink-subtle">
+              <LiveLine
+                status={status}
+                fallback={`${touched ? relativeTime(touched) : ''}${owner ? ` · from ${owner}` : ''}`}
+              />
+            </span>
+          </span>
+        </button>
+      )}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={`Actions for ${conversation.title}`}
+            aria-label={`Actions for ${title}`}
             className={cn(
               'absolute top-1.5 right-1.5 opacity-0 transition-opacity',
-              'group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
+              // Never only on hover: a touch screen has none, and a keyboard reaches it by focus.
+              'group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100',
+              'pointer-coarse:opacity-100 data-[state=open]:opacity-100',
             )}
           >
             <MoreHorizontal />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(e) => {
+            if (!openingRename.current) return;
+            openingRename.current = false;
+            // Focus goes to the name field, not back to the button.
+            e.preventDefault();
+            setRenaming(true);
+          }}
+        >
+          {!member && (
+            <DropdownMenuItem
+              onSelect={() => {
+                openingRename.current = true;
+              }}
+            >
+              <Pencil />
+              Rename
+            </DropdownMenuItem>
+          )}
+          {enabled && (
+            <Suspense fallback={null}>
+              <MoveMenu id={id} />
+            </Suspense>
+          )}
           {/* Somebody else's conversation: Branch and Delete are the owner's (the service refuses a member), so a member is offered Leave. */}
-          {conversation.membership && (
+          {member && (
             <ConfirmDialog
               trigger={
                 <DropdownMenuItem tone="danger" onSelect={(e) => e.preventDefault()}>
@@ -414,10 +477,50 @@ function ConversationRow({
               onConfirm={() => void leaveConversation(id, auth)}
             />
           )}
-          {!conversation.membership && <OwnerActions id={id} auth={auth} navigate={navigate} />}
+          {!member && <OwnerActions id={id} auth={auth} navigate={navigate} />}
         </DropdownMenuContent>
       </DropdownMenu>
     </li>
+  );
+}
+
+/** The name field a row turns into: Enter keeps, Escape or leaving it unchanged does not. */
+export function RenameField({
+  initial,
+  label = 'Conversation name',
+  onDone,
+}: {
+  initial: string;
+  label?: string;
+  onDone: (next: string | null) => void;
+}): React.JSX.Element {
+  const ref = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const finish = (next: string | null): void => {
+    if (done.current) return;
+    done.current = true;
+    onDone(next);
+  };
+  return (
+    <input
+      ref={ref}
+      defaultValue={initial}
+      aria-label={label}
+      maxLength={120}
+      className="focus-ring w-full rounded-lg border border-border-strong bg-surface px-2.5 py-2 text-sm"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') finish(e.currentTarget.value);
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          finish(null);
+        }
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+    />
   );
 }
 
@@ -511,6 +614,70 @@ function SidebarLink({
   );
 }
 
+const MoveMenu = lazy(() => import('./SidebarProjects.tsx').then((m) => ({ default: m.MoveMenu })));
+
+const ProjectGroups = lazy(() =>
+  import('./SidebarProjects.tsx').then((m) => ({ default: m.ProjectGroups })),
+);
+
+/**
+ * Without projects the list is what it always was: the person's conversations, then a "Shared with
+ * me" heading. Also the placeholder while the project groups load.
+ */
+function FlatGroups({
+  groups,
+  activeId,
+  onOpen,
+}: {
+  groups: SidebarGroup[];
+  activeId: string | null;
+  onOpen: (id: string) => void;
+}): React.JSX.Element {
+  const own = groups.filter((g) => g.key !== SHARED).flatMap((g) => g.ids);
+  const shared = groups.find((g) => g.key === SHARED)?.ids ?? [];
+  return (
+    <>
+      <ul className="space-y-1">
+        {own.map((id) => (
+          <ConversationRow key={id} id={id} active={id === activeId} onSelect={() => onOpen(id)} />
+        ))}
+      </ul>
+      {/* A heading within the one "Conversations" navigation, not a second landmark. */}
+      {shared.length > 0 && (
+        <>
+          <h2 className="px-2.5 pt-4 pb-1 text-2xs font-semibold tracking-wide text-ink-subtle uppercase">
+            Shared with me
+          </h2>
+          <ul aria-label="Shared with me" className="space-y-1">
+            {shared.map((id) => (
+              <ConversationRow
+                key={id}
+                id={id}
+                active={id === activeId}
+                onSelect={() => onOpen(id)}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Ask the service for projects once, and again when the tab returns after a failed read. */
+function useProjectsLoaded(): void {
+  const { auth, ready } = useAuth();
+  useEffect(() => {
+    if (!ready) return;
+    void loadProjects(auth);
+    const onVisible = (): void => {
+      if (!document.hidden && useProjects.getState().status === 'failed') void loadProjects(auth);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [auth, ready]);
+}
+
 export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.JSX.Element {
   const navigate = useNavigate();
   const activeId = useChatStore((s) => s.activeId);
@@ -524,18 +691,17 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
 
-  // Subscribe to the id list (shallow-compared), not the conversations map, which changes on every
-  // token flush; each row subscribes to its own conversation.
-  const visible = useChatStore(useShallow((s) => visibleConversationIds(s, needle)));
-  // Shared conversations are listed under their own heading.
-  const sharedIds = useChatStore(
-    useShallow((s) => visible.filter((id) => s.conversations[id]?.membership)),
+  // One string for the whole arrangement (strip, groups, counts), so a token flush that changes
+  // none of it renders nothing; each row subscribes to its own conversation.
+  const visibleTab = useDocumentVisible();
+  const enabled = useProjects(projectsEnabled);
+  const projects = useProjects((s) => s.projects);
+  const layoutKey = useChatStore((s) =>
+    sidebarLayoutKey(s, needle, visibleTab, enabled ? projects : null),
   );
-  const ownIds = useMemo(() => {
-    const shared = new Set(sharedIds);
-    return visible.filter((id) => !shared.has(id));
-  }, [visible, sharedIds]);
+  const layout = useMemo(() => parseSidebarLayout(layoutKey), [layoutKey]);
   useSharedSessions();
+  useProjectsLoaded();
 
   const open = (id: string): void => {
     // Read at click time, so this panel does not subscribe to the whole map.
@@ -557,7 +723,7 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
           className="w-full justify-start"
           onClick={() => {
             // Push, so Back returns to where they were. The URL-sync effect only ever replaces.
-            void navigate(`/c/${useChatStore.getState().createConversation()}`);
+            void navigate(`/c/${createInCurrentProject()}`);
             onNavigate?.();
           }}
         >
@@ -585,26 +751,23 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
       </div>
 
       <nav aria-label="Conversations" className="flex-1 overflow-y-auto px-2 pb-3">
-        {needle && visible.length === 0 && (
+        {needle && layout.matches === 0 && (
           <p className="px-2.5 py-2 text-xs text-ink-muted">
             Nothing matches “{query.trim()}”. Only conversations stored in this browser are
             searched.
           </p>
         )}
-        <ul className="space-y-1">
-          {ownIds.map((id) => (
-            <ConversationRow key={id} id={id} active={id === activeId} onSelect={() => open(id)} />
-          ))}
-        </ul>
 
-        {/* A heading within the one "Conversations" navigation, not a second landmark. */}
-        {sharedIds.length > 0 && (
-          <>
-            <h2 className="px-2.5 pt-4 pb-1 text-2xs font-semibold tracking-wide text-ink-subtle uppercase">
-              Shared with me
+        {/* Pinned above everything while something is waiting on the person: a question, an
+            approval or a failure. A conversation is listed here or in its group, never both. */}
+        {layout.strip.length > 0 && (
+          <section>
+            <h2 className="flex items-center gap-1.5 px-2.5 pt-1 pb-1 text-2xs font-semibold tracking-wide text-warn-ink uppercase">
+              Needs you
+              <Badge tone="warn">{layout.strip.length}</Badge>
             </h2>
-            <ul aria-label="Shared with me" className="space-y-1">
-              {sharedIds.map((id) => (
+            <ul aria-label="Needs you" className="space-y-1">
+              {layout.strip.map((id) => (
                 <ConversationRow
                   key={id}
                   id={id}
@@ -613,7 +776,22 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
                 />
               ))}
             </ul>
-          </>
+          </section>
+        )}
+
+        {enabled ? (
+          <Suspense
+            fallback={<FlatGroups groups={layout.groups} activeId={activeId} onOpen={open} />}
+          >
+            <ProjectGroups
+              groups={layout.groups}
+              activeId={activeId}
+              searching={Boolean(needle)}
+              onOpen={open}
+            />
+          </Suspense>
+        ) : (
+          <FlatGroups groups={layout.groups} activeId={activeId} onOpen={open} />
         )}
 
         {/* Only when the service advertised another page; hidden during search, which reads only local conversations. */}

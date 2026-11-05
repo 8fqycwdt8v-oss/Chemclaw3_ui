@@ -665,7 +665,8 @@ export interface ChatState {
    *  revocation must read as "blocked", not as "off". */
   notifyOnJobComplete: boolean;
 
-  createConversation: () => string;
+  /** A new, empty conversation; `projectId` files it where the person is working. */
+  createConversation: (projectId?: string | null) => string;
   selectConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
   clearAll: () => void;
@@ -1250,8 +1251,12 @@ export const useChatStore = create<ChatState>()(
 
       // Neither touches `turns`: a turn belongs to its conversation, not to the screen, and keeps
       // running while another conversation is open.
-      createConversation() {
+      createConversation(projectId) {
         const conversation = newConversation();
+        if (projectId) {
+          conversation.projectId = projectId;
+          conversation.projectPending = true;
+        }
         set((s) => ({
           conversations: { ...s.conversations, [conversation.id]: conversation },
           order: [conversation.id, ...s.order],
@@ -1390,7 +1395,7 @@ export const useChatStore = create<ChatState>()(
               ...s.conversations,
               [conversationId]: {
                 ...conversation,
-                ...(first ? { title: titleFrom(first.text) } : {}),
+                ...(first && !conversation.customTitle ? { title: titleFrom(first.text) } : {}),
                 messages,
               },
             },
@@ -1543,7 +1548,7 @@ export const useChatStore = create<ChatState>()(
               ...s.conversations,
               [conversationId]: {
                 ...conversation,
-                title: isFirst ? titleFrom(text) : conversation.title,
+                title: isFirst && !conversation.customTitle ? titleFrom(text) : conversation.title,
                 updatedAt: Date.now(),
                 lastActivityAt: Date.now(),
                 messages: [

@@ -268,7 +268,7 @@ describe('two tabs on one account', () => {
     store.set(
       KEY,
       JSON.stringify({
-        version: 4,
+        version: 3,
         state: {
           conversations: {
             [mine]: { ...ours, updatedAt: 1, lastViewedAt: 9_999_999_999_999 },

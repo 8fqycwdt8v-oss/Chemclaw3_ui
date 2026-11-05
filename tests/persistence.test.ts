@@ -185,4 +185,14 @@ describe('migratePersisted', () => {
     });
     expect(status.state).toBe('idle');
   });
+
+  it('still writes schema 3, so a rollback to an older bundle keeps the history', async () => {
+    const { useChatStore } = await import('../src/state/chatStore.ts');
+    expect(useChatStore.persist.getOptions().version).toBe(3);
+  });
+
+  it('adds the read-state fields to a schema-3 save written without them', () => {
+    const next = migratePersisted(v2State({ conversations: { a: v2Conversation('a') } }), 3);
+    expect(next.conversations.a).toMatchObject({ lastViewedAt: 2, lastActivityAt: 2 });
+  });
 });

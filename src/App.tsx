@@ -25,6 +25,8 @@ import { RightColumn } from './components/exhibits/RightColumn.tsx';
 import { transcriptToMessages } from './state/transcript.ts';
 import { resumeInterruptedTurn, stopTurn } from './state/sendMessage.ts';
 import { announceStatus } from './state/announce.ts';
+import { setNavigator } from './lib/navigateRef.ts';
+import { useToasts } from './state/toasts.ts';
 import { listedOrder, neighbour, nextAttention, type Direction } from './state/navigation.ts';
 import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
@@ -35,6 +37,8 @@ import {
   useProjects,
 } from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
+
+const Toasts = lazy(() => import('./components/Toasts.tsx').then((m) => ({ default: m.Toasts })));
 
 const loadQuickSwitcher = () => import('./components/QuickSwitcher.tsx');
 const QuickSwitcher = lazy(() => loadQuickSwitcher().then((m) => ({ default: m.QuickSwitcher })));
@@ -418,6 +422,9 @@ export function AppShell({
     ];
   }, [navigate]);
   useShortcuts(shortcuts);
+  // A notification's click goes through the router, not a page load.
+  useEffect(() => setNavigator(navigate), [navigate]);
+  const toasting = useToasts((s) => s.items.length > 0);
   // Warm the switcher as soon as the app is idle, so the first Mod+K opens without a wait and
   // keys typed straight after it are not lost to a chunk still arriving.
   useEffect(() => {
@@ -468,6 +475,11 @@ export function AppShell({
             open={switcher.open}
             onOpenChange={(open) => setSwitcher((v) => ({ ...v, open }))}
           />
+        </Suspense>
+      )}
+      {toasting && (
+        <Suspense fallback={null}>
+          <Toasts />
         </Suspense>
       )}
       <Sidebar />

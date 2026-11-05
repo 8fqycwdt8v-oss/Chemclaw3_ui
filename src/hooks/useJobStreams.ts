@@ -28,6 +28,7 @@ import { MAX_BACKOFF_MS, backoff, sleep } from '../lib/backoff.ts';
 import { createStreamLeader, type Note, type StreamLeader } from '../state/jobStreamLeader.ts';
 import { reconcileAfterTakeover } from '../state/jobReconcile.ts';
 import { createJobTracker } from '../state/jobTracker.ts';
+import { setLeaderCheck } from '../state/notifyEvents.ts';
 import { CSRF_HEADER, CSRF_VALUE } from '../../shared/auth.ts';
 
 /**
@@ -193,6 +194,11 @@ export function useJobStreams(): void {
    */
   const membership = useRef<StreamLeader | null>(null);
   const tab = (): StreamLeader => (membership.current ??= createStreamLeader(applyNote));
+  // Notifications for a run's ending come from this tab only while it leads.
+  useEffect(() => {
+    setLeaderCheck(() => membership.current?.isLeader() ?? true);
+    return () => setLeaderCheck(() => true);
+  }, []);
   useEffect(
     () => () => {
       membership.current?.close();

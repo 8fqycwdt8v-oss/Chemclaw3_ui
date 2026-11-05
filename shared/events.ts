@@ -172,7 +172,14 @@ const exhibitDraftEvent = refine('exhibit_draft', G.exhibitDraftEvent, {
   kind: text(),
   op: oneOf(['create', 'revise'] as const, 'revise'),
 });
-const errorEvent = refine('error', G.errorEvent, { message: text('The turn failed.') });
+// `scope` (which budget a `budget_exhausted` spent) is not in the pinned contract yet. It is read
+// when the service sends it and ignored when it is absent or unknown, so an older service is
+// unchanged; it moves into `shared/generated` when the contract is bumped.
+const errorEvent = v.object({
+  ...G.errorEvent.entries,
+  message: text('The turn failed.'),
+  scope: v.fallback(v.optional(v.picklist(['session', 'account'] as const)), undefined),
+});
 
 /* ── the types ───────────────────────────────────────────────────────────── */
 

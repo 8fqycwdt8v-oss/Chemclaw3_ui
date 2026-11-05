@@ -147,13 +147,20 @@ export class ApiError extends Error {
   readonly correlationId: string;
   /** Seconds to wait before retrying, from `Retry-After`; zero when none was sent. */
   readonly retryAfterSeconds: number;
+  /** For `budget_exhausted`: which budget is spent, when the service says. */
+  readonly budgetScope: 'session' | 'account' | undefined;
 
   constructor(
     kind: ApiErrorKind,
     message: string,
     status?: number,
     /** Overrides the kind-derived default; the service may know better about one failure. */
-    options?: { retryable?: boolean; correlationId?: string; retryAfterSeconds?: number },
+    options?: {
+      retryable?: boolean;
+      correlationId?: string;
+      retryAfterSeconds?: number;
+      budgetScope?: 'session' | 'account';
+    },
   ) {
     super(message);
     this.name = 'ApiError';
@@ -163,6 +170,7 @@ export class ApiError extends Error {
       options?.retryable ?? (kind === 'capacity' || kind === 'network' || kind === 'rate_limited');
     this.correlationId = options?.correlationId ?? '';
     this.retryAfterSeconds = options?.retryAfterSeconds ?? 0;
+    this.budgetScope = options?.budgetScope;
   }
 }
 
@@ -373,13 +381,17 @@ export function errorFromEvent(event: {
   code: string;
   retryable: boolean;
   correlation_id: string;
+  scope?: 'session' | 'account' | undefined;
 }): ApiError {
   const options = { retryable: event.retryable, correlationId: event.correlation_id };
   switch (event.code) {
     case 'budget_exhausted':
       // Can lock the composer, but only if the event says it is not retryable (older services send
       // a shed turn here with `retryable=true`).
-      return new ApiError('budget_exhausted', event.message, undefined, options);
+      return new ApiError('budget_exhausted', event.message, undefined, {
+        ...options,
+        ...(event.scope ? { budgetScope: event.scope } : {}),
+      });
     case 'at_capacity':
       // Shed: "not now". Same kind as the front door's 503.
       return new ApiError('capacity', event.message, undefined, options);

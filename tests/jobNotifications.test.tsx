@@ -21,7 +21,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useChatStore } from '../src/state/chatStore.ts';
+import { newConversation, useChatStore } from '../src/state/chatStore.ts';
 import { useJobNotifications } from '../src/hooks/useJobNotifications.ts';
 import type { JobFeedItem } from '../src/state/chatStore.ts';
 
@@ -98,6 +98,62 @@ describe('a tab restored in the background', () => {
     });
 
     expect(constructed.map((n) => n.tag)).toEqual(['fresh']);
+    unmount();
+  });
+});
+
+describe('a turn that ends while the person is elsewhere', () => {
+  it('rings from the tab that ran it, whether or not that tab leads', () => {
+    hide(true);
+    const c = {
+      ...newConversation(),
+      id: 'c9',
+      title: 'Ligand screen',
+      messages: [
+        { id: 'u', role: 'user' as const, text: 'q', at: 0 },
+        {
+          id: 'a9',
+          role: 'assistant' as const,
+          at: 1,
+          status: 'done' as const,
+          streamedText: '',
+          finalText: 'The yield is 82 %.',
+          confidence: null,
+          unsupportedClaims: [],
+          reviewRequired: false,
+          verifiedBy: null,
+          degradedConnectors: [],
+          partialReason: null,
+          queued: false,
+          trace: [],
+          latestPlan: null,
+          latestPlanHash: null,
+          latestPlanScope: null,
+          endedAt: 2,
+          error: null,
+        },
+      ],
+    };
+    const abort = new AbortController();
+    useChatStore.setState({
+      conversations: { c9: c },
+      order: ['c9'],
+      activeId: 'c9',
+      turns: {
+        c9: {
+          conversationId: 'c9',
+          messageId: 'a9',
+          abort,
+          stop: () => undefined,
+          abandon: () => undefined,
+          startedAt: 0,
+        },
+      },
+    });
+    const { unmount } = renderHook(() => useJobNotifications());
+    act(() => useChatStore.getState().setTurn('c9', null));
+    expect(constructed.map((n) => n.tag)).toEqual(['answer:a9']);
+    expect(constructed[0]?.body).toBe('Ligand screen: The yield is 82 %.');
     unmount();
   });
 });

@@ -1,0 +1,95 @@
+import { expect, test } from '@playwright/test';
+import { ask, newSessionId, openConversation, script, seedConversations } from './multi.ts';
+
+/**
+ * Work that finishes in a conversation the person is not looking at says so in the corner of the
+ * one they are, with a way there, and the tab title and icon carry the count.
+ */
+
+async function twoConversations(
+  page: import('@playwright/test').Page,
+  request: import('@playwright/test').APIRequestContext,
+  turn: {
+    durationMs: number;
+    text: string;
+    jobs?: { jobId: string; runMs: number; via: 'events' }[];
+  },
+) {
+  const sa = newSessionId();
+  const sb = newSessionId();
+  await script(request, { sessionId: sa, turns: [turn] });
+  await script(request, { sessionId: sb, turns: [{ durationMs: 500 }] });
+  await seedConversations(
+    page,
+    [
+      { id: `alpha-${sa.slice(0, 6)}`, sessionId: sa, title: 'Alpha' },
+      { id: `beta-${sb.slice(0, 6)}`, sessionId: sb, title: 'Beta' },
+    ],
+    `alpha-${sa.slice(0, 6)}`,
+  );
+  await page.goto(`/c/alpha-${sa.slice(0, 6)}`);
+  return { alpha: `alpha-${sa.slice(0, 6)}`, beta: `beta-${sb.slice(0, 6)}` };
+}
+
+test('an answer that ends elsewhere is a toast, and "Open" goes there without reloading', async ({
+  page,
+  request,
+  isMobile,
+}) => {
+  const { alpha } = await twoConversations(page, request, {
+    durationMs: 2_500,
+    text: 'Alpha result is ready',
+  });
+  // A reload would end the turns running here; the marker proves there was none.
+  await page.evaluate(() => ((window as unknown as Record<string, unknown>).marker = 'same page'));
+  await ask(page, 'Alpha question');
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await openConversation(page, isMobile, 'Beta');
+
+  const region = page.getByRole('region', { name: 'Notifications' });
+  await expect(region).toContainText('Answer ready', { timeout: 15_000 });
+  await expect(region).toContainText('Alpha');
+  await expect(region).toContainText('Alpha result is ready');
+
+  await region.getByRole('button', { name: 'Open' }).click();
+  await expect(page).toHaveURL(new RegExp(`/c/${alpha}`));
+  expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).marker)).toBe(
+    'same page',
+  );
+  await expect(region).toBeHidden();
+});
+
+test('a toast hides itself, and not while the pointer is on it', async ({
+  page,
+  request,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'hover is a pointer behaviour');
+  await twoConversations(page, request, { durationMs: 800, text: 'Quick result' });
+  await ask(page, 'Alpha question');
+  await openConversation(page, false, 'Beta');
+  const region = page.getByRole('region', { name: 'Notifications' });
+  await expect(region).toContainText('Answer ready', { timeout: 15_000 });
+  await region.hover();
+  await page.waitForTimeout(10_000);
+  await expect(region).toBeVisible();
+  await page.mouse.move(5, 5);
+  await expect(region).toBeHidden({ timeout: 15_000 });
+});
+
+test('a calculation that ends elsewhere is a toast too', async ({ page, request, isMobile }) => {
+  test.setTimeout(45_000);
+  const jobId = `calc-${newSessionId().slice(0, 8)}`;
+  await twoConversations(page, request, {
+    durationMs: 600,
+    text: 'Started the run',
+    jobs: [{ jobId, runMs: 2_000, via: 'events' }],
+  });
+  await ask(page, 'Alpha question');
+  await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toContainText(
+    'Started the run',
+  );
+  await openConversation(page, isMobile, 'Beta');
+  const region = page.getByRole('region', { name: 'Notifications' });
+  await expect(region.getByText('Calculation finished')).toBeVisible({ timeout: 25_000 });
+});

@@ -146,6 +146,16 @@ const PAIRS = [
       `status glyph on ${ground === 'surface-sunken' ? 'the sidebar' : 'a card'}`,
     ]),
   ),
+  // Toasts and menus sit on the overlay surface.
+  ['ink', 'surface-overlay', AA_TEXT, 'text in a toast or menu'],
+  ['ink-muted', 'surface-overlay', AA_TEXT, 'secondary text in a toast'],
+  ['ink-subtle', 'surface-overlay', AA_TEXT, 'small metadata in a toast'],
+  ...['ok', 'warn', 'danger'].map((tone) => [
+    tone,
+    'surface-overlay',
+    AA_UI,
+    `${tone} icon and edge on a toast`,
+  ]),
   ...['sky', 'teal', 'amber', 'rose', 'violet', 'slate'].flatMap((name) =>
     ['surface-sunken', 'surface-raised'].map((ground) => [
       `project-${name}`,

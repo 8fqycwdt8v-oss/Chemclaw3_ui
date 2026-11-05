@@ -82,6 +82,14 @@
   --danger-ink: oklch(43% 0.17 22);
 
   --ring: oklch(51% 0.17 258);
+
+  /* The six project colours: a dot beside a name, never the only carrier of which project it is. */
+  --project-sky: oklch(58% 0.14 235);
+  --project-teal: oklch(57% 0.1 190);
+  --project-amber: oklch(60% 0.13 70);
+  --project-rose: oklch(58% 0.17 5);
+  --project-violet: oklch(56% 0.17 295);
+  --project-slate: oklch(55% 0.03 255);
   --radius: 0.7rem;
 }
 
@@ -124,6 +132,13 @@
   --danger-ink: oklch(86% 0.11 22);
 
   --ring: oklch(72% 0.145 258);
+
+  --project-sky: oklch(76% 0.12 235);
+  --project-teal: oklch(77% 0.1 190);
+  --project-amber: oklch(81% 0.13 70);
+  --project-rose: oklch(74% 0.14 5);
+  --project-violet: oklch(74% 0.14 295);
+  --project-slate: oklch(72% 0.03 255);
 }
 
 /* ── Static scales ───────────────────────────────────────────────────────── */
@@ -243,6 +258,13 @@
   --color-danger-fg: var(--danger-fg);
   --color-danger-soft: var(--danger-soft);
   --color-danger-ink: var(--danger-ink);
+
+  --color-project-sky: var(--project-sky);
+  --color-project-teal: var(--project-teal);
+  --color-project-amber: var(--project-amber);
+  --color-project-rose: var(--project-rose);
+  --color-project-violet: var(--project-violet);
+  --color-project-slate: var(--project-slate);
 
   /* shadcn vocabulary — aliases, not a second palette. */
   --color-background: var(--surface);

@@ -93,7 +93,7 @@ export function readActivity(raw: unknown): Activity | null {
   return { sessions, jobs };
 }
 
-const ABSENT_STATUSES: ReadonlySet<number> = new Set([404, 405, 501]);
+export const ABSENT_STATUSES: ReadonlySet<number> = new Set([404, 405, 501]);
 
 /** How long a missing route is remembered, so a service without it is not asked every poll. */
 export const ABSENT_RECHECK_MS = 5 * 60 * 1000;

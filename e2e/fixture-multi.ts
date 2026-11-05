@@ -82,7 +82,7 @@ const eventQueues = new Map<string, ChemclawEvent[]>();
 const eventStreams = new Map<string, Set<ServerResponse>>();
 
 const backend = { activity: false, userEvents: false, projects: false, rename: false };
-const projects: { id: string; name: string; color: string }[] = [];
+const projects: { id: string; name: string; color: string; archived: boolean }[] = [];
 const placements = new Map<string, string | null>();
 const titles = new Map<string, string>();
 
@@ -434,8 +434,22 @@ function stop(res: ServerResponse, sessionId: string, deferred: boolean): void {
   json(res, 200, out);
 }
 
+/** The service's session listing with this person's placements, once projects are switched on. */
+export function withPlacements<T extends { session_id: string }>(
+  sessions: readonly T[],
+): unknown[] {
+  return sessions.map((row) =>
+    backend.projects && placements.has(row.session_id)
+      ? { ...row, project_id: placements.get(row.session_id) }
+      : row,
+  );
+}
+
 function state(): unknown {
   return {
+    projects,
+    placements: Object.fromEntries(placements),
+    titles: Object.fromEntries(titles),
     scripts: [...scripts.values()].map((s) => ({
       sessionId: s.sessionId,
       group: s.group,
@@ -548,10 +562,22 @@ export async function handleMulti(
         id: `p-${projects.length + 1}`,
         name: body.name ?? '',
         color: body.color ?? '',
+        archived: false,
       };
       projects.push(project);
       json(res, 201, project);
     } else json(res, 405, { detail: 'method not allowed' });
+    return true;
+  }
+  const projectRoute = /^\/projects\/([^/]+)$/.exec(path);
+  if (backend.projects && projectRoute && method === 'PATCH') {
+    const project = projects.find((p) => p.id === decodeURIComponent(projectRoute[1] ?? ''));
+    if (!project) {
+      json(res, 404, { detail: 'not found' });
+      return true;
+    }
+    Object.assign(project, await readJson<Partial<typeof project>>(req));
+    json(res, 200, project);
     return true;
   }
   if (backend.rename && session && tail === '' && method === 'PATCH') {

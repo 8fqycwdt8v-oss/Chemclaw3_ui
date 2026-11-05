@@ -314,6 +314,15 @@ export interface Conversation {
    * owner's, so those controls are hidden.
    */
   membership?: { owner: string | null };
+  /**
+   * The person's own project for this conversation (`api/projects.ts`), as the service last said or
+   * as chosen here and not yet written. Absent or `null`: no project.
+   */
+  projectId?: string | null;
+  /** The choice in `projectId` is not on the service yet (no session to file, or a write pending). */
+  projectPending?: true;
+  /** The person named it: the first message no longer renames the conversation. */
+  customTitle?: true;
 }
 
 /**

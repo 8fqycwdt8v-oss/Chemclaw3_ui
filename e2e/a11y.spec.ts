@@ -1,5 +1,16 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import {
+  answered,
+  ask,
+  asking,
+  newSessionId,
+  openSidebar,
+  routeNewBackend,
+  script,
+  seedConversations,
+  switchBackend,
+} from './multi.ts';
 
 /**
  * Automated accessibility checks on the states a chemist actually sits in.
@@ -422,6 +433,56 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto('/');
       await page.getByRole('button', { name: 'Conversations' }).click();
       await expect(page.getByRole('button', { name: 'Reset app' })).toBeVisible();
+      await scan(page);
+    });
+
+    test('the sidebar, with projects and every status', async ({ page, request, isMobile }) => {
+      await switchBackend(request, { projects: true, rename: true });
+      // Unique: the fixture's project list is shared by every run of this file.
+      const projectName = `Suzuki ${theme} ${Date.now().toString(36)}`;
+      const created = await request.post('http://127.0.0.1:4322/projects', {
+        data: { name: projectName, color: 'teal' },
+      });
+      const project = (await created.json()) as { id: string };
+      const sids = Array.from({ length: 4 }, () => newSessionId());
+      // One answer running for the whole scan, so the spinner state is on screen.
+      await script(request, { sessionId: sids[0] as string, turns: [{ durationMs: 60_000 }] });
+      await seedConversations(page, [
+        {
+          id: 'c-running',
+          sessionId: sids[0] as string,
+          title: 'Running one',
+          projectId: project.id,
+        },
+        {
+          id: 'c-asks',
+          sessionId: sids[1] as string,
+          title: 'Asks a question',
+          messages: answered('q', { trace: [asking()] }),
+        },
+        {
+          id: 'c-new',
+          sessionId: sids[2] as string,
+          title: 'Has a new result',
+          projectId: project.id,
+          viewedAgoMs: 120_000,
+          messages: answered('q'),
+        },
+        {
+          id: 'c-cut',
+          sessionId: sids[3] as string,
+          title: 'Cut off by a reload',
+          messages: answered('q', { status: 'aborted', interrupted: true }),
+        },
+      ]);
+      await routeNewBackend(page, request);
+      await page.goto('/c/c-running');
+      await ask(page, 'Run the long one');
+      await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+      await openSidebar(page, isMobile);
+      await expect(page.getByRole('list', { name: 'Needs you', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: new RegExp(projectName) })).toBeVisible();
+      await expectTheme(page, theme);
       await scan(page);
     });
   });

@@ -5,7 +5,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page, type Route } from '@playwright/test';
 import type { ScriptBody } from './fixture-multi.ts';
 
 /** `playwright.config.ts`'s `FIXTURE_PORT`. */
@@ -30,6 +30,9 @@ export async function switchBackend(
 }
 
 export interface FixtureState {
+  projects: { id: string; name: string; color: string; archived: boolean }[];
+  placements: Record<string, string | null>;
+  titles: Record<string, string>;
   scripts: {
     sessionId: string;
     group: string | null;
@@ -45,10 +48,44 @@ export async function fixtureState(request: APIRequestContext): Promise<FixtureS
   return (await request.get(`${FIXTURE}/__fixture/state`)).json() as Promise<FixtureState>;
 }
 
+/**
+ * Answer the routes the service may gain from the fixture's stubs. The BFF forwards only what its
+ * whitelist names, so a browser run reaches `/projects` and `PATCH /sessions/{id}` through the page
+ * instead; without this the UI sees the 404 a stack without them gives, which is the default.
+ */
+export async function routeNewBackend(page: Page, request: APIRequestContext): Promise<void> {
+  const forward = async (route: Route): Promise<void> => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const res = await request.fetch(
+      `${FIXTURE}${url.pathname.replace(/^\/api/, '')}${url.search}`,
+      {
+        method: req.method(),
+        headers: { 'content-type': 'application/json' },
+        ...(req.postData() ? { data: req.postData() as string } : {}),
+      },
+    );
+    await route.fulfill({ response: res });
+  };
+  await page.route(/\/api\/(projects(\/[^/?]+)?|activity)(\?.*)?$/, forward);
+  await page.route(/\/api\/sessions\/[0-9a-f]{32}$/, (route) =>
+    route.request().method() === 'PATCH' ? forward(route) : route.fallback(),
+  );
+}
+
+/** Open the conversation list: it is a drawer below `lg`. */
+export async function openSidebar(page: Page, isMobile: boolean): Promise<void> {
+  if (isMobile) await page.getByRole('button', { name: 'Conversations' }).click();
+}
+
 export interface SeedConversation {
   id: string;
   sessionId: string;
   title: string;
+  /** A project the person already filed it in. */
+  projectId?: string;
+  /** Mark it as last viewed this long ago (ms), so an answer that ended since is news. */
+  viewedAgoMs?: number;
   /** Extra persisted fields, e.g. an interrupted assistant message. */
   messages?: unknown[];
 }
@@ -72,11 +109,12 @@ export async function seedConversations(
             title: c.title,
             createdAt: now - 1_000 * (i + 1),
             updatedAt: now - 1_000 * (i + 1),
-            lastViewedAt: now,
+            lastViewedAt: now - (c.viewedAgoMs ?? 0),
             lastActivityAt: now - 1_000 * (i + 1),
             messages: c.messages ?? [],
             contextLost: false,
             sessionOrigin: 'local',
+            ...(c.projectId ? { projectId: c.projectId } : {}),
           },
         ]),
       ),
@@ -122,3 +160,44 @@ export async function ask(page: Page, text: string): Promise<void> {
   await page.getByPlaceholder(/Ask about a reaction/).fill(text);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
+
+/** A persisted question and a finished answer to it, for seeding a conversation in a given state. */
+export function answered(
+  question: string,
+  over: { trace?: unknown[]; status?: string; error?: unknown; interrupted?: boolean } = {},
+): unknown[] {
+  const now = Date.now();
+  return [
+    { id: `u-${now}`, role: 'user', text: question, at: now - 20_000 },
+    {
+      id: `a-${now}`,
+      role: 'assistant',
+      at: now - 15_000,
+      status: over.status ?? 'done',
+      streamedText: '',
+      finalText: 'The answer.',
+      confidence: null,
+      unsupportedClaims: [],
+      reviewRequired: false,
+      verifiedBy: null,
+      degradedConnectors: [],
+      partialReason: null,
+      queued: false,
+      trace: over.trace ?? [],
+      latestPlan: null,
+      latestPlanHash: null,
+      latestPlanScope: null,
+      endedAt: now - 10_000,
+      error: over.error ?? null,
+      ...(over.interrupted ? { interruptedByReload: true } : {}),
+    },
+  ];
+}
+
+/** A question the agent is waiting on, as a trace row. */
+export const asking = (): unknown => ({
+  id: 'q1',
+  at: Date.now() - 11_000,
+  kind: 'question',
+  question: { question: 'Which solvent?', options: ['2-MeTHF', 'toluene'] },
+});

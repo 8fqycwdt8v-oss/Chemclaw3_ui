@@ -13,7 +13,7 @@ import { sendMessage, stopTurn } from '../src/state/sendMessage.ts';
 import { cancelHeldSend } from '../src/state/heldSends.ts';
 import { registerAnnouncer } from '../src/state/announce.ts';
 import { MAX_PARALLEL_TURNS, composerLockFor, runningTurnCount } from '../src/state/turns.ts';
-import { visibleConversationIds } from '../src/components/Sidebar.tsx';
+import { visibleConversationIds } from '../src/state/search.ts';
 import { TopBar } from '../src/components/TopBar.tsx';
 import { logger } from '../src/lib/logger.ts';
 import type { AuthProvider } from '../src/auth/types.ts';

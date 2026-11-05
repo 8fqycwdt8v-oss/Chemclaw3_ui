@@ -26,6 +26,7 @@ import { transcriptToMessages } from './state/transcript.ts';
 import { resumeInterruptedTurn } from './state/sendMessage.ts';
 import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
+import { createInCurrentProject, flushPlacements, pendingPlacementKey } from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
 
 /**
@@ -161,6 +162,18 @@ function useResumeInterruptedTurns(activeId: string | undefined): void {
     },
     [],
   );
+}
+
+/**
+ * File a conversation in its project once it has a session to file: a placement chosen on a new
+ * conversation (inherited, or moved before the first message) cannot be written earlier.
+ */
+function usePlacementSync(): void {
+  const { auth, ready } = useAuth();
+  const pending = useChatStore((s) => pendingPlacementKey(s.conversations));
+  useEffect(() => {
+    if (ready && pending) void flushPlacements(auth);
+  }, [auth, ready, pending]);
 }
 
 /**
@@ -311,8 +324,7 @@ export function AppShell({
         mod: true,
         label: 'New conversation',
         run: () => {
-          const id = useChatStore.getState().createConversation();
-          void navigate(`/c/${id}`);
+          void navigate(`/c/${createInCurrentProject()}`);
         },
       },
       {
@@ -353,6 +365,7 @@ export function AppShell({
   useDigests();
   useCheckIns();
   useAwaitingBadge();
+  usePlacementSync();
   // Watches several conversations, not just this one: a job launched in one and completing while
   // the chemist reads another is the case the feature exists for.
   useJobStreams();

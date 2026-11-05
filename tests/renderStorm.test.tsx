@@ -26,11 +26,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useShallow } from 'zustand/react/shallow';
 import { useChatStore } from '../src/state/chatStore.ts';
-import { visibleConversationIds } from '../src/components/Sidebar.tsx';
+import { visibleConversationIds } from '../src/state/search.ts';
 import { eventStreamBudget, watchedSessionKey } from '../src/hooks/useJobStreams.ts';
 import { composerLockFor, interruptedKey, runningTurnCount } from '../src/state/turns.ts';
 import { attentionCount, statusKey } from '../src/state/conversationStatus.ts';
 import { jobFeedTitles } from '../src/components/JobFeed.tsx';
+import { sidebarLayoutKey } from '../src/state/sidebarLayout.ts';
 
 const reset = (): void => {
   useChatStore.setState({
@@ -158,6 +159,11 @@ describe('a token flush', () => {
       statusKey(useChatStore.getState(), cid, true),
       statusKey(useChatStore.getState(), cid, false),
       attentionCount(useChatStore.getState(), true),
+      // The sidebar's strip, groups, aggregates and running count, as the one string it renders.
+      sidebarLayoutKey(useChatStore.getState(), '', true, null),
+      sidebarLayoutKey(useChatStore.getState(), '', false, [
+        { id: 'p1', name: 'Suzuki', color: 'sky', archived: false },
+      ]),
     ];
     const before = read();
 

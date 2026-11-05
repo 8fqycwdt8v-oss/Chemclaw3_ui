@@ -1,0 +1,252 @@
+/**
+ * Projects, read defensively: a service without them must read as "absent" (and hide the feature),
+ * and a filing must be shown at once and put back when the service refuses it.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  PROJECTS_RECHECK_MS,
+  asProjectColor,
+  fetchProjects,
+  projectIdOf,
+  readProjects,
+  resetProjectsProbe,
+} from '../src/api/projects.ts';
+import { fetchActivity, resetActivityProbe } from '../src/api/activity.ts';
+import { useChatStore, newConversation } from '../src/state/chatStore.ts';
+import type { Conversation } from '../src/state/types.ts';
+import {
+  applyPlacements,
+  createInCurrentProject,
+  flushPlacements,
+  loadProjects,
+  resetProjects,
+  useProjects,
+} from '../src/state/projects.ts';
+import {
+  addProject,
+  editProject,
+  moveToProject,
+  renameConversation,
+} from '../src/state/projectEdits.ts';
+
+const auth = () => Promise.resolve(null);
+const respond = (status: number, body: unknown = {}) =>
+  vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
+
+beforeEach(() => {
+  resetProjectsProbe();
+  resetActivityProbe();
+  resetProjects();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('readProjects', () => {
+  it('reads a bare array or a wrapped one, an id under either name, archived either way', () => {
+    const rows = [
+      { id: 'p1', name: 'Suzuki', color: 'teal' },
+      { project_id: 'p2', name: 'Buchwald', color: 'nope', archived_at: '2026-01-01T00:00:00Z' },
+      { id: 'p3', name: '  ' },
+      { name: 'no id' },
+    ];
+    const expected = [
+      { id: 'p1', name: 'Suzuki', color: 'teal', archived: false },
+      { id: 'p2', name: 'Buchwald', color: 'sky', archived: true },
+    ];
+    expect(readProjects(rows)).toEqual(expected);
+    expect(readProjects({ projects: rows })).toEqual(expected);
+  });
+
+  it('is an empty list for an empty list, and null for anything that is not a listing', () => {
+    expect(readProjects([])).toEqual([]);
+    expect(readProjects('<html>')).toBeNull();
+    expect(readProjects({ detail: 'x' })).toBeNull();
+    // Rows that are some other listing (sessions) are not "no projects".
+    expect(readProjects([{ session_id: 's1', title: 'x' }])).toBeNull();
+  });
+
+  it('falls back to the first colour for one it does not know', () => {
+    expect(asProjectColor('violet')).toBe('violet');
+    expect(asProjectColor('chartreuse')).toBe('sky');
+  });
+});
+
+describe('fetchProjects and fetchActivity on a stack that lacks the routes', () => {
+  // The BFF answers a path outside its whitelist with a JSON 404 (`server/app.ts`).
+  it.each([404, 405, 501])('read a %i as absent, and remember it', async (status) => {
+    const fetchMock = respond(status, { detail: 'not found' });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await fetchProjects(auth, 1_000)).toEqual({ state: 'absent' });
+    expect(await fetchActivity(auth, { now: 1_000 })).toEqual({ state: 'absent' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await fetchProjects(auth, 2_000)).toEqual({ state: 'absent' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await fetchProjects(auth, 1_000 + PROJECTS_RECHECK_MS + 1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads a server error as failed, not absent', async () => {
+    vi.stubGlobal('fetch', respond(503, { detail: 'down' }));
+    expect(await fetchProjects(auth)).toEqual({ state: 'failed' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('offline'))),
+    );
+    expect(await fetchProjects(auth)).toEqual({ state: 'failed' });
+  });
+});
+
+describe('the projects switch', () => {
+  it('is ready only once the service lists projects', async () => {
+    vi.stubGlobal('fetch', respond(404));
+    await loadProjects(auth);
+    expect(useProjects.getState().status).toBe('absent');
+    resetProjects();
+    resetProjectsProbe();
+    vi.stubGlobal('fetch', respond(200, [{ id: 'p1', name: 'Suzuki', color: 'sky' }]));
+    await loadProjects(auth);
+    expect(useProjects.getState()).toMatchObject({ status: 'ready' });
+    expect(useProjects.getState().projects).toHaveLength(1);
+  });
+
+  it('files nothing and reads no placements while the service lacks projects', () => {
+    const id = useChatStore.getState().createConversation();
+    expect(useChatStore.getState().conversations[id]?.projectId).toBeUndefined();
+    useChatStore.getState().setSessionId(id, 's'.repeat(32));
+    applyPlacements([{ session_id: 's'.repeat(32), project_id: 'p1' }]);
+    expect(useChatStore.getState().conversations[id]?.projectId).toBeUndefined();
+  });
+});
+
+const ready = (): void =>
+  useProjects.setState({
+    status: 'ready',
+    projects: [{ id: 'p1', name: 'Suzuki', color: 'sky', archived: false }],
+  });
+
+const patchConversation = (id: string, patch: Partial<Conversation>): void => {
+  useChatStore.setState((s) => {
+    const c = s.conversations[id];
+    return c ? { conversations: { ...s.conversations, [id]: { ...c, ...patch } } } : {};
+  });
+};
+
+const seedConversation = (sessionId: string | null = 's'.repeat(32)): string => {
+  const c = { ...newConversation(), sessionId };
+  useChatStore.setState({
+    conversations: { [c.id]: c },
+    order: [c.id],
+    activeId: c.id,
+    banners: {},
+    accountBanner: null,
+  });
+  return c.id;
+};
+
+describe('filing a conversation', () => {
+  it('shows the move at once and keeps it when the service takes it', async () => {
+    ready();
+    const id = seedConversation();
+    const fetchMock = respond(200);
+    vi.stubGlobal('fetch', fetchMock);
+    const done = moveToProject(auth, id, 'p1');
+    expect(useChatStore.getState().conversations[id]?.projectId).toBe('p1');
+    await done;
+    const conv = useChatStore.getState().conversations[id];
+    expect(conv).toMatchObject({ projectId: 'p1' });
+    expect(conv?.projectPending).toBeUndefined();
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain(`/sessions/${'s'.repeat(32)}`);
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(init.body as string)).toEqual({ project_id: 'p1' });
+  });
+
+  it('puts it back and says so when the service refuses', async () => {
+    ready();
+    const id = seedConversation();
+    vi.stubGlobal('fetch', respond(500));
+    await moveToProject(auth, id, 'p1');
+    expect(useChatStore.getState().conversations[id]?.projectId ?? null).toBeNull();
+    expect(JSON.stringify(useChatStore.getState().accountBanner)).toContain('not moved');
+  });
+
+  it('waits for a session before writing, then writes the placement once', async () => {
+    ready();
+    const id = seedConversation(null);
+    const fetchMock = respond(200);
+    vi.stubGlobal('fetch', fetchMock);
+    await moveToProject(auth, id, 'p1');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(useChatStore.getState().conversations[id]).toMatchObject({
+      projectId: 'p1',
+      projectPending: true,
+    });
+    useChatStore.getState().setSessionId(id, 't'.repeat(32));
+    await flushPlacements(auth);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useChatStore.getState().conversations[id]?.projectPending).toBeUndefined();
+  });
+
+  it('files a new conversation where the person is working', () => {
+    ready();
+    const id = seedConversation();
+    patchConversation(id, { projectId: 'p1' });
+    const made = createInCurrentProject();
+    expect(useChatStore.getState().conversations[made]).toMatchObject({
+      projectId: 'p1',
+      projectPending: true,
+    });
+  });
+
+  it('takes the service’s placement for a conversation, unless a choice is still unwritten', () => {
+    ready();
+    const id = seedConversation();
+    applyPlacements([{ session_id: 's'.repeat(32), project_id: 'p1' }]);
+    expect(useChatStore.getState().conversations[id]?.projectId).toBe('p1');
+    applyPlacements([{ session_id: 's'.repeat(32) }]);
+    expect(useChatStore.getState().conversations[id]?.projectId).toBeNull();
+    patchConversation(id, { projectId: 'p1', projectPending: true });
+    applyPlacements([{ session_id: 's'.repeat(32) }]);
+    expect(useChatStore.getState().conversations[id]?.projectId).toBe('p1');
+  });
+
+  it('reads the placement off a session summary', () => {
+    expect(projectIdOf({ project_id: 'p1' })).toBe('p1');
+    expect(projectIdOf({ project_id: 5 })).toBeNull();
+    expect(projectIdOf({})).toBeNull();
+  });
+});
+
+describe('editing projects', () => {
+  it('creates a project from the service’s answer', async () => {
+    ready();
+    vi.stubGlobal('fetch', respond(201, { id: 'p9', name: 'Heck', color: 'rose' }));
+    expect(await addProject(auth, ' Heck ', 'rose')).toBe('p9');
+    expect(useProjects.getState().projects.map((p) => p.id)).toEqual(['p1', 'p9']);
+  });
+
+  it('does not invent a project the service did not create', async () => {
+    ready();
+    vi.stubGlobal('fetch', respond(500));
+    expect(await addProject(auth, 'Heck', 'rose')).toBeNull();
+    expect(useProjects.getState().projects).toHaveLength(1);
+  });
+
+  it('renames at once and reverts that project when the service refuses', async () => {
+    ready();
+    vi.stubGlobal('fetch', respond(500));
+    const done = editProject(auth, 'p1', { name: 'Negishi' });
+    expect(useProjects.getState().projects[0]?.name).toBe('Negishi');
+    await done;
+    expect(useProjects.getState().projects[0]?.name).toBe('Suzuki');
+  });
+
+  it('keeps a conversation’s own name from being replaced by its first question', async () => {
+    ready();
+    const id = seedConversation();
+    vi.stubGlobal('fetch', respond(200));
+    await renameConversation(auth, id, '  Ligand screen  ');
+    useChatStore.getState().appendUserMessage(id, 'a long first question about palladium');
+    expect(useChatStore.getState().conversations[id]?.title).toBe('Ligand screen');
+  });
+});

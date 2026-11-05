@@ -135,6 +135,25 @@ const PAIRS = [
   ['ink-subtle', 'surface', AA_UI, 'switch track (unchecked)'],
   ['brand', 'surface-raised', AA_UI, 'brand fill against a card'],
   ['danger', 'surface-raised', AA_UI, 'destructive fill against a card'],
+
+  // Status glyphs and project dots sit on the sidebar's sunken ground, on the active row's card
+  // and on the quick switcher's raised surface; each is a graphic the reader must tell apart.
+  ...['brand', 'warn', 'danger', 'ink-muted', 'ink-subtle'].flatMap((glyph) =>
+    ['surface-sunken', 'surface-raised'].map((ground) => [
+      glyph,
+      ground,
+      AA_UI,
+      `status glyph on ${ground === 'surface-sunken' ? 'the sidebar' : 'a card'}`,
+    ]),
+  ),
+  ...['sky', 'teal', 'amber', 'rose', 'violet', 'slate'].flatMap((name) =>
+    ['surface-sunken', 'surface-raised'].map((ground) => [
+      `project-${name}`,
+      ground,
+      AA_UI,
+      `project dot on ${ground === 'surface-sunken' ? 'the sidebar' : 'a card'}`,
+    ]),
+  ),
 ];
 
 /* ── Run ──────────────────────────────────────────────────────────────────── */

@@ -252,6 +252,9 @@ const emptyPersistedState = (): PersistedState => ({
   notifyOnJobComplete: false,
 });
 
+/** Two session locks this close together are read as the account's budget. */
+const ACCOUNT_BUDGET_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 /** Keep persisted state bounded — see `partialize` below. */
 const MAX_CONVERSATIONS = 30;
 /**
@@ -601,16 +604,23 @@ export interface ChatState {
   order: string[];
   activeId: string | null;
   /**
+   * The conversation the current route shows, or `null` on a panel route (`/activity`, `/jobs`, ...)
+   * and before the first. `activeId` keeps the last conversation opened, so only this says what is
+   * actually in front of the person. Not persisted.
+   */
+  screenId: string | null;
+  /**
    * The turn each conversation is running or following, by conversation id. Not persisted:
    * `partialize` turns a streaming message into an interrupted one, which the next boot recovers.
    * At most one per conversation; the service's per-user cap bounds the total (`turns.ts`).
    */
   turns: Record<string, LiveTurn>;
   /**
-   * Conversations whose budget the service says is spent. Per conversation until a second one hits
-   * it (the service does not say which budget yet), then `accountLock`.
+   * Conversations whose budget the service says is spent, with when it said so. Per conversation
+   * until a second one hits it within a day (the service does not say which budget yet), then
+   * `accountLock`.
    */
-  budgetLocked: Record<string, true>;
+  budgetLocked: Record<string, number>;
   /** The account's budget is spent: no conversation can send. Cleared by a reload. */
   accountLock: false | 'budget_exhausted';
   /**
@@ -751,7 +761,14 @@ export interface ChatState {
    * Take a question and its unfinished answer back out of the transcript (a turn the service
    * refused for the user cap, which is held and re-sent rather than shown as failed).
    */
-  discardExchange: (conversationId: string, messageId: string) => void;
+  discardExchange: (
+    conversationId: string,
+    messageId: string,
+    /** The sort key and edit clock from before the exchange was written, put back. */
+    before?: { updatedAt: number; lastActivityAt?: number },
+  ) => void;
+  /** Set which conversation the route shows (`null` on a panel). */
+  setScreen: (conversationId: string | null) => void;
   /**
    * Record that the person has looked at the conversation. Never moves `updatedAt`, and only ever
    * forward, so a late call cannot make something unread again.
@@ -1236,6 +1253,7 @@ export const useChatStore = create<ChatState>()(
       conversations: {},
       order: [],
       activeId: null,
+      screenId: null,
       turns: {},
       budgetLocked: {},
       accountLock: false,
@@ -1829,10 +1847,14 @@ export const useChatStore = create<ChatState>()(
 
       lockBudget(conversationId, scope) {
         set((s) => {
-          const locked = { ...s.budgetLocked, [conversationId]: true as const };
-          // Two conversations spent, and no word from the service on which budget: it is the
-          // account's. An explicit `session` scope is believed and never promoted.
-          const another = Object.keys(s.budgetLocked).some((id) => id !== conversationId);
+          const now = Date.now();
+          const locked = { ...s.budgetLocked, [conversationId]: now };
+          // Two conversations spent within a day, and no word from the service on which budget: it
+          // is the account's (the other budget resets daily, a session's does not). An explicit
+          // `session` scope is believed and never promoted.
+          const another = Object.entries(s.budgetLocked).some(
+            ([id, at]) => id !== conversationId && now - at < ACCOUNT_BUDGET_WINDOW_MS,
+          );
           const account = scope === 'account' || (scope === undefined && another);
           return {
             budgetLocked: locked,
@@ -1859,6 +1881,8 @@ export const useChatStore = create<ChatState>()(
           if (conversationId === undefined) {
             return s.accountBanner === banner ? {} : { accountBanner: banner };
           }
+          // Nobody to show it to once the conversation is gone.
+          if (banner !== null && !(conversationId in s.conversations)) return {};
           if (banner === null) {
             if (!(conversationId in s.banners)) return {};
             const { [conversationId]: _gone, ...rest } = s.banners;
@@ -1887,7 +1911,10 @@ export const useChatStore = create<ChatState>()(
           return { heldSends: { ...s.heldSends, [conversationId]: held } };
         });
       },
-      discardExchange(conversationId, messageId) {
+      setScreen(conversationId) {
+        set((s) => (s.screenId === conversationId ? {} : { screenId: conversationId }));
+      },
+      discardExchange(conversationId, messageId, before) {
         set((s) => {
           const conversation = s.conversations[conversationId];
           if (!conversation) return {};
@@ -1903,7 +1930,14 @@ export const useChatStore = create<ChatState>()(
                 ...conversation,
                 messages,
                 // A conversation left empty by this is untitled again; the re-send retitles it.
-                title: messages.length === 0 ? 'New conversation' : conversation.title,
+                // A name the person chose stays.
+                title:
+                  messages.length === 0 && !conversation.customTitle
+                    ? 'New conversation'
+                    : conversation.title,
+                ...(before
+                  ? { updatedAt: before.updatedAt, lastActivityAt: before.lastActivityAt }
+                  : {}),
               },
             },
           };

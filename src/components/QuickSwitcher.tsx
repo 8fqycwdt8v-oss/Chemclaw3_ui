@@ -1,0 +1,310 @@
+/**
+ * The quick switcher (Mod+K): jump to a conversation, start one, or run a short action without
+ * leaving the keyboard. A modal dialog holding the ARIA combobox pattern: the input keeps focus and
+ * names the highlighted option with `aria-activedescendant`, the list is a listbox. Loaded the
+ * first time it opens.
+ */
+
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { CornerDownLeft, FolderInput, Plus, Search, Server, Activity, Square } from 'lucide-react';
+import { useAuth } from '../auth/AuthContext.tsx';
+import { useChatStore } from '../state/chatStore.ts';
+import { stopTurn } from '../state/sendMessage.ts';
+import {
+  currentProjectId,
+  createInCurrentProject,
+  projectsEnabled,
+  useProjects,
+} from '../state/projects.ts';
+import { moveToProject } from '../state/projectEdits.ts';
+import { sidebarLayoutKey } from '../state/sidebarLayout.ts';
+import { projectItems, rootItems, type Item } from '../state/switcher.ts';
+import { useConversationStatus } from '../hooks/useConversationStatus.ts';
+import { useDocumentVisible } from '../lib/visibility.ts';
+import { announceStatus } from '../state/announce.ts';
+import { LiveLine } from './LiveLine.tsx';
+import { StatusGlyph, STATE_LABEL } from './chem/StatusGlyph.tsx';
+import { ProjectDot } from './chem/ProjectDot.tsx';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { cn } from '@/lib/utils';
+
+type Mode = { kind: 'root' } | { kind: 'move'; conversationId: string; title: string };
+
+const ACTION_ICON: Record<string, React.ReactNode> = {
+  activity: <Activity />,
+  jobs: <Server />,
+};
+
+function ConversationItem({
+  id,
+  title,
+  projectName,
+  projectColor,
+}: {
+  id: string;
+  title: string;
+  projectName: string | null;
+  projectColor: Parameters<typeof ProjectDot>[0]['color'] | null;
+}): React.JSX.Element {
+  const status = useConversationStatus(id);
+  return (
+    <>
+      <StatusGlyph state={status.state} runningJobs={status.runningJobs} spoken={false} />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="truncate text-sm font-medium">{title}</span>
+          {projectName && projectColor && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-ink-muted">
+              <ProjectDot color={projectColor} className="size-2" />
+              {projectName}
+            </span>
+          )}
+        </span>
+        <span className="block truncate text-2xs text-ink-subtle">
+          <LiveLine status={status} fallback="" />
+        </span>
+      </span>
+      <span className="sr-only-live">{`${STATE_LABEL[status.state]} ${status.line}`}</span>
+    </>
+  );
+}
+
+export function QuickSwitcher({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}): React.JSX.Element {
+  const navigate = useNavigate();
+  const { auth } = useAuth();
+  const base = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState('');
+  const [mode, setMode] = useState<Mode>({ kind: 'root' });
+  const [active, setActive] = useState(0);
+  // Whether closing should land in the composer of wherever the choice went.
+  const toComposer = useRef(false);
+
+  const viewing = useDocumentVisible();
+  const enabled = useProjects(projectsEnabled);
+  const projects = useProjects((s) => s.projects);
+  // Re-read the list when a state changes (an answer ends, a run starts), not per token.
+  const stateKey = useChatStore((s) => sidebarLayoutKey(s, '', viewing, enabled ? projects : null));
+
+  const items = useMemo<Item[]>(() => {
+    const s = useChatStore.getState();
+    void stateKey;
+    if (mode.kind === 'move') return projectItems(text, projects);
+    const currentId = currentProjectId();
+    return rootItems(s, text, {
+      projects: enabled ? projects : null,
+      viewing,
+      currentProject: currentId ? (projects.find((p) => p.id === currentId) ?? null) : null,
+    });
+  }, [text, mode, stateKey, enabled, projects, viewing]);
+
+  const at = Math.min(active, Math.max(0, items.length - 1));
+  const optionId = (i: number): string => `${base}-opt-${i}`;
+
+  useEffect(() => {
+    document.getElementById(`${base}-opt-${at}`)?.scrollIntoView({ block: 'nearest' });
+  }, [base, at, items]);
+
+  const finish = (): void => {
+    toComposer.current = true;
+    onOpenChange(false);
+  };
+
+  const run = (item: Item | undefined): void => {
+    if (!item) return;
+    if (item.kind === 'new') {
+      void navigate(`/c/${createInCurrentProject()}`);
+      finish();
+    } else if (item.kind === 'conversation') {
+      void navigate(`/c/${item.hit.id}`);
+      announceStatus(`Opened ${item.hit.title}.`);
+      finish();
+    } else if (item.kind === 'project') {
+      if (mode.kind === 'move') void moveToProject(auth, mode.conversationId, item.projectId);
+      announceStatus(`Moved to ${item.label}.`);
+      finish();
+    } else if (item.id === 'activity' || item.id === 'jobs') {
+      void navigate(item.id === 'activity' ? '/activity' : '/jobs');
+      onOpenChange(false);
+    } else if (item.id.startsWith('move:')) {
+      const conversationId = item.id.slice('move:'.length);
+      setMode({
+        kind: 'move',
+        conversationId,
+        title: useChatStore.getState().conversations[conversationId]?.title ?? 'conversation',
+      });
+      setText('');
+      setActive(0);
+    } else if (item.id.startsWith('stop:')) {
+      stopTurn(item.id.slice('stop:'.length));
+      announceStatus('Stopping the answer.');
+      onOpenChange(false);
+    }
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (e.nativeEvent.isComposing) return;
+    const last = items.length - 1;
+    if (e.key === 'ArrowDown') setActive(at >= last ? 0 : at + 1);
+    else if (e.key === 'ArrowUp') setActive(at <= 0 ? last : at - 1);
+    else if (e.key === 'Home') setActive(0);
+    else if (e.key === 'End') setActive(Math.max(0, last));
+    else if (e.key === 'Enter') run(items[at]);
+    else if (e.key === 'Backspace' && text === '' && mode.kind === 'move')
+      setMode({ kind: 'root' });
+    else return;
+    e.preventDefault();
+  };
+
+  const matches = items.filter((i) => i.kind === 'conversation').length;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        title="Switch conversation"
+        description="Type to find a conversation, then press Enter to open it. New conversation is first."
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          input.current?.focus();
+        }}
+        onCloseAutoFocus={(e) => {
+          if (!toComposer.current) return;
+          toComposer.current = false;
+          e.preventDefault();
+          // The route has changed by now; the composer is where the next words go.
+          requestAnimationFrame(() => document.getElementById('composer-input')?.focus());
+        }}
+      >
+        <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-2.5">
+          <Search aria-hidden className="size-4 shrink-0 text-ink-subtle" />
+          {mode.kind === 'move' && (
+            <span className="shrink-0 rounded-md bg-surface-sunken px-1.5 py-0.5 text-2xs text-ink-muted">
+              Move “{mode.title}” to
+            </span>
+          )}
+          <input
+            ref={input}
+            role="combobox"
+            aria-label={mode.kind === 'move' ? 'Project' : 'Conversation'}
+            aria-expanded
+            aria-controls={`${base}-list`}
+            aria-activedescendant={items.length > 0 ? optionId(at) : undefined}
+            aria-autocomplete="list"
+            autoComplete="off"
+            spellCheck={false}
+            value={text}
+            placeholder={
+              mode.kind === 'move' ? 'Find a project' : 'Find a conversation, or type a command'
+            }
+            onChange={(e) => {
+              setText(e.target.value);
+              setActive(0);
+            }}
+            onKeyDown={onKeyDown}
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-subtle"
+          />
+        </div>
+
+        <ul
+          id={`${base}-list`}
+          role="listbox"
+          aria-label={mode.kind === 'move' ? 'Projects' : 'Conversations and actions'}
+          className="min-h-0 flex-1 overflow-y-auto p-1.5"
+        >
+          {items.map((item, i) => (
+            // The keyboard drives the listbox from the input (`onKeyDown`), as the pattern asks.
+            // eslint-disable-next-line jsx-a11y/click-events-have-key-events
+            <li
+              key={
+                item.kind === 'conversation'
+                  ? item.hit.id
+                  : item.kind === 'action'
+                    ? item.id
+                    : item.kind === 'project'
+                      ? (item.projectId ?? 'none')
+                      : 'new'
+              }
+              id={optionId(i)}
+              role="option"
+              aria-selected={i === at}
+              onMouseMove={() => i !== at && setActive(i)}
+              onClick={() => run(item)}
+              className={cn(
+                'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2',
+                i === at ? 'bg-brand-soft text-brand-ink' : 'text-ink',
+              )}
+            >
+              {item.kind === 'conversation' ? (
+                <ConversationItem
+                  id={item.hit.id}
+                  title={item.hit.title}
+                  projectName={item.hit.project?.name ?? null}
+                  projectColor={item.hit.project?.color ?? null}
+                />
+              ) : (
+                <>
+                  <span
+                    aria-hidden
+                    className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-4"
+                  >
+                    {item.kind === 'new' ? (
+                      <Plus />
+                    ) : item.kind === 'project' ? (
+                      item.project ? (
+                        <ProjectDot color={item.project.color} />
+                      ) : (
+                        <FolderInput />
+                      )
+                    ) : item.id.startsWith('stop:') ? (
+                      <Square />
+                    ) : item.id.startsWith('move:') ? (
+                      <FolderInput />
+                    ) : (
+                      ACTION_ICON[item.id]
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{item.label}</span>
+                    {item.kind === 'action' && (
+                      <span className="block truncate text-2xs text-ink-subtle">{item.hint}</span>
+                    )}
+                  </span>
+                </>
+              )}
+              {i === at && (
+                <CornerDownLeft aria-hidden className="size-3.5 shrink-0 text-ink-subtle" />
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {/* Said, not only shown: the list changes under a caret that never leaves the input. */}
+        <p role="status" className="sr-only-live">
+          {mode.kind === 'root' && text
+            ? `${matches} ${matches === 1 ? 'conversation' : 'conversations'}`
+            : ''}
+        </p>
+        {mode.kind === 'root' && text.trim() !== '' && matches === 0 && (
+          <p className="px-4 py-6 text-center text-sm text-ink-muted">
+            Nothing matches “{text.trim()}”.
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle bg-surface-sunken px-3 py-2 text-2xs text-ink-subtle">
+          <span>↑ ↓ to move · Enter to choose · Esc to close</span>
+          <span className="ml-auto">
+            Filters: <b className="font-medium">running</b> · <b className="font-medium">new</b> ·{' '}
+            <b className="font-medium">needs</b> · <b className="font-medium">@project</b>
+          </span>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -145,3 +145,12 @@ export function dropDraft(sessionId: string, callId: string): void {
 export function discardUnsettled(sessionId: string): void {
   update(sessionId, (drafts) => drafts.filter((d) => d.settledAs !== null));
 }
+
+/** The conversation was deleted: its session's drafts go with it. */
+export function dropDraftsForSession(sessionId: string): void {
+  update(sessionId, () => []);
+}
+
+export function dropAllDrafts(): void {
+  useExhibitDrafts.setState({ drafts: {} });
+}

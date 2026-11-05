@@ -3,13 +3,15 @@
  *
  * The shape `ProtocolEditor` uses for its own 409, with the one addition the artefact contract
  * makes possible: the service names the head it moved to, so the comparison can be drawn at once
- * — **your base against that head**, which is exactly what somebody else changed. The chemist then
- * applies their edit on top of it, or drops the edit and reads the new head. Neither is chosen for
- * them: a silent rebase would be the overwrite the 409 refused, one step later.
+ * — **your base against that head**, which is exactly what somebody else changed. Nothing is
+ * chosen for the chemist: a silent rebase would be the overwrite the 409 refused, one step later.
  *
- * `RevisionDiff` renders the service's `ExhibitDiff`, which is `DesignDiff`'s shape on purpose; one
- * diff component is one visual language for "what changed between two revisions", whichever
- * document it is.
+ * The buttons say what they do. `apply` re-applies one change (a cell, a detach, a title) to the
+ * head, keeping everything else in it. `replace` stores the chemist's whole version over the head,
+ * undoing what the diff shows, so it says "replace"; where the view can, it also offers to keep
+ * editing against the head, which is how two edits of one document are merged by hand.
+ *
+ * `RevisionDiff` renders the service's `ExhibitDiff`, which is `DesignDiff`'s shape on purpose.
  */
 
 import { useAuth } from '../../auth/AuthContext.tsx';
@@ -24,16 +26,25 @@ export function RebasePrompt({
   exhibitId,
   base,
   head,
+  mode,
   saving,
+  problem = null,
   onRetry,
+  onKeepEditing,
   onDiscard,
 }: {
   sessionId: string;
   exhibitId: string;
   base: number;
   head: number | null;
+  /** `apply`: the edit is re-applied to the head. `replace`: the edit replaces the head whole. */
+  mode: 'apply' | 'replace';
   saving: boolean;
+  /** Why the last attempt did not land; the edit is still held. */
+  problem?: string | null;
   onRetry: () => void;
+  /** Keep editing, now against the head (documents). */
+  onKeepEditing?: () => void;
   onDiscard: () => void;
 }): React.JSX.Element {
   const { auth } = useAuth();
@@ -41,13 +52,12 @@ export function RebasePrompt({
     ...exhibitDiffQuery(sessionId, exhibitId, base, head ?? 0, auth),
     enabled: head !== null && head > base,
   });
+  const target = head === null ? 'the latest revision' : `revision ${head}`;
 
   return (
-    <div
-      role="alert"
-      className="flex flex-col gap-3 rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm"
-    >
-      <p className="text-warn-ink">
+    <div className="flex flex-col gap-3 rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">
+      {/* The sentence alone is announced; the diff is there to be read, not read out. */}
+      <p role="alert" className="text-warn-ink">
         {head === null
           ? `This artefact was revised after you opened revision ${base}. Your edit has not been saved.`
           : `This artefact was revised to revision ${head} after you opened revision ${base}. Your edit has not been saved — here is what changed in between.`}
@@ -65,12 +75,34 @@ export function RebasePrompt({
           <RevisionDiff diff={diff} />
         </div>
       )}
+      <p className="text-xs text-ink-muted">
+        {mode === 'apply'
+          ? `Applying puts your one change into ${target} and keeps everything else in it.`
+          : `Replacing stores your whole version as the new revision, which undoes the changes made in ${target}.`}
+      </p>
+      {problem && (
+        <p role="alert" className="text-xs text-danger-ink">
+          {problem}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={onRetry} disabled={saving}>
-          {head === null
-            ? 'Save my edit on the latest revision'
-            : `Save my edit on top of revision ${head}`}
+        <Button
+          size="sm"
+          variant={mode === 'replace' && onKeepEditing ? 'outline' : 'default'}
+          onClick={onRetry}
+          disabled={saving}
+        >
+          {saving
+            ? 'Saving…'
+            : mode === 'apply'
+              ? `Apply my change to ${target}`
+              : `Replace ${target} with my version`}
         </Button>
+        {onKeepEditing && (
+          <Button size="sm" onClick={onKeepEditing} disabled={saving}>
+            Keep editing against {target}
+          </Button>
+        )}
         <Button variant="outline" size="sm" onClick={onDiscard} disabled={saving}>
           Discard my edit
         </Button>

@@ -28,6 +28,7 @@ import { useRevise } from '../useRevise.ts';
 import {
   canDetach,
   detach,
+  detachReplay,
   pathOf,
   provenanceAt,
   rawOf,
@@ -73,10 +74,13 @@ export function StructuresView({
   view,
   spec,
   isHead,
+  onUsed,
 }: {
   sessionId: string;
   view: ExhibitView;
   spec: StructuresSpec;
+  /** A structure went to the composer: a sheet over it closes so the reader can type. */
+  onUsed?: () => void;
   isHead: boolean;
 }): React.JSX.Element {
   const [enlarged, setEnlarged] = useState<number | null>(null);
@@ -89,7 +93,11 @@ export function StructuresView({
     const base = view.revision;
     return () => {
       const next = detach(raw, spec, target);
-      if (next) void revise.save(next, `Detached ${pathOf(target)} from its tool result`, base);
+      if (next) {
+        void revise.save(next, `Detached ${pathOf(target)} from its tool result`, base, {
+          replay: detachReplay(target),
+        });
+      }
     };
   };
   const marker: MarkerFor = (target) => {
@@ -148,7 +156,14 @@ export function StructuresView({
               <p className="font-mono text-xs break-all text-ink-muted">{item.smiles}</p>
               <Props item={enlarged ?? 0} props={item.props} marker={marker} />
               <div className="flex justify-end">
-                <UseStructure smiles={item.smiles} label onUsed={() => setEnlarged(null)} />
+                <UseStructure
+                  smiles={item.smiles}
+                  label
+                  onUsed={() => {
+                    setEnlarged(null);
+                    onUsed?.();
+                  }}
+                />
               </div>
             </div>
           )}

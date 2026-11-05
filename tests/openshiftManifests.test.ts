@@ -203,7 +203,7 @@ describe('the example OpenShift manifests', () => {
     const { cfg, validateConfig } = await import('../server/config.ts');
     expect(validateConfig(cfg)).toEqual([]);
     expect(cfg.sandboxEnabled).toBe(true);
-    expect(cfg.htmlScriptsDefault).toBe(true);
+    expect(cfg.htmlScriptsDefault).toBe(false);
     expect(cfg.port).toBe(Number(env.PORT));
     expect(cfg.sandboxPort).toBe(Number(env.SANDBOX_PORT));
     expect(cfg.metricsPort).toBe(Number(env.METRICS_PORT));

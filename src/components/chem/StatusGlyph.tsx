@@ -17,7 +17,7 @@ export const STATE_LABEL: Record<ConversationState, string> = {
   needs_you: 'Needs you.',
   failed: 'Failed.',
   answering: 'Answering.',
-  in_line: 'Waiting for a free slot.',
+  in_line: 'Waiting in line.',
   calculating: 'Calculation running.',
   unread: 'New result.',
   interrupted: 'Interrupted.',
@@ -62,7 +62,7 @@ function Shape({
         <span className="relative inline-flex">
           <FlaskConical className="size-4 animate-[pulse_2.6s_ease-in-out_infinite] text-brand" />
           {count > 1 && (
-            <span className="absolute -top-1.5 -right-2 rounded-full bg-brand px-1 text-[9px] leading-[13px] font-semibold text-brand-fg">
+            <span className="absolute -top-1.5 -right-1.5 rounded-full bg-brand px-1 text-[9px] leading-[13px] font-semibold text-brand-fg">
               {count}
             </span>
           )}

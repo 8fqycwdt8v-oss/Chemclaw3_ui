@@ -36,6 +36,8 @@ const loadProtocolsPanel = () =>
   import('./components/ProtocolsPanel.tsx').then((m) => ({ default: m.ProtocolsPanel }));
 const loadProtocolDocument = () =>
   import('./components/ProtocolDocument.tsx').then((m) => ({ default: m.ProtocolDocument }));
+const loadActivityBoard = () =>
+  import('./components/ActivityBoard.tsx').then((m) => ({ default: m.ActivityBoard }));
 const loadWatchesPanel = () =>
   import('./components/WatchesPanel.tsx').then((m) => ({ default: m.WatchesPanel }));
 const loadMyExhibits = () =>
@@ -48,6 +50,7 @@ const ProtocolsPanel = lazy(loadProtocolsPanel);
 const ProtocolDocument = lazy(loadProtocolDocument);
 const MyExhibits = lazy(loadMyExhibits);
 const WatchesPanel = lazy(loadWatchesPanel);
+const ActivityBoard = lazy(loadActivityBoard);
 
 let prefetched = false;
 
@@ -58,6 +61,7 @@ export function prefetchPanels(): void {
   void Promise.all([
     loadReviewQueue(),
     loadJobsPanel(),
+    loadActivityBoard(),
     loadProtocolsPanel(),
     loadProtocolDocument(),
   ]).catch(() => {
@@ -328,6 +332,17 @@ export function AppRoutes(): React.JSX.Element {
           <AppShell>
             <Panel what="Opening your watches…">
               <WatchesPanel />
+            </Panel>
+          </AppShell>
+        }
+      />
+      {/* What is running, waiting on the person, finished today or failed, across conversations. */}
+      <Route
+        path="/activity"
+        element={
+          <AppShell>
+            <Panel what="Opening the activity board…">
+              <ActivityBoard />
             </Panel>
           </AppShell>
         }

@@ -2,7 +2,8 @@
  * In-app notices for work that finished in another conversation: a short stack (three at most) in
  * a corner, each with an "Open" action. They hide on their own after a while, and stop hiding
  * while the pointer is over them or focus is inside, so nothing is gone before it can be read or
- * reached by keyboard. Not a live region of its own: the one announcer already says it
+ * reached by keyboard. Below the dialogs and drawers (a modal covers them, so the switcher is never
+ * half hidden). Not a live region of its own: the one announcer already says it
  * (`notifyEvents.deliver`), and a second would say it twice. Loaded when the first appears.
  */
 
@@ -53,7 +54,7 @@ function ToastCard({ toast, paused }: { toast: Toast; paused: boolean }): React.
     <li
       className={cn(
         'pointer-events-auto flex items-start gap-2.5 rounded-lg border border-l-4 border-border-subtle bg-surface-overlay p-3 shadow-md',
-        'animate-in fade-in-0 slide-in-from-bottom-2',
+        'animate-in fade-in-0 slide-in-from-top-2 sm:slide-in-from-bottom-2',
         EDGE[toast.tone],
       )}
     >
@@ -95,7 +96,9 @@ export function Toasts(): React.JSX.Element {
   return (
     <section
       aria-label="Notifications"
-      className="pointer-events-none fixed right-4 bottom-4 left-4 z-[60] flex justify-end pb-[env(safe-area-inset-bottom)] sm:left-auto"
+      // Under the header on a phone, where the bottom edge is the composer and its Send button;
+      // in the corner from `sm` up.
+      className="pointer-events-none fixed top-[calc(env(safe-area-inset-top)+3.5rem)] right-4 left-4 z-40 flex justify-end sm:top-auto sm:bottom-4 sm:left-auto sm:pb-[env(safe-area-inset-bottom)]"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}

@@ -306,6 +306,46 @@ describe('the states', () => {
     expect(conversationStatus(answered, ctx()).state).not.toBe('needs_you');
   });
 
+  it('does not call a plan the person may not decide theirs', () => {
+    const planned = (author: string | null | undefined, over: Partial<Conversation> = {}) =>
+      conversation({
+        ...over,
+        messages: [
+          { id: 'u1', role: 'user', text: 'q', at: 1 },
+          assistant({
+            latestPlanAuthor: author,
+            trace: [{ id: 'q', at: 1, kind: 'approval_request', approval: { prompt: 'Go?' } }],
+          }),
+        ],
+      });
+    const as = (viewer: string | null) => ctx({ viewer });
+    // Their own plan, or one with no recorded author in their own conversation.
+    expect(conversationStatus(planned('me'), as('me')).state).toBe('needs_you');
+    expect(conversationStatus(planned(null), as('me')).state).toBe('needs_you');
+    // Somebody else's plan in a shared conversation: only that person can decide it.
+    expect(conversationStatus(planned('them'), as('me')).state).not.toBe('needs_you');
+    // A member of someone else's conversation, plan recorded as the owner's.
+    const member = { owner: 'them' };
+    expect(conversationStatus(planned(null, { membership: member }), as('me')).state).not.toBe(
+      'needs_you',
+    );
+    // An unknown reader is let through: the service is the gate.
+    expect(conversationStatus(planned('them'), as(null)).state).toBe('needs_you');
+    // A question is anyone's to answer.
+    const question = conversation({
+      membership: { owner: 'them' },
+      messages: [
+        { id: 'u1', role: 'user', text: 'q', at: 1 },
+        assistant({
+          trace: [
+            { id: 'q', at: 1, kind: 'question', question: { question: 'Which?', options: [] } },
+          ],
+        }),
+      ],
+    });
+    expect(conversationStatus(question, as('me')).state).toBe('needs_you');
+  });
+
   it('is interrupted for an answer a reload cut off that nothing is following', () => {
     const cut = conversation({
       lastViewedAt: NOW,

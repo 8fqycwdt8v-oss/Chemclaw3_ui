@@ -37,6 +37,12 @@ let mounted: (() => void) | null = null;
 /** The auth context the hook reads. Replaced per test so recovery can be dictated. */
 let currentAuth: AuthProvider & { asked: number };
 
+// Taking over also reads the account-wide snapshot (`tests/activityTakeover.test.tsx`); this file
+// counts the streams' own requests.
+vi.mock('../src/state/activitySync.ts', () => ({
+  refreshActivity: () => Promise.resolve({ state: 'absent' }),
+}));
+
 vi.mock('../src/auth/AuthContext.tsx', () => ({
   useAuth: () => ({ auth: currentAuth, ready: true, revision: 0, refresh: () => {} }),
 }));

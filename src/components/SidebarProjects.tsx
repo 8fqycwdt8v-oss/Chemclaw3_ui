@@ -300,11 +300,12 @@ function GroupHeader({
           >
             <Chevron aria-hidden className="size-3.5 shrink-0 text-ink-subtle" />
             {project && <ProjectDot color={project.color} />}
-            <span className="truncate font-semibold tracking-wide text-ink-muted uppercase">
+            {/* The name keeps most of the width; the aggregate gives way first. */}
+            <span className="max-w-[65%] shrink-0 truncate font-semibold tracking-wide text-ink-muted uppercase">
               {title}
             </span>
             {summary && (
-              <span className="shrink-0 truncate font-normal tracking-normal text-ink-subtle normal-case">
+              <span className="min-w-0 truncate font-normal tracking-normal text-ink-subtle normal-case">
                 {` · ${summary}`}
               </span>
             )}

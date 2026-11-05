@@ -14,6 +14,7 @@ import { openPath } from '../lib/navigateRef.ts';
 import { announceStatus } from './announce.ts';
 import { useChatStore, type JobFeedItem } from './chatStore.ts';
 import { useProjects } from './projects.ts';
+import { planDecisionLock } from './planDecision.ts';
 import { useToasts, type ToastTone } from './toasts.ts';
 import type { AssistantMessage, Conversation } from './types.ts';
 
@@ -71,20 +72,16 @@ export function summaryLine(summary: Record<string, unknown> | undefined): strin
   return '';
 }
 
-const newestAssistant = (conv: Conversation): AssistantMessage | undefined => {
-  for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
-    const m = conv.messages[i];
-    if (m?.role === 'assistant') return m;
-  }
-  return undefined;
-};
-
 /**
- * What a turn that has just ended means to someone elsewhere. Nothing for one the person stopped,
- * or one a reload cut off (recovered later).
+ * What a turn that has just ended means to someone elsewhere. `messageId` is the answer that turn
+ * was writing: if it is gone (a message held for a free slot is taken back out of the transcript)
+ * nothing ended and there is nothing to say. Nothing either for a turn the person stopped or one a
+ * reload cut off (recovered later).
  */
-export function eventForTurn(conv: Conversation): NotifyEvent | null {
-  const message = newestAssistant(conv);
+export function eventForTurn(conv: Conversation, messageId: string): NotifyEvent | null {
+  const message = conv.messages.find(
+    (m): m is AssistantMessage => m.role === 'assistant' && m.id === messageId,
+  );
   if (!message) return null;
   const base = { conversationId: conv.id, local: true, tag: `answer:${message.id}` };
   if (message.status === 'error' && message.error?.kind !== 'turn_interrupted') {
@@ -96,14 +93,19 @@ export function eventForTurn(conv: Conversation): NotifyEvent | null {
     };
   }
   if (message.status !== 'done') return null;
-  const asking = message.trace.find((e) => e.kind === 'approval_request' || e.kind === 'question');
-  if (asking) {
+  const question = message.trace.some((e) => e.kind === 'question');
+  // A plan only someone else may decide (a turn followed in a shared conversation) is not waiting
+  // on this person.
+  const decision =
+    message.trace.some((e) => e.kind === 'approval_request') &&
+    planDecisionLock(message.latestPlanAuthor, useChatStore.getState().viewer, conv.membership) ===
+      null;
+  if (question || decision) {
     return {
       ...base,
       kind: 'needs_you',
       title: TITLE.needs_you,
-      detail:
-        asking.kind === 'approval_request' ? 'A plan needs your decision' : 'A question for you',
+      detail: question ? 'A question for you' : 'A plan needs your decision',
     };
   }
   return {

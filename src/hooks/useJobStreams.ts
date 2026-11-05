@@ -29,6 +29,7 @@ import { createStreamLeader, type Note, type StreamLeader } from '../state/jobSt
 import { reconcileAfterTakeover } from '../state/jobReconcile.ts';
 import { createJobTracker } from '../state/jobTracker.ts';
 import { setLeaderCheck } from '../state/notifyEvents.ts';
+import { refreshActivity } from '../state/activitySync.ts';
 import { CSRF_HEADER, CSRF_VALUE } from '../../shared/auth.ts';
 
 /**
@@ -249,6 +250,9 @@ export function useJobStreams(): void {
         // Ask the run registry how awaited runs ended: a leader that died before relaying an ending
         // took the only copy. Also runs on the first election at page load.
         void reconcileAfterTakeover(joined, useChatStore.getState(), auth);
+        // And what the account is running that this browser did not launch (another tab or
+        // device); a service without the route changes nothing.
+        void refreshActivity(auth);
       }
       held = joined.isLeader();
       if (held) tracker.start();

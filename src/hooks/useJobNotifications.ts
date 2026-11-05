@@ -60,10 +60,10 @@ export function useJobNotifications(): void {
     const told = new Set<string>();
     return useChatStore.subscribe((s, prev) => {
       if (s.turns !== prev.turns) {
-        for (const id of Object.keys(prev.turns)) {
+        for (const [id, ended] of Object.entries(prev.turns)) {
           if (s.turns[id]) continue;
           const conv = s.conversations[id];
-          const event = conv ? eventForTurn(conv) : null;
+          const event = conv ? eventForTurn(conv, ended.messageId) : null;
           if (!event || told.has(event.tag)) continue;
           told.add(event.tag);
           deliver(event);

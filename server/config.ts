@@ -63,6 +63,30 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 export const isLoopbackHost = (host: string): boolean => LOOPBACK_HOSTS.has(host.trim());
 
+/**
+ * Whether two hosts are plausibly one site: the same host, one inside the other, or the same last
+ * two labels. A heuristic without the public-suffix list (`a.co.uk` and `b.co.uk` warn although
+ * they are different sites), which is the right side to err on for a warning.
+ */
+function plausiblySameSite(a: string, b: string): boolean {
+  if (a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)) return true;
+  const tail = (host: string): string => host.split('.').slice(-2).join('.');
+  return a.includes('.') && b.includes('.') && tail(a) === tail(b);
+}
+
+/** The boot warning for a sandbox on the app's site, or `null` (loopback and IPs are exempt). */
+export function sameSiteWarning(sandboxOrigin: string, appOrigin: string): string | null {
+  const sandbox = new URL(sandboxOrigin).hostname;
+  const app = new URL(appOrigin).hostname;
+  if (isLoopbackHost(app) || isLoopbackHost(sandbox)) return null;
+  if (/^[\d.]+$|:/.test(app) || /^[\d.]+$|:/.test(sandbox)) return null;
+  if (!plausiblySameSite(sandbox, app)) return null;
+  return (
+    `SANDBOX_ORIGIN ${sandboxOrigin} looks like the same site as APP_ORIGIN ${appOrigin}. ` +
+    'Serve the sandbox from a separate registrable domain in deployment (README, "HTML sandbox").'
+  );
+}
+
 /** Entra's login host: the default authority's host when only a tenant is configured. */
 const ENTRA_HOST = 'https://login.microsoftonline.com';
 
@@ -163,10 +187,11 @@ const sandbox = sandboxState({ rawSandboxOrigin, sandboxOrigin, appOrigin, allow
 const sandboxEnabled = sandbox.on;
 
 /**
- * Whether an `html` artefact's script runs without a click: `on` by default (owner decision, README
- * "HTML sandbox"); `off` is the kill switch. Anything else is refused.
+ * Whether an `html` artefact's script runs without a click: `off` by default, so nothing an agent
+ * wrote runs until a person presses **Run scripts** (README "HTML sandbox", `ISSUES.md` Issue 25);
+ * `on` runs it as soon as it is shown. Anything else is refused.
  */
-const rawHtmlScriptsDefault = str('HTML_SCRIPTS_DEFAULT', 'on').toLowerCase();
+const rawHtmlScriptsDefault = str('HTML_SCRIPTS_DEFAULT', 'off').toLowerCase();
 const htmlScriptsDefaultIsValid = rawHtmlScriptsDefault === 'on' || rawHtmlScriptsDefault === 'off';
 
 /**
@@ -378,7 +403,7 @@ export interface BffConfig {
   /** `SANDBOX_PORT` as given, so a port that is not one can be quoted in the refusal. */
   rawSandboxPort: string;
   sandboxBindHost: string;
-  /** `HTML_SCRIPTS_DEFAULT`, lower-cased: `on` (the default) or `off`; anything else is refused. */
+  /** `HTML_SCRIPTS_DEFAULT`, lower-cased: `off` (the default) or `on`; anything else is refused. */
   rawHtmlScriptsDefault: string;
   htmlScriptsDefaultIsValid: boolean;
   /** Whether an `html` artefact's script runs until somebody presses "Disable scripts". */
@@ -508,7 +533,7 @@ export const cfg: BffConfig = {
   rawSandboxPort: str('SANDBOX_PORT'),
   rawHtmlScriptsDefault,
   htmlScriptsDefaultIsValid,
-  htmlScriptsDefault: rawHtmlScriptsDefault !== 'off',
+  htmlScriptsDefault: rawHtmlScriptsDefault === 'on',
   sandboxBindHost: str('SANDBOX_BIND_HOST', str('BIND_HOST', '0.0.0.0')),
   logLevel: str('LOG_LEVEL', 'info'),
   // Defaults to `info` rather than to this process's own level: the two are independent knobs and

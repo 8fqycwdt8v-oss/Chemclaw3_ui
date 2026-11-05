@@ -32,7 +32,7 @@ export function ExhibitRefChips({
       <ul aria-label="Artefacts attached to this message" className="flex flex-wrap gap-1.5">
         {refs.map((ref) => {
           const title =
-            exhibits.find((x) => x.exhibit_id === ref.exhibit_id)?.title || ref.exhibit_id;
+            exhibits.find((x) => x.exhibit_id === ref.exhibit_id)?.title || 'this artefact';
           return (
             <li
               key={ref.exhibit_id}

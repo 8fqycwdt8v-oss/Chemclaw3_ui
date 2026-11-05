@@ -27,7 +27,7 @@ import { useExhibitPane } from '../../state/exhibitPane.ts';
 import type { TraceEntry } from '../../state/types.ts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { KindIcon, editedBy, kindLabel } from './kind.tsx';
+import { KindIcon, UNTITLED, editedBy, kindLabel, revisionWord } from './kind.tsx';
 
 type Announced = NonNullable<TraceEntry['exhibit']>;
 
@@ -44,7 +44,7 @@ export function ExhibitCard({
   const header = data?.exhibits.find((x) => x.exhibit_id === exhibit.exhibitId) ?? null;
 
   const kind = header?.kind || exhibit.kind;
-  const title = header?.title || exhibit.title || 'Untitled artefact';
+  const title = header?.title || exhibit.title || UNTITLED;
   const head = header?.head_revision ?? exhibit.revision;
   const edited = header ? editedBy(header.head_author_kind, header.head_author, viewer) : null;
 
@@ -64,12 +64,12 @@ export function ExhibitCard({
           <span>Artefact · {kindLabel(kind)}</span>
           <span aria-hidden>·</span>
           <span>
-            {exhibit.op === 'created' ? 'created' : 'revised'} rev {exhibit.revision}
+            {exhibit.op === 'created' ? 'created' : 'revised'} {revisionWord(exhibit.revision)}
           </span>
           {head > exhibit.revision && (
             <>
               <span aria-hidden>·</span>
-              <span>now rev {head}</span>
+              <span>now {revisionWord(head)}</span>
             </>
           )}
           {edited && <Badge tone="brand">{edited}</Badge>}

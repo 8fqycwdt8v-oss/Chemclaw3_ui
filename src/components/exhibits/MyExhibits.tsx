@@ -16,17 +16,20 @@
  * conversation. The resolver handles that case already (a shared session opens as one to join).
  */
 
+import { useState } from 'react';
+import { keepPreviousData } from '@tanstack/react-query';
 import { Shapes } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.tsx';
 import { useApiQuery } from '../../api/queryClient.ts';
-import { myExhibitsQuery } from '../../api/queries.ts';
+import { MY_EXHIBITS_PAGE, myExhibitsQuery } from '../../api/queries.ts';
 import { relativeTime } from '../../lib/format.ts';
 import { useChatStore } from '../../state/chatStore.ts';
 import { useExhibitPane } from '../../state/exhibitPane.ts';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { EmptyState, Loading } from '@/components/chem/Feedback';
-import { KindIcon, editedBy, kindLabel } from './kind.tsx';
+import { KindIcon, UNTITLED, editedBy, kindLabel, revisionWord } from './kind.tsx';
 
 function when(value: string): string {
   if (!value) return '';
@@ -38,14 +41,26 @@ export function MyExhibits(): React.JSX.Element {
   const { auth, ready } = useAuth();
   const navigate = useNavigate();
   const viewer = useChatStore((s) => s.viewer);
+  // The service lists sessions, not conversation titles; this browser knows its own conversations'.
+  const conversations = useChatStore((s) => s.conversations);
+  const titleOf = (sessionId: string): string =>
+    Object.values(conversations)
+      .find((c) => c.sessionId === sessionId)
+      ?.title.trim() ?? '';
+  const [limit, setLimit] = useState(MY_EXHIBITS_PAGE);
   const {
     data: exhibits,
     error,
     isPending,
+    isFetching,
   } = useApiQuery({
-    ...myExhibitsQuery(auth),
+    ...myExhibitsQuery(auth, limit),
     enabled: ready,
+    // The shorter list stays on screen while the longer one is read.
+    placeholderData: keepPreviousData,
   });
+  // A full page means there may be more; the contract has no total to say how many.
+  const maybeMore = exhibits !== undefined && exhibits.length >= limit;
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -65,8 +80,8 @@ export function MyExhibits(): React.JSX.Element {
         )}
         {exhibits && exhibits.length === 0 && (
           <EmptyState icon={<Shapes />} title="No artefacts yet">
-            When the agent writes a report draft, a table or a figure in a conversation, it is
-            listed here.
+            Report drafts, tables and figures the agent writes beside a conversation, and results
+            you pin, are listed here.
           </EmptyState>
         )}
         {exhibits && exhibits.length > 0 && (
@@ -86,12 +101,18 @@ export function MyExhibits(): React.JSX.Element {
                     <KindIcon kind={x.kind} className="size-4 shrink-0 text-ink-subtle" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">
-                        {x.title || 'Untitled artefact'}
+                        {x.title || UNTITLED}
                       </span>
                       <span className="flex flex-wrap items-center gap-1.5 text-2xs text-ink-muted">
                         <span>{kindLabel(x.kind)}</span>
+                        {titleOf(x.session_id) && (
+                          <>
+                            <span aria-hidden>·</span>
+                            <span className="max-w-60 truncate">in {titleOf(x.session_id)}</span>
+                          </>
+                        )}
                         <span aria-hidden>·</span>
-                        <span>rev {x.head_revision}</span>
+                        <span>{revisionWord(x.head_revision)}</span>
                         {when(x.updated_at) && (
                           <>
                             <span aria-hidden>·</span>
@@ -106,6 +127,19 @@ export function MyExhibits(): React.JSX.Element {
               );
             })}
           </ul>
+        )}
+        {maybeMore && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+            <span role="status">Showing the {exhibits.length} most recently changed.</span>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={isFetching}
+              onClick={() => setLimit((n) => n + MY_EXHIBITS_PAGE)}
+            >
+              {isFetching ? 'Reading more…' : 'Show more'}
+            </Button>
+          </div>
         )}
       </div>
     </div>

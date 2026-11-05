@@ -23,6 +23,9 @@ import type {
 } from './types.ts';
 import { mergeTranscript } from './transcript.ts';
 import { useKnownJobs } from './knownJobs.ts';
+import { useExhibitPane } from './exhibitPane.ts';
+import { dropAllDrafts, dropDraftsForSession } from './exhibitDrafts.ts';
+import { dropAllEdits, dropEditsForSession } from './exhibitEdits.ts';
 
 /**
  * One finished job, plus the session and timestamp the wire event does not carry (attached by the
@@ -1270,6 +1273,18 @@ export const useChatStore = create<ChatState>()(
 
         // The entity index is keyed by conversation and goes with it.
         useEntityStore.getState().forget(id);
+        // So is the artefact pane's state: chips, focus, agent drafts and unsaved edits. Keyed by
+        // session where the session is this conversation's alone.
+        const sessionId = get().conversations[id]?.sessionId ?? null;
+        const shared =
+          sessionId !== null &&
+          Object.values(get().conversations).some((c) => c.id !== id && c.sessionId === sessionId);
+        const ownSession = shared ? null : sessionId;
+        useExhibitPane.getState().dropConversation(id, ownSession);
+        if (ownSession) {
+          dropDraftsForSession(ownSession);
+          dropEditsForSession(ownSession);
+        }
         // And a tombstone, so the cross-tab merge in `writeChatStorageNow` cannot bring it back
         // from a copy another tab left on disk.
         forgetConversationOnDisk(id);
@@ -1306,6 +1321,9 @@ export const useChatStore = create<ChatState>()(
         // Same reason as `deleteConversation`: every conversation these indexes describe is about
         // to stop existing.
         useEntityStore.getState().clear();
+        useExhibitPane.getState().dropAll();
+        dropAllDrafts();
+        dropAllEdits();
         forgetConversationOnDisk(...get().order);
         set(() => {
           const fresh = newConversation();

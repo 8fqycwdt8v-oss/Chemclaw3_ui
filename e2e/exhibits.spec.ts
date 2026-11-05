@@ -95,7 +95,10 @@ test('the agent writes a table, the chemist corrects a cell, and the comparison 
 
   await expect(pane.getByRole('button', { name: 'Edit Yield (%), row 1: 85' })).toBeVisible();
   const picker = pane.getByRole('combobox', { name: 'Revision' });
-  await expect(picker.locator('option:checked')).toHaveText(/^r2 · you · \d\d:\d\d \(latest\)$/);
+  // The revision names its author and the note the cell edit wrote for the history.
+  await expect(picker.locator('option:checked')).toHaveText(
+    /^r2 · you · \d\d:\d\d — “Edited Yield \(%\) in row 1” \(latest\)$/,
+  );
   // A person's revision carries no transcription warning.
   await expect(pane.getByRole('note')).toHaveCount(0);
 
@@ -154,7 +157,7 @@ test('a 3D structure turns under the keyboard, reads as a table, and downloads a
   if (isMobile) {
     await page.getByRole('button', { name: 'Artefacts (2)' }).click();
   } else {
-    await page.getByRole('button', { name: 'Show artefacts: 2' }).click();
+    await page.getByRole('button', { name: 'Artefacts: 2' }).click();
   }
   const pane = isMobile
     ? page.getByRole('dialog', { name: 'Artefacts' })

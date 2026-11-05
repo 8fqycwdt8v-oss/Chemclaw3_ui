@@ -21,11 +21,23 @@ import { MAX_EXHIBIT_REFS, type ExhibitRef } from '../../shared/exhibitConstants
 export const PANE_MIN_PX = 300;
 export const PANE_MAX_PX = 760;
 export const PANE_DEFAULT_PX = 420;
+/** What the column always leaves the transcript, whatever width was stored. */
+export const TRANSCRIPT_MIN_PX = 480;
 /** One arrow-key press. Shift+arrow moves four of these, the common "large step" convention. */
 export const PANE_STEP_PX = 16;
 
 export const clampWidth = (px: number): number =>
   Math.round(Math.min(PANE_MAX_PX, Math.max(PANE_MIN_PX, Number.isFinite(px) ? px : 0)));
+
+/** Tailwind's `lg`, where the pane is a column; below it the pane is a sheet. */
+const WIDE = '(min-width: 64rem)';
+const narrowNow = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  !window.matchMedia(WIDE).matches;
+
+/** What "Ask about this" did, so the pane can say it. */
+export type AddRefResult = 'added' | 'updated' | 'present' | 'full';
 
 /** Which half of the right column is showing. */
 export type PaneTab = 'artefacts' | 'index';
@@ -53,6 +65,12 @@ interface ExhibitPaneState {
   widthPx: number;
   /** Artefacts to attach to the next message, per conversation (`exhibit_refs`). Not persisted. */
   refs: Record<string, ExhibitRef[]>;
+  /**
+   * A deliberate open (a card's Open, a "My artefacts" row, the toggle) asked for focus to move into
+   * the pane; the artefact's heading takes it once drawn (`takeFocusRequest`). An auto-open never
+   * moves focus away from what the reader is typing.
+   */
+  focusRequested: boolean;
 
   /** Open the pane on one artefact — a card's Open, a "My artefacts" row. Never auto. */
   show: (sessionId: string, exhibitId: string, revision?: number) => void;
@@ -90,8 +108,17 @@ interface ExhibitPaneState {
   /** Put `exhibitId` in front for `sessionId` without opening anything — a turn's new artefact in
    *  a conversation that is not on screen, waiting for the reader to come back to it. */
   focusOnly: (sessionId: string, exhibitId: string) => void;
-  /** Add an artefact chip to a conversation's composer. False when it is already there or full. */
-  addRef: (conversationId: string, ref: ExhibitRef) => boolean;
+  /**
+   * Add an artefact chip to a conversation's composer. The same artefact at another revision
+   * replaces its chip (the reader is asking about what they see now); a full strip refuses.
+   */
+  addRef: (conversationId: string, ref: ExhibitRef) => AddRefResult;
+  /** Whether focus was asked for, clearing the request. */
+  takeFocusRequest: () => boolean;
+  /** A conversation was deleted: its chips and its session's focus go with it. */
+  dropConversation: (conversationId: string, sessionId: string | null) => void;
+  /** Every conversation was deleted. */
+  dropAll: () => void;
   removeRef: (conversationId: string, exhibitId: string) => void;
   /** A refused message's chips, put back — only where none have been attached since. */
   restoreRefs: (conversationId: string, refs: readonly ExhibitRef[]) => void;
@@ -171,19 +198,24 @@ export const useExhibitPane = create<ExhibitPaneState>()(
       dismissedThisTurn: {},
       widthPx: PANE_DEFAULT_PX,
       refs: {},
+      focusRequested: false,
 
+      // `sheetOpen` only where the sheet is the pane: set on a wide screen, it would slide a modal
+      // sheet open by itself the next time the window is made narrow.
       show(sessionId, exhibitId, revision = 0) {
         set((s) => ({
           open: true,
-          sheetOpen: true,
+          sheetOpen: narrowNow(),
           tab: 'artefacts',
+          focusRequested: true,
           focus: { ...s.focus, [sessionId]: { exhibitId, revision } },
         }));
       },
       reveal(sessionId, fallback) {
         set((s) => ({
           open: true,
-          sheetOpen: true,
+          sheetOpen: narrowNow(),
+          focusRequested: true,
           focus: s.focus[sessionId]
             ? s.focus
             : { ...s.focus, [sessionId]: { exhibitId: fallback, revision: 0 } },
@@ -243,10 +275,37 @@ export const useExhibitPane = create<ExhibitPaneState>()(
       },
       addRef(conversationId, ref) {
         const current = refsOf(get(), conversationId);
-        if (current.length >= MAX_EXHIBIT_REFS) return false;
-        if (current.some((r) => r.exhibit_id === ref.exhibit_id)) return false;
+        const held = current.find((r) => r.exhibit_id === ref.exhibit_id);
+        if (held) {
+          if (held.revision === ref.revision) return 'present';
+          set((s) => ({
+            refs: {
+              ...s.refs,
+              [conversationId]: current.map((r) => (r === held ? ref : r)),
+            },
+          }));
+          return 'updated';
+        }
+        if (current.length >= MAX_EXHIBIT_REFS) return 'full';
         set((s) => ({ refs: { ...s.refs, [conversationId]: [...current, ref] } }));
+        return 'added';
+      },
+      takeFocusRequest() {
+        if (!get().focusRequested) return false;
+        set({ focusRequested: false });
         return true;
+      },
+      dropConversation(conversationId, sessionId) {
+        set((s) => {
+          const refs = { ...s.refs };
+          delete refs[conversationId];
+          const focus = { ...s.focus };
+          if (sessionId) delete focus[sessionId];
+          return { refs, focus };
+        });
+      },
+      dropAll() {
+        set({ refs: {}, focus: {} });
       },
       removeRef(conversationId, exhibitId) {
         set((s) => ({

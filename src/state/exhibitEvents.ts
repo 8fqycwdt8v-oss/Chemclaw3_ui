@@ -6,14 +6,18 @@
  *   the conversation on screen.
  * - **Push-back stream** (`exhibitPushed`): someone else's act (colleague or another tab). Refetch
  *   only; nothing opens. `exhibit_draft` frames arrive on the turn stream first (`draftArrived`,
- *   held in `exhibitDrafts.ts`). Both paths invalidate the session prefix (`keys.exhibit`),
- *   covering list, head and history.
+ *   held in `exhibitDrafts.ts`). Both paths refetch what a write can change (`refreshExhibitReads`):
+ *   the list, heads and histories — never a numbered revision or a diff, which are immutable.
+ *
+ * An agent's new artefact or draft never takes the pane away from an artefact with an unsaved edit
+ * (`exhibitEdits.ts`): the new one waits in the picker and on its card instead.
  */
 
 import { keys, queryClient } from '../api/queryClient.ts';
 import type { ExhibitDraftEvent, ExhibitEvent, ToolFailedEvent } from '../../shared/events.ts';
 import { useExhibitPane } from './exhibitPane.ts';
 import { useChatStore } from './chatStore.ts';
+import { hasUnsavedEdit, useExhibitEdits } from './exhibitEdits.ts';
 import {
   applyDraft,
   discardUnsettled,
@@ -22,11 +26,39 @@ import {
   settleDraft,
 } from './exhibitDrafts.ts';
 
-/** Refetch the session's list; resolves once it has answered (or failed — either way, settled). */
-function refetch(sessionId: string): Promise<void> {
+/**
+ * Refetch what a write can change: the session's list, and the head and revision log of `exhibitId`
+ * (of every artefact when it is not known). Numbered revisions and diffs are immutable and kept.
+ * `keepHead` leaves a head the caller just seeded from the write's own answer. Resolves once
+ * settled, answered or failed.
+ */
+export function refreshExhibitReads(
+  sessionId: string,
+  exhibitId?: string,
+  { keepHead = false }: { keepHead?: boolean } = {},
+): Promise<void> {
   // The cross-session page lists this one too; it is cheap to mark and only refetches if open.
   void queryClient.invalidateQueries({ queryKey: keys.myExhibits });
-  return queryClient.invalidateQueries({ queryKey: keys.exhibits(sessionId) });
+  const [root] = keys.exhibits(sessionId);
+  return queryClient.invalidateQueries({
+    predicate: ({ queryKey: key }) => {
+      if (key[0] !== root || key[1] !== sessionId) return false;
+      if (key.length === 2) return true;
+      if (exhibitId !== undefined && key[2] !== exhibitId) return false;
+      return key[3] === 'revisions' || (key[3] === 0 && !keepHead);
+    },
+  });
+}
+
+const refetch = (sessionId: string, exhibitId?: string): Promise<void> =>
+  refreshExhibitReads(sessionId, exhibitId);
+
+/** Whether the artefact in front of this session holds an edit an agent act must not swap out. */
+function editingInFront(sessionId: string): boolean {
+  const focus = useExhibitPane.getState().focus[sessionId];
+  return (
+    focus !== undefined && hasUnsavedEdit(useExhibitEdits.getState(), sessionId, focus.exhibitId)
+  );
 }
 
 /**
@@ -39,12 +71,13 @@ function onScreen(sessionId: string): string | null {
 }
 
 export function exhibitArrived(sessionId: string, event: ExhibitEvent): void {
-  const refreshed = refetch(sessionId);
+  const refreshed = refetch(sessionId, event.exhibit_id || undefined);
   // Keep the replaced draft on screen until the list can show the artefact, so the swap never
   // blanks.
   const settled = event.exhibit_id ? settleDraft(sessionId, event) : null;
   if (settled !== null) void refreshed.finally(() => dropDraft(sessionId, settled));
   if (event.op !== 'created' || !event.exhibit_id) return;
+  if (editingInFront(sessionId)) return;
   // Only where the reader is looking. A turn keeps running after its reader switches conversation,
   // and opening the column then would put the *other* conversation's artefact rule into this one's
   // screen — the pane shows this session's list, so it would open on something unrelated to the
@@ -65,7 +98,7 @@ export function exhibitPushed(sessionId: string): void {
 export function draftArrived(sessionId: string, event: ExhibitDraftEvent): void {
   const began = applyDraft(sessionId, event);
   const screen = onScreen(sessionId);
-  if (began && screen) useExhibitPane.getState().openForDraft(screen);
+  if (began && screen && !editingInFront(sessionId)) useExhibitPane.getState().openForDraft(screen);
 }
 
 /** The two tools whose calls stream drafts, and the draft op each one's call is. */

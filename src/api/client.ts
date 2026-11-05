@@ -1021,7 +1021,10 @@ export const api = {
       );
       return (await exhibitDecoders()).decodeExhibitList(body);
     } catch (err) {
-      if (err instanceof ApiError && err.kind === 'session_not_found') {
+      // Only a route that is not there reads as "artefacts off": the BFF's own refusal, or a
+      // service without the route. A session that is gone, or one the reader was removed from, is
+      // a real failure and is said as one.
+      if (err instanceof ApiError && err.kind === 'session_not_found' && routeAbsent(err)) {
         logger.warn('api.list_route_missing', { route: '/sessions/{id}/exhibits' });
         return { enabled: false, html_enabled: false, exhibits: [] };
       }
@@ -1095,22 +1098,37 @@ export const api = {
     edit: { parentRevision: number; spec: RawExhibitSpec; changeNote: string; title?: string },
     getToken: TokenGetter,
   ): Promise<ExhibitView> {
-    // The URL written out whole at the call, because the contract check reads the route off the
-    // literal — a path held in a variable is a request it cannot see.
-    const body = await request<ExhibitView>(
-      `/sessions/${encodeURIComponent(sessionId)}/exhibits/${encodeURIComponent(exhibitId)}/revisions`,
-      getToken,
-      {
-        method: 'POST',
-        // `title: undefined` is dropped by `JSON.stringify`, which is exactly "keep the title".
-        body: JSON.stringify({
-          parent_revision: edit.parentRevision,
-          spec: edit.spec,
-          change_note: edit.changeNote,
-          title: edit.title,
-        } satisfies ExhibitRevisionIn),
-      },
-    );
+    let body: ExhibitView;
+    try {
+      // The URL written out whole at the call, because the contract check reads the route off the
+      // literal — a path held in a variable is a request it cannot see.
+      body = await request<ExhibitView>(
+        `/sessions/${encodeURIComponent(sessionId)}/exhibits/${encodeURIComponent(exhibitId)}/revisions`,
+        getToken,
+        {
+          method: 'POST',
+          // `title: undefined` is dropped by `JSON.stringify`, which is exactly "keep the title".
+          body: JSON.stringify({
+            parent_revision: edit.parentRevision,
+            spec: edit.spec,
+            change_note: edit.changeNote,
+            title: edit.title,
+          } satisfies ExhibitRevisionIn),
+        },
+      );
+    } catch (err) {
+      // On this route every 409 means the artefact moved: one without the `stale_revision` code
+      // (a proxy, an older service) still gets the rebase prompt, which re-reads the head, rather
+      // than "a turn is already running".
+      if (err instanceof ApiError && err.status === 409 && !(err instanceof StaleRevisionError)) {
+        throw new StaleRevisionError(
+          null,
+          'This artefact was revised after you opened it.',
+          err.correlationId,
+        );
+      }
+      throw asInvalidSpec(err);
+    }
     return (await exhibitDecoders()).decodeExhibitView(body);
   },
 
@@ -1134,7 +1152,9 @@ export const api = {
           spec: exhibit.spec,
         } satisfies ExhibitIn),
       },
-    );
+    ).catch((err: unknown) => {
+      throw asInvalidSpec(err);
+    });
     return (await exhibitDecoders()).decodeExhibitView(body);
   },
 
@@ -1239,13 +1259,59 @@ export const api = {
 /** The BFF's body for a request it refuses to forward (`server/app.ts`), verbatim. */
 const BFF_NOT_FOUND = 'not found';
 
+/**
+ * Whether a 404 says the route is not there — the BFF's refusal, or a framework's bare "Not Found"
+ * from a service that predates it — rather than that the thing asked about is gone.
+ */
+const routeAbsent = (err: ApiError): boolean => err.message.trim().toLowerCase() === BFF_NOT_FOUND;
+
+/** A 422 from an artefact write is about the artefact, not a message's length. */
+function asInvalidSpec(err: unknown): unknown {
+  return err instanceof ApiError && err.status === 422 && err.kind !== 'invalid_spec'
+    ? new ApiError(
+        'invalid_spec',
+        err.message || 'The service refused this artefact as written.',
+        422,
+        { correlationId: err.correlationId },
+      )
+    : err;
+}
+
+/**
+ * What a saved file's name may not hold: control characters (a NUL or a newline is a different file
+ * on some systems) and bidirectional overrides, which make `report‮txt.html` display as
+ * `reportlmth.txt`.
+ */
+// Control characters are exactly what this pattern is for.
+// eslint-disable-next-line no-control-regex
+const UNSAFE_NAME = /[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g;
+
+/** A file name a chemist can trust: no path, no hidden or invisible parts, of a sane length. */
+export function safeFileName(name: string, fallback: string): string {
+  const safe = name
+    .replace(UNSAFE_NAME, '')
+    .replace(/[\\/]/g, '_')
+    .trim()
+    // A leading dot hides the file on Unix; trailing dots and spaces are dropped by Windows.
+    .replace(/^[.\s]+/, '')
+    .replace(/[.\s]+$/, '')
+    .slice(0, 120);
+  // A Windows device name is not a file anyone can open.
+  return !safe
+    ? fallback
+    : /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(safe)
+      ? `_${safe}`
+      : safe;
+}
+
 /** What a reference that cannot name a calc file is called — never "no longer stored". */
 const NOT_A_CALC_REF =
   'That reference is not a calculation file (expected `<calculation key>#<file name>`), so there is nothing to download.';
 
 /**
  * The filename from `Content-Disposition: attachment`, or the fallback. Prefers
- * `filename*=UTF-8''…` (RFC 6266); path separators are stripped.
+ * `filename*=UTF-8''…` (RFC 6266); the name is made safe by `safeFileName`, so a service-chosen name
+ * cannot hide its extension or travel out of the download folder.
  */
 export function filenameFrom(header: string | null, fallback: string): string {
   if (!header) return fallback;
@@ -1259,8 +1325,7 @@ export function filenameFrom(header: string | null, fallback: string): string {
     }
   }
   name ??= /filename\s*=\s*"?([^";]+)"?/i.exec(header)?.[1]?.trim();
-  const safe = name?.replace(/[\\/]/g, '_').trim();
-  return safe ? safe : fallback;
+  return safeFileName(name ?? '', fallback);
 }
 
 export { StaleRevisionError };

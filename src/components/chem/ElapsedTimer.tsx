@@ -10,7 +10,7 @@
  * sentence every second because a digit changed.
  */
 
-import { useEffect, useState } from 'react';
+import { useNow } from '../../lib/ticker.ts';
 import { cn } from '@/lib/utils';
 
 const format = (seconds: number): string => {
@@ -29,14 +29,10 @@ export function ElapsedTimer({
   className?: string;
   appearAfterMs?: number;
 }): React.JSX.Element | null {
-  const [now, setNow] = useState(() => Date.now());
+  // The one shared clock, so a screenful of timers is one interval, paused while the tab is hidden.
+  const now = useNow();
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const elapsed = now - since;
+  const elapsed = Math.max(0, now - since);
   if (elapsed < appearAfterMs) return null;
 
   return (

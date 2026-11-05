@@ -773,7 +773,12 @@ export interface ChatState {
   adoptFork: (parentId: string, sessionId: string) => string | null;
   dismissJobItem: (jobId: string) => void;
   restoreJobItem: (jobId: string) => void;
-  markJobsSeen: () => void;
+  /**
+   * Mark the completions that belong to no conversation here as seen: nothing can be opened to
+   * read them, so surfacing the tab is the only looking there is. A conversation's own are marked
+   * by `markViewed`.
+   */
+  markDetachedJobsSeen: () => void;
   /**
    * Stop polling for a reload-interrupted turn whose recovery budget is spent and whose answer is
    * not on the server. Only if the flag is still set, so a newer turn is left alone.
@@ -1863,12 +1868,22 @@ export const useChatStore = create<ChatState>()(
           if (!conversation) return {};
           const seen = conversation.lastViewedAt ?? 0;
           if (at <= seen) return {};
-          // Not `updatedAt`: that is the cross-tab merge's clock for content, not for reading.
+          // This conversation's completions are read along with it. Nothing else's: the old
+          // behaviour cleared every card whenever the tab became visible.
+          const feedUnseen = s.jobFeed.some((j) => j.conversationId === conversationId && !j.seen);
           return {
+            // Not `updatedAt`: that is the cross-tab merge's clock for content, not for reading.
             conversations: {
               ...s.conversations,
               [conversationId]: { ...conversation, lastViewedAt: at },
             },
+            ...(feedUnseen
+              ? {
+                  jobFeed: s.jobFeed.map((j) =>
+                    j.conversationId === conversationId && !j.seen ? { ...j, seen: true } : j,
+                  ),
+                }
+              : {}),
           };
         });
       },
@@ -1930,10 +1945,14 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
-      markJobsSeen() {
+      markDetachedJobsSeen() {
         set((s) => {
-          if (s.jobFeed.every((j) => j.seen)) return {};
-          return { jobFeed: s.jobFeed.map((j) => (j.seen ? j : { ...j, seen: true })) };
+          if (s.jobFeed.every((j) => j.seen || j.conversationId !== null)) return {};
+          return {
+            jobFeed: s.jobFeed.map((j) =>
+              j.seen || j.conversationId !== null ? j : { ...j, seen: true },
+            ),
+          };
         });
       },
 

@@ -9,6 +9,8 @@
 
 import { useEffect, useRef } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
+import { attentionCount } from '../state/conversationStatus.ts';
+import { useDocumentVisible } from '../lib/visibility.ts';
 
 const BASE_TITLE = 'Chemclaw — process & analytical development assistant';
 
@@ -27,25 +29,30 @@ export function useJobNotifications(): void {
 
   const unseen = jobFeed.filter((j) => !j.seen && !j.dismissed);
 
-  // The one place that writes document.title. Keep it that way, or two writers will fight.
-  useEffect(() => {
-    document.title =
-      unseen.length > 0 ? `(${unseen.length > 9 ? '9+' : unseen.length}) Chemclaw` : BASE_TITLE;
-    return () => {
-      document.title = BASE_TITLE;
-    };
-  }, [unseen.length]);
+  // Conversations with news — an answer, a failure, a question — not jobs: three completions in
+  // one conversation are one place to go. Reading is per conversation (`useMarkViewed`), so
+  // surfacing the tab no longer clears what was never opened.
+  const visible = useDocumentVisible();
+  const attention = useChatStore((s) => attentionCount(s, visible));
 
-  // Mark seen when the tab actually comes back, not on focus alone: alt-tabbing past a window
-  // should not silently clear a count the reader never looked at.
+  // A completion with no conversation to open is read by surfacing the tab, and only then: not on
+  // focus alone, so alt-tabbing past a window does not clear a count the reader never looked at.
   useEffect(() => {
     const onVisible = (): void => {
-      if (!document.hidden) useChatStore.getState().markJobsSeen();
+      if (!document.hidden) useChatStore.getState().markDetachedJobsSeen();
     };
     onVisible();
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, []);
+
+  // The one place that writes document.title. Keep it that way, or two writers will fight.
+  useEffect(() => {
+    document.title = attention > 0 ? `(${attention > 9 ? '9+' : attention}) Chemclaw` : BASE_TITLE;
+    return () => {
+      document.title = BASE_TITLE;
+    };
+  }, [attention]);
 
   useEffect(() => {
     // Set before every guard and only on the first commit (`??=`): the effect re-runs every render,

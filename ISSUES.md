@@ -18,6 +18,22 @@ the history. File new ones at https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/iss
   `PendingRequestOut.reminders`, and `DesignListOut.total` / `.truncated` (the protocols panel has no
   copy for a truncated listing; its owner decides).
 
+### Running-work status waits on the service in four places
+
+Several conversations answer at once and the status layer (`conversationStatus`, `jobTracker`)
+derives what it can from this browser's own transcripts and `GET /jobs/{id}`. What it cannot
+derive is read defensively and falls back, until core ships it and the contract is bumped:
+
+- `GET /activity` (running turns and runs across tabs and devices) and the per-user event stream:
+  `src/api/activity.ts` treats a 404 as absent. The BFF whitelist (`server/routes.ts`) does not
+  forward them yet, because `tests/pinnedContract.test.ts` refuses a whitelisted route the pinned
+  contract lacks.
+- `budget_exhausted` does not say whether the session's or the account's budget is spent: one
+  conversation is locked, and the account once a second hits it (`lockBudget`).
+- `awaiting_answer` carries no session id, so "needs you" comes only from a question or approval in
+  the conversation's newest answer. A rejected plan reads as still waiting until the person writes.
+- A turn running in another tab is invisible here until `/activity` reports it.
+
 ### Issue 28: ESLint 10 waits on eslint-plugin-jsx-a11y
 
 `@eslint/js` 10 requires `eslint` 10, and `eslint-plugin-jsx-a11y` (6.10.2, its latest) admits

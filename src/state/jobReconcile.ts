@@ -1,5 +1,6 @@
 /**
- * On taking the streams, ask the run registry how every awaited run ended.
+ * On taking the streams, ask the run registry how every awaited run ended; `src/state/jobTracker.ts`
+ * keeps asking afterwards, on a schedule, with the same reads (`checkJob`).
  * The service's claim on a job ending is destructive, so a leader that dies between reading a frame
  * and relaying it loses it; this turns "never told" into "told late".
  *
@@ -40,7 +41,11 @@ export interface AwaitedJob {
  * The runs this store saw launched and never saw end, newest first, bounded — derived from the
  * store.
  */
-export function awaitedJobs(state: ChatState, now = Date.now()): AwaitedJob[] {
+export function awaitedJobs(
+  state: ChatState,
+  now = Date.now(),
+  limit = RECONCILE_MAX_JOBS,
+): AwaitedJob[] {
   const ended = new Set(state.jobFeed.map((item) => item.event.job_id));
   const found = new Map<string, AwaitedJob>();
   for (const conversation of Object.values(state.conversations)) {
@@ -68,7 +73,7 @@ export function awaitedJobs(state: ChatState, now = Date.now()): AwaitedJob[] {
   return [...found.values()]
     .filter((job) => !ended.has(job.jobId))
     .sort((a, b) => b.startedAt - a.startedAt)
-    .slice(0, RECONCILE_MAX_JOBS);
+    .slice(0, limit);
 }
 
 /**
@@ -107,6 +112,43 @@ export function terminalEventFrom(status: DurableJobStatus): JobTerminalEvent | 
   return event && (event.type === 'job_completed' || event.type === 'job_failed') ? event : null;
 }
 
+/** What one read of the registry found. `unknown` is any failure: the run is still open to us. */
+export type JobCheck = 'ended' | 'open' | 'unknown';
+
+/**
+ * Ask the registry about one run and, if it is over, publish the ending. Never throws: an error, a
+ * 404 or a state this build does not know is `unknown`, which callers treat as still open — a
+ * registry that has not heard of a run yet has not said it failed. `onError` sees what went wrong
+ * (the tracker backs off a rate limit).
+ */
+export async function checkJob(
+  tab: StreamLeader,
+  job: AwaitedJob,
+  getToken: TokenGetter,
+  getJob: (
+    jobId: string,
+    getToken: TokenGetter,
+    sessionId?: string,
+  ) => Promise<DurableJobStatus> = api.getJob,
+  onError?: (error: unknown) => void,
+): Promise<JobCheck> {
+  try {
+    // The launch's own session, so a report's `exhibit_id` survives the registry's read and the
+    // reconciled card still offers Open report (`api.getJob`).
+    const event = terminalEventFrom(await getJob(job.jobId, getToken, job.sessionId));
+    if (!event) return 'open';
+    tab.publish({ kind: 'job', event, sessionId: job.sessionId });
+    return 'ended';
+  } catch (error) {
+    logger.warn('jobs.reconcile_read_failed', {
+      job_id: job.jobId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    onError?.(error);
+    return 'unknown';
+  }
+}
+
 /**
  * Ask about every awaited run and publish the endings. Resolves to the number published; never
  * rejects (failures are logged and skipped).
@@ -126,19 +168,7 @@ export async function reconcileAfterTakeover(
   let published = 0;
   await Promise.all(
     awaited.map(async (job) => {
-      try {
-        // The launch's own session, so a report's `exhibit_id` survives the registry's read and
-        // the reconciled card still offers Open report (`api.getJob`).
-        const event = terminalEventFrom(await getJob(job.jobId, getToken, job.sessionId));
-        if (!event) return;
-        tab.publish({ kind: 'job', event, sessionId: job.sessionId });
-        published += 1;
-      } catch (error) {
-        logger.warn('jobs.reconcile_read_failed', {
-          job_id: job.jobId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      if ((await checkJob(tab, job, getToken, getJob)) === 'ended') published += 1;
     }),
   );
   if (published > 0) logger.info('jobs.reconciled', { asked: awaited.length, published });

@@ -17,6 +17,7 @@
 import { turnActivity } from './turnActivity.ts';
 import { RECONCILE_WINDOW_MS } from './jobReconcile.ts';
 import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
+import { knownJobsOf, useKnownJobs } from './knownJobs.ts';
 import type { ChatState, JobFeedItem } from './chatStore.ts';
 import type { AssistantMessage, ChatMessage, Conversation, HeldSend, LiveTurn } from './types.ts';
 
@@ -114,6 +115,10 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
   scans.set(messages, scan);
   return scan;
 }
+
+/** Whether a transcript shows a launched run with no ending, for ranking what to watch. */
+export const hasOpenJobs = (conv: Conversation, now = Date.now()): boolean =>
+  scanMessages(conv.messages, now).openJobs.length > 0;
 
 const newestAssistant = (messages: readonly ChatMessage[]): AssistantMessage | undefined => {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -259,6 +264,9 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
     held: s.heldSends[id],
     jobFeed: s.jobFeed,
     viewing: viewing && s.activeId === id,
+    // Runs the activity snapshot reports for this conversation's session. A selector that reads
+    // this must also subscribe to `useKnownJobs` (see `useConversationStatus`).
+    knownJobs: knownJobsOf(useKnownJobs.getState().jobs, s.conversations[id]?.sessionId ?? null),
   };
 }
 

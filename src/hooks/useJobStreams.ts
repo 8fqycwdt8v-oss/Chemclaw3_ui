@@ -18,6 +18,8 @@ import { useAuth } from '../auth/AuthContext.tsx';
 import type { AuthProvider } from '../auth/types.ts';
 import { useChatStore } from '../state/chatStore.ts';
 import { MAX_PARALLEL_TURNS, activityAt, interruptedKey } from '../state/turns.ts';
+import { hasOpenJobs } from '../state/conversationStatus.ts';
+import type { Conversation } from '../state/types.ts';
 import type { ChatState } from '../state/chatStore.ts';
 import { logger } from '../lib/logger.ts';
 import { readEventStream } from '../lib/sse.ts';
@@ -25,6 +27,7 @@ import { readEventStream } from '../lib/sse.ts';
 import { MAX_BACKOFF_MS, backoff, sleep } from '../lib/backoff.ts';
 import { createStreamLeader, type Note, type StreamLeader } from '../state/jobStreamLeader.ts';
 import { reconcileAfterTakeover } from '../state/jobReconcile.ts';
+import { createJobTracker } from '../state/jobTracker.ts';
 import { CSRF_HEADER, CSRF_VALUE } from '../../shared/auth.ts';
 
 /**
@@ -106,6 +109,7 @@ export function watchedSessionKey(s: ChatState, backgrounded = false): string {
   // each cut to one stream. `backgrounded` defaults to false.
   const budget = backgrounded ? 1 : eventStreamBudget(s);
   const activeId = s.activeId;
+  const working = (c: Conversation): boolean => s.turns[c.id] !== undefined || hasOpenJobs(c);
   const candidates = Object.values(s.conversations)
     .filter((c) => c.sessionId)
     // A conversation nobody has sent in has no job to report. This predicate is also what keeps
@@ -114,6 +118,9 @@ export function watchedSessionKey(s: ChatState, backgrounded = false): string {
     .sort((a, b) => {
       if (a.id === activeId) return -1; // the active conversation is always watched
       if (b.id === activeId) return 1;
+      // Then the ones with work in flight — a running turn or an open run — over merely recent
+      // ones: the stream is for the ending that has not happened yet.
+      if (working(a) !== working(b)) return working(a) ? -1 : 1;
       return activityAt(b) - activityAt(a);
     })
     .slice(0, budget)
@@ -206,6 +213,13 @@ export function useJobStreams(): void {
     /** The stream this tab holds for each session, so a change to the set moves only what moved. */
     const open = new Map<string, AbortController>();
     let held = false;
+    // The leader also asks the run registry about every open run, on a schedule — the read that
+    // cannot lose a completion the destructive event claim did (`jobTracker.ts`).
+    const tracker = createJobTracker({
+      tab: joined,
+      getToken: auth,
+      getState: useChatStore.getState,
+    });
 
     const drop = (sessionId: string): void => {
       open.get(sessionId)?.abort();
@@ -231,6 +245,8 @@ export function useJobStreams(): void {
         void reconcileAfterTakeover(joined, useChatStore.getState(), auth);
       }
       held = joined.isLeader();
+      if (held) tracker.start();
+      else tracker.stop();
       for (const sessionId of [...open.keys()]) if (!wanted.includes(sessionId)) drop(sessionId);
       for (const sessionId of wanted) {
         if (open.has(sessionId)) continue;
@@ -242,7 +258,12 @@ export function useJobStreams(): void {
 
     const unsubscribe = joined.subscribe(sync);
     sync();
+    // A tab brought back to the front asks sooner than the stretched gaps of a hidden one.
+    const onVisible = (): void => tracker.wake();
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      tracker.stop();
       unsubscribe();
       for (const sessionId of [...open.keys()]) drop(sessionId);
     };

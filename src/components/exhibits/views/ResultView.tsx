@@ -20,9 +20,12 @@ import { EmptyState, Loading } from '@/components/chem/Feedback';
 export function ResultView({
   sessionId,
   spec,
+  onUsed,
 }: {
   sessionId: string;
   spec: ResultSpec;
+  /** Something went to the composer: a sheet over it closes so the reader can type. */
+  onUsed?: () => void;
 }): React.JSX.Element {
   const { auth, ready } = useAuth();
   const { data, error, isPending } = useApiQuery({
@@ -41,7 +44,7 @@ export function ResultView({
   if (isPending || !data) return <Loading>Reading the pinned result…</Loading>;
   return (
     <div className="flex flex-col gap-2.5">
-      <ResultBody result={data} onUsed={() => {}} />
+      <ResultBody result={data} onUsed={() => onUsed?.()} />
       <p className="border-t border-border-subtle pt-2 text-2xs text-ink-subtle">
         {data.byte_size.toLocaleString()} bytes · correlation{' '}
         <span className="font-mono">{data.correlation_id || 'not recorded'}</span>

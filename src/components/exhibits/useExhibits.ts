@@ -26,6 +26,17 @@ export interface SessionExhibits {
   /** Off with artefacts in hand: the pane shows them, with no way to make, edit or hand one on. */
   readOnly: boolean;
   exhibits: ExhibitHeader[];
+  /** The list's read failed (and nothing is cached): said by the toggle, with `retry`. */
+  error: Error | null;
+  retry: () => void;
+}
+
+/** The top bar's pane toggle — where focus goes back to when the pane is closed. */
+export const PANE_TOGGLE_ID = 'artefact-pane-toggle';
+
+/** Put focus back on the toggle after the pane closed, once it is in the document again. */
+export function focusPaneToggle(): void {
+  requestAnimationFrame(() => document.getElementById(PANE_TOGGLE_ID)?.focus());
 }
 
 export function useSessionExhibits(conversationId: string | undefined): SessionExhibits {
@@ -33,7 +44,7 @@ export function useSessionExhibits(conversationId: string | undefined): SessionE
   const sessionId = useChatStore((s) =>
     conversationId ? (s.conversations[conversationId]?.sessionId ?? null) : null,
   );
-  const { data } = useApiQuery({
+  const { data, error, refetch } = useApiQuery({
     ...exhibitsQuery(sessionId ?? '', auth),
     enabled: ready && Boolean(sessionId),
   });
@@ -45,6 +56,8 @@ export function useSessionExhibits(conversationId: string | undefined): SessionE
     visible: enabled || exhibits.length > 0,
     readOnly: !enabled,
     exhibits,
+    error: data ? null : (error ?? null),
+    retry: () => void refetch(),
   };
 }
 

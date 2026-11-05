@@ -31,9 +31,11 @@ Operators: building, configuring, deploying, verifying and troubleshooting are i
   own verdict above the data.
 - **Experiment protocols** (`/protocols`) are editable documents; a save is a new revision bound to
   the revision it was written on, so concurrent edits get a refusal and a re-read.
-- **Artefacts** (code name `exhibit`): versioned working documents in a right-hand pane, editable by
-  the chemist, exportable, listed at `/artefacts`. Off when the service has
-  `agent_exhibits_enabled` off.
+- **Artefacts** (code and API name `exhibit`): versioned working documents in a right-hand pane,
+  editable by the chemist, exportable, listed at `/artefacts`. Off when the service has
+  `agent_exhibits_enabled` off. Not to be confused with **calculation files** (API name calc
+  artifact, `/calc-artifacts/content`): a job's stored by-products, downloaded from its result.
+  The name mapping is in `CLAUDE.md`, "Names: product vs code".
 - **Citations** resolve to notes with provenance and validity window.
 - **`/review`** lists plans awaiting a decision and held-open questions across conversations;
   **`/jobs`** is the durable run registry. A plan decision posts to
@@ -139,18 +141,26 @@ under `default-src 'none'; connect-src 'none'` and `frame-ancestors <APP_ORIGIN>
 `sandbox="allow-scripts"` only. The app listener answers that path 404. The shell posts
 `{type: "ready"}`, receives the artefact from `APP_ORIGIN` only, and posts back only its height.
 
-**Scripts run by default.** The view says so and offers **Disable scripts** (not persisted).
-`HTML_SCRIPTS_DEFAULT=off` is the kill switch: nothing runs until someone presses **Run scripts**.
+**Scripts are off until asked for.** An artefact's page is drawn with no script until someone
+presses **Run scripts** (not persisted), and the view says what a running script can still do.
+`HTML_SCRIPTS_DEFAULT=on` runs them as soon as shown, with **Disable scripts** per view.
 
-What a running script can still do (accepted risk, `ISSUES.md` Issue 25): send data over WebRTC
-(CSP does not govern it; the prelude that removes the constructors is bypassable), including
-anything typed into the artefact, and write the clipboard after a click. Browser policy narrows it:
-Chrome/Edge `WebRtcIPHandling=disable_non_proxied_udp`, Firefox `media.peerconnection.enabled=false`.
-It cannot navigate anywhere else (`e2e/sandbox.spec.ts`).
+What a running script can still do (accepted risk, `ISSUES.md` Issue 25): send data over WebRTC,
+including anything typed into the artefact, and write the clipboard after a click. CSP does not
+govern WebRTC in today's browsers; the shell sends `webrtc 'block'` for the ones that will, and a
+prelude removes the WebRTC constructors and clipboard writers, which any nested frame (a plain
+`about:blank` one is enough) gets back. Browser policy narrows it: Firefox
+`media.peerconnection.enabled=false` closes WebRTC; Chrome/Edge `WebRtcIPHandling=
+disable_non_proxied_udp` stops direct UDP only, so TURN over TCP to an outside server needs egress
+filtering. A `Permissions-Policy` on the shell refuses camera, microphone, location, screen
+capture, the async clipboard and the rest, for every frame inside it. It cannot navigate anywhere
+else (`e2e/sandbox.spec.ts`). The frame's height is the artefact's `height`; taller content scrolls
+inside it.
 
 If no `ready` arrives within `SANDBOX_READY_TIMEOUT_MS` (`shared/sandbox.ts`), the view shows the
 source with "The sandbox did not answer". The help link resolves this section against
-`DOCS_BASE_URL`. **Export** saves the source as `<title>.html.txt`.
+`DOCS_BASE_URL`. **Export** saves the source as text, `<name>.html.txt`, under the name the
+service gives it.
 
 | Variable               | Value                                                                       |
 | ---------------------- | --------------------------------------------------------------------------- |
@@ -159,7 +169,7 @@ source with "The sandbox did not answer". The help link resolves this section ag
 | `SANDBOX_PORT`         | second listener's port (default `8081`), not `PORT`                         |
 | `SANDBOX_BIND_HOST`    | its bind address (default `BIND_HOST`)                                      |
 | `METRICS_PORT`         | the metrics listener's port (default `8082`), never routed                  |
-| `HTML_SCRIPTS_DEFAULT` | `on` (default) or `off`                                                     |
+| `HTML_SCRIPTS_DEFAULT` | `off` (default) or `on`                                                     |
 | `DOCS_BASE_URL`        | where the app links to this README (default: this repository on github.com) |
 
 Both origins are what the browser types, exactly; at any other address the artefact is shown as
@@ -176,7 +186,9 @@ turns the sandbox off) shows HTML as source. One startup line says `html sandbox
 | `start.sh` (hosted preview)    | the platform's           | off — no reliable second public port to use   |
 
 In a deployment the sandbox needs its own Route and host (edge TLS, no SSO in front, CSP passed
-through untouched, ideally a separate registrable domain); see
+through untouched) on a separate registrable domain: on the app's own site a browser may run it in
+the app's process, and a parent-domain cookie reaches it. The BFF warns at boot when the two look
+like one site. See
 [`deploy/openshift/`](deploy/openshift/README.md).
 
 ## Layout

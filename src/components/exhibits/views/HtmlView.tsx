@@ -1,7 +1,7 @@
 /**
  * An `html` artefact: agent-written HTML shown only in the sandbox origin's frame, with its scripts
- * running by default (per-view **Disable scripts**) or, under `HTML_SCRIPTS_DEFAULT=off`, only
- * after **Run scripts**. Lazily loaded.
+ * off until **Run scripts** (the default) or, under `HTML_SCRIPTS_DEFAULT=on`, running as soon as
+ * shown (per-view **Disable scripts**). Lazily loaded.
  *
  * The outer frame is `sandbox="allow-scripts"` only (opaque origin; no popups, top navigation,
  * forms or modals), loaded from `config.sandboxOrigin` under `connect-src 'none'`; the shell nests

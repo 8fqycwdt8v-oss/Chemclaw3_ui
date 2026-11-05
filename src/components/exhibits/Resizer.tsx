@@ -11,7 +11,8 @@
  *  - **Left/Right arrows** move it by a step, **Shift** by four; the pane is on the right, so Left
  *    widens it — the handle moves the way the key points;
  *  - **Home/End** go to the pane's minimum and maximum;
- *  - the pointer drags it, captured, so a fast drag that leaves the handle keeps resizing.
+ *  - the pointer drags it, captured, so a fast drag that leaves the handle keeps resizing; a
+ *    double-click puts the default width back.
  *
  * The value is the pane's width in CSS pixels, which is what a screen reader announces as
  * `aria-valuetext`. The bounds live in `state/exhibitPane.ts`, which also clamps — this component
@@ -19,7 +20,13 @@
  */
 
 import { useRef } from 'react';
-import { PANE_MAX_PX, PANE_MIN_PX, PANE_STEP_PX, clampWidth } from '../../state/exhibitPane.ts';
+import {
+  PANE_DEFAULT_PX,
+  PANE_MAX_PX,
+  PANE_MIN_PX,
+  PANE_STEP_PX,
+  clampWidth,
+} from '../../state/exhibitPane.ts';
 import { cn } from '@/lib/utils';
 
 export function Resizer({
@@ -64,6 +71,7 @@ export function Resizer({
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
       onKeyDown={onKeyDown}
+      onDoubleClick={() => onResize(PANE_DEFAULT_PX)}
       onPointerDown={(e) => {
         drag.current = { startX: e.clientX, startWidth: width };
         e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -80,15 +88,16 @@ export function Resizer({
         drag.current = null;
       }}
       className={cn(
-        // A 6px hit area over a 1px line: the line is what is seen, the area is what is grabbed.
-        'group absolute inset-y-0 -left-[3px] z-10 w-1.5 cursor-col-resize touch-none',
+        // A 24px hit area (WCAG 2.5.8's minimum target) over a 1px line: the line is what is seen,
+        // the area is what is grabbed.
+        'group absolute inset-y-0 -left-3 z-10 w-6 cursor-col-resize touch-none',
         'focus-visible:outline-none',
       )}
     >
       <span
         aria-hidden
         className={cn(
-          'absolute inset-y-0 left-[2px] w-px bg-border-subtle transition-colors',
+          'absolute inset-y-0 left-3 w-px bg-border-subtle transition-colors',
           'group-hover:bg-brand group-focus-visible:w-[3px] group-focus-visible:bg-brand',
         )}
       />

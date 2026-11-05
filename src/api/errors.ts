@@ -58,6 +58,11 @@ export type ApiErrorKind =
    */
   | 'exhibit_limit'
   /**
+   * 422 on an artefact write: the service refused the spec, title or note. Re-kinded by the
+   * artefact writes, since the status alone means `message_too_long` on the turn route.
+   */
+  | 'invalid_spec'
+  /**
    * 422 on the turn route about the attached artefact references (unknown, or too many), not the
    * text. Re-kinded by `streamTurn`, which knows it sent references.
    */

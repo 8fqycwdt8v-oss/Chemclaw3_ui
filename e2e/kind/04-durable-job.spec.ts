@@ -55,7 +55,9 @@ test('a calculation job runs to completion and its whole result is readable', as
   const preview = trace
     .getByRole('region', { name: 'Result preview from compute_reaction_energy' })
     .first();
-  await expect(preview).toContainText(/dE\s*-?\d/);
+  // The summary says dG when the run produced a free energy (the real GFN2-xTB fleet does, at 298 K)
+  // and dE when it produced only an electronic energy (the scripted mock's fixed payload).
+  await expect(preview).toContainText(/d[EG]\s*-?\d/);
   // Read now: the trace leaves the DOM when the registry is opened.
   const previewText = await preview.innerText();
 
@@ -80,7 +82,7 @@ test('a calculation job runs to completion and its whole result is readable', as
   // Without an announcement, the newest *finished* row for this tool is the run the turn rejoined:
   // it is the one whose summary the turn's own preview quoted. (`hasText` matches the row's
   // textContent, where the summary and the id abut with no space, so no leading `\b` here.)
-  const summary = /dE\s*-?[\d.]+\s*±\s*[\d.]+\s*kcal\/mol/.exec(previewText)?.[0];
+  const summary = /d[EG]\s*-?[\d.]+\s*±\s*[\d.]+\s*kcal\/mol/.exec(previewText)?.[0];
   const jobId =
     announced ??
     /calc-compute_reaction_energy-[0-9a-f]{8,}/.exec(

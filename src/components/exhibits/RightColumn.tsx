@@ -18,14 +18,23 @@
  */
 
 import { lazy, Suspense } from 'react';
-import { Shapes } from 'lucide-react';
+import { Shapes, TriangleAlert } from 'lucide-react';
 import { useExhibitPane } from '../../state/exhibitPane.ts';
 import { createDraftOf, useExhibitDrafts } from '../../state/exhibitDrafts.ts';
 import { EntityRail } from '../EntityRail.tsx';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { Loading } from '@/components/chem/Feedback';
-import { useSessionExhibits, useWideScreen } from './useExhibits.ts';
+import { PANE_TOGGLE_ID, useSessionExhibits, useWideScreen } from './useExhibits.ts';
+
+/**
+ * Escape inside a field of the sheet belongs to the field (a cell edit's cancel), not to the sheet:
+ * closing the whole sheet there would also take the edit away from the reader.
+ */
+function keepEscapeInFields(event: KeyboardEvent): void {
+  const target = event.target instanceof Element ? event.target : document.activeElement;
+  if (target?.closest('input, textarea, select, [contenteditable="true"]')) event.preventDefault();
+}
 
 const loadPane = () => import('./ExhibitPane.tsx');
 const PaneColumn = lazy(() => loadPane().then((m) => ({ default: m.ExhibitPaneColumn })));
@@ -78,14 +87,34 @@ export function ExhibitPaneTrigger({
 }: {
   conversationId: string;
 }): React.JSX.Element | null {
-  const { sessionId, visible, readOnly, exhibits } = useSessionExhibits(conversationId);
+  const { sessionId, visible, readOnly, exhibits, error, retry } =
+    useSessionExhibits(conversationId);
   const open = useExhibitPane((s) => s.open);
   const sheetOpen = useExhibitPane((s) => s.sheetOpen);
   const wide = useWideScreen();
   const drafting = useDrafting(sessionId);
 
+  // A list that failed is said, not hidden: otherwise the pane, this toggle and every card's Open
+  // vanish with no word about why.
+  if (error && sessionId && exhibits.length === 0) {
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="text-warn-ink"
+        title={`Artefacts could not be loaded: ${error.message}`}
+        aria-label="Artefacts could not be loaded. Retry"
+        onClick={retry}
+      >
+        <TriangleAlert aria-hidden />
+        <span className="text-xs">Retry</span>
+      </Button>
+    );
+  }
   if (!visible || !sessionId || (exhibits.length === 0 && !drafting)) return null;
-  const label = `Artefacts (${exhibits.length})`;
+  // A document being written counts: it is what the pane would show.
+  const count = exhibits.length + (drafting ? 1 : 0);
+  const label = `Artefacts (${count})`;
   // Open where it was, or — with nothing listed yet, only a draft — open on the draft.
   const reveal = (): void => {
     const first = exhibits[0]?.exhibit_id;
@@ -95,17 +124,18 @@ export function ExhibitPaneTrigger({
 
   if (wide) {
     return (
+      // One fixed name with `aria-pressed` for the state: a label that also flipped between Show and
+      // Hide would announce the state twice, in contradiction once pressed.
       <Button
+        id={PANE_TOGGLE_ID}
         variant="ghost"
         size="sm"
         aria-pressed={open}
-        aria-label={
-          open ? `Hide artefacts: ${exhibits.length}` : `Show artefacts: ${exhibits.length}`
-        }
+        aria-label={label}
         onClick={() => (open ? useExhibitPane.getState().close() : reveal())}
       >
         <Shapes aria-hidden />
-        <span className="text-xs">{exhibits.length}</span>
+        <span className="text-xs">{count}</span>
       </Button>
     );
   }
@@ -119,11 +149,16 @@ export function ExhibitPaneTrigger({
       }}
     >
       <SheetTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={label}>
+        <Button id={PANE_TOGGLE_ID} variant="ghost" size="icon-sm" aria-label={label}>
           <Shapes />
         </Button>
       </SheetTrigger>
-      <SheetContent side="right" title="Artefacts" className="w-[min(36rem,95vw)] p-0">
+      <SheetContent
+        side="right"
+        title="Artefacts"
+        className="w-[min(36rem,95vw)] p-0"
+        onEscapeKeyDown={keepEscapeInFields}
+      >
         {/* The sheet's content mounts only while it is open, so the pane's chunk is fetched the
             first time somebody opens it and never for a reader who does not. */}
         <div className="flex min-h-0 flex-1 flex-col pt-10">
@@ -136,6 +171,7 @@ export function ExhibitPaneTrigger({
               // Handing an artefact to the composer closes the sheet: the message being written is
               // behind it, which is `NoteSheet`'s rule for a structure.
               onAsked={() => useExhibitPane.setState({ sheetOpen: false })}
+              onClose={() => useExhibitPane.getState().close()}
             />
           </Suspense>
         </div>

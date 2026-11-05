@@ -1227,7 +1227,7 @@ export const api = {
         failure.code,
       );
     }
-    const name = ref.slice(ref.lastIndexOf('#') + 1) || 'artifact';
+    const name = ref.slice(ref.lastIndexOf('#') + 1) || 'calculation-file';
     return {
       blob: await res.blob(),
       filename: filenameFrom(res.headers.get('content-disposition'), name),

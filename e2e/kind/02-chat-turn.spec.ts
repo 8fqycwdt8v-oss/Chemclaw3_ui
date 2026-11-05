@@ -143,7 +143,11 @@ test('a citation-only record, read through the BFF, discloses its tier', async (
   // says "structure not given by the source". Read under the page's own session, through the BFF —
   // the same request `CitationChip` → `NoteSheet` makes.
   const { page } = alice;
-  const res = await page.request.get(`/api/notes/${CITATION_ONLY}`);
+  // `page.request` is a bare API client: the BFF refuses an `/api` call that lacks the CSRF header
+  // (GET included) once sign-in is enforced, and a browser's own fetch is what adds it in the app.
+  const res = await page.request.get(`/api/notes/${CITATION_ONLY}`, {
+    headers: { 'x-chemclaw-csrf': '1' },
+  });
   expect(res.status(), `GET /notes/${CITATION_ONLY}`).toBe(200);
   const body = await res.text();
   expect(body).toMatch(/structure not given by the source/i);

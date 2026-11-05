@@ -4,7 +4,7 @@
  * balancer can follow.
  */
 
-import { cfg, isLoopbackHost, validateConfig } from './config.ts';
+import { cfg, isLoopbackHost, sameSiteWarning, validateConfig } from './config.ts';
 import { createBffServer, createMetricsServer, createSandboxServer } from './app.ts';
 import { log } from './log.ts';
 import { beginDraining } from './ready.ts';
@@ -130,17 +130,11 @@ if (sandbox) {
       app_origin: cfg.appOrigin,
       html_scripts_default: cfg.htmlScriptsDefault ? 'on' : 'off',
     });
-    // Different ports on one hostname are different origins but the same site; warn, since the
-    // documented shape is a separate hostname.
-    if (
-      new URL(cfg.sandboxOrigin).hostname === new URL(cfg.appOrigin).hostname &&
-      !isLoopbackHost(new URL(cfg.appOrigin).hostname)
-    ) {
-      log.warn(
-        `SANDBOX_ORIGIN ${cfg.sandboxOrigin} shares a hostname with APP_ORIGIN ${cfg.appOrigin}. ` +
-          'Serve the sandbox from a distinct hostname in deployment (README, "HTML sandbox").',
-      );
-    }
+    // Different ports on one hostname, or sibling hosts of one domain, are different origins but
+    // the same site: a browser may then run the sandbox in the app's process, and a parent-domain
+    // cookie reaches both. Warn, since the documented shape is a separate registrable domain.
+    const sameSite = sameSiteWarning(cfg.sandboxOrigin, cfg.appOrigin);
+    if (sameSite) log.warn(sameSite);
   });
 }
 

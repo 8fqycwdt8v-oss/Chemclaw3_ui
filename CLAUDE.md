@@ -43,11 +43,11 @@ injects the bearer, so nothing in `src/` reads, stores or sends one.
 Code and wire use core's names; anything a user reads uses the product's. Do not rename one side
 to match the other: the code names are pinned by the contract.
 
-| User reads            | Code / wire                                                 | What it is                                   |
-| --------------------- | ----------------------------------------------------------- | -------------------------------------------- |
-| artefact              | `exhibit` (`/sessions/{id}/exhibits`, `ExhibitPane`)        | versioned working document in the right pane |
-| HTML artefact         | `exhibit` of kind `html` (`agent_html_artefacts_enabled`)   | agent-written page run in the sandbox        |
-| calculation file      | calc artifact (`/calc-artifacts/content`, `list_artifacts`) | a job's stored by-product; not an artefact   |
+| User reads       | Code / wire                                                 | What it is                                   |
+| ---------------- | ----------------------------------------------------------- | -------------------------------------------- |
+| artefact         | `exhibit` (`/sessions/{id}/exhibits`, `ExhibitPane`)        | versioned working document in the right pane |
+| HTML artefact    | `exhibit` of kind `html` (`agent_html_artefacts_enabled`)   | agent-written page run in the sandbox        |
+| calculation file | calc artifact (`/calc-artifacts/content`, `list_artifacts`) | a job's stored by-product; not an artefact   |
 
 So a user-visible string never says "exhibit" or "artifact", and "artefact" never names a
 calculation file.

@@ -30,7 +30,7 @@ const APP = 'http://127.0.0.1:4321';
 const EXPECTED_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
   "img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; " +
-  `base-uri 'none'; frame-ancestors ${APP}`;
+  `base-uri 'none'; webrtc 'block'; frame-ancestors ${APP}`;
 
 /** Start a server on an ephemeral loopback port; hand back its base URL and a stop function. */
 async function serve(server: http.Server): Promise<{ base: string; stop: () => Promise<void> }> {
@@ -68,6 +68,11 @@ describe('the sandbox listener', () => {
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
     expect(res.headers.get('cross-origin-resource-policy')).toBe('same-site');
     expect(res.headers.get('x-dns-prefetch-control')).toBe('off');
+    // Every powerful feature off, for the shell and the frames it nests.
+    const policy = res.headers.get('permissions-policy') ?? '';
+    for (const feature of ['camera', 'microphone', 'clipboard-write', 'display-capture']) {
+      expect(policy).toContain(`${feature}=()`);
+    }
     expect(res.headers.get('set-cookie')).toBeNull();
     // Framable by the app — so the app's own `X-Frame-Options: DENY` must not be on this page.
     expect(res.headers.get('x-frame-options')).toBeNull();
@@ -342,13 +347,29 @@ describe('the sandbox beside ALLOW_FRAMING', () => {
 
 describe('HTML_SCRIPTS_DEFAULT', () => {
   it.each([
-    [{}, true],
+    // Unset: nothing an agent wrote runs until a person presses "Run scripts" (Issue 25).
+    [{}, false],
     [{ HTML_SCRIPTS_DEFAULT: 'on' }, true],
+    [{ HTML_SCRIPTS_DEFAULT: 'ON' }, true],
     [{ HTML_SCRIPTS_DEFAULT: 'OFF' }, false],
     [{ HTML_SCRIPTS_DEFAULT: 'off' }, false],
   ])('%j runs scripts by default: %s', async (env, on) => {
     const c = await configFrom({ BIND_HOST: '127.0.0.1', ...env });
     expect(validateConfig(c)).toEqual([]);
     expect(c.htmlScriptsDefault).toBe(on);
+  });
+});
+
+describe('a sandbox on the app’s own site', () => {
+  it.each([
+    ['https://sandbox.example.com', 'https://app.example.com', true],
+    ['https://app.example.com:8443', 'https://app.example.com', true],
+    ['https://box.app.example.com', 'https://app.example.com', true],
+    ['https://chemclaw-sandbox.net', 'https://chemclaw.example.com', false],
+    ['http://127.0.0.1:4323', 'http://127.0.0.1:4321', false],
+    ['http://sandbox.localhost:15174', 'http://localhost:15173', false],
+  ])('%s beside %s is warned about: %s', async (sandbox, app, warned) => {
+    const { sameSiteWarning } = await import('../server/config.ts');
+    expect(sameSiteWarning(sandbox, app) !== null).toBe(warned);
   });
 });

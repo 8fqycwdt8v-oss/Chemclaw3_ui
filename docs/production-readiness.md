@@ -72,8 +72,12 @@ that holds it.
   (`tests/sandboxServer.test.ts`). In a browser the sandboxed page cannot fetch, read app storage,
   navigate or open popups (`e2e/sandbox.spec.ts`). The OpenShift examples match
   (`tests/openshiftManifests.test.ts`).
-- **Accepted.** HTML artefact scripts run by default and can still send data over WebRTC.
-  `HTML_SCRIPTS_DEFAULT=off` removes it. The product owner decides. `ISSUES.md` Issue 25.
+- **Enforced.** HTML artefact scripts are off until someone presses **Run scripts**
+  (`HTML_SCRIPTS_DEFAULT=off`, the default); the shell refuses every device and the async
+  clipboard by `Permissions-Policy` (`tests/sandboxServer.test.ts`).
+- **Accepted.** A script someone chose to run can still send data over WebRTC and write the
+  clipboard after a click. `ISSUES.md` Issue 25.
+- **Required.** The sandbox on a separate registrable domain; the BFF warns at boot otherwise.
 
 ## 5. Identity
 

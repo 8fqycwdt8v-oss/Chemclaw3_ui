@@ -6,12 +6,13 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Menu, RefreshCw, X } from 'lucide-react';
+import { Menu, RefreshCw, Search, X } from 'lucide-react';
 import { config } from '../env.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { keys, useApiQuery } from '../api/queryClient.ts';
 import { useChatStore } from '../state/chatStore.ts';
 import { useOffline } from '../hooks/useOffline.ts';
+import { modKey } from '../hooks/useShortcuts.ts';
 import { resetSession } from '../state/sendMessage.ts';
 import { SidebarBody } from './Sidebar.tsx';
 import { EntityRailTrigger } from './EntityRail.tsx';
@@ -50,9 +51,12 @@ const HEALTH: Record<Health, { status: Status; label: string }> = {
 
 export function TopBar({
   onRetry,
+  onOpenSwitcher,
   conversationId,
 }: {
   onRetry?: () => void;
+  /** Opens the quick switcher: the way in for a screen with no keyboard. */
+  onOpenSwitcher?: () => void;
   /**
    * The conversation shown, for the small-screen rail drawer; absent on non-conversation screens.
    */
@@ -153,6 +157,21 @@ export function TopBar({
         )}
 
         <div className="ml-auto flex items-center gap-1">
+          {onOpenSwitcher && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Switch conversation"
+                  onClick={onOpenSwitcher}
+                >
+                  <Search />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Switch conversation ({modKey()} K)</TooltipContent>
+            </Tooltip>
+          )}
           {/* Before the theme toggle: content controls first. */}
           {/* The artefacts toggle (column at `lg`, sheet below); absent where the deployment has none. */}
           {conversationId && <ExhibitPaneTrigger conversationId={conversationId} />}

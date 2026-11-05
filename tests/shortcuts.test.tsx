@@ -9,7 +9,7 @@
  * So the properties worth pinning are the refusals, not the actions.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { renderHook } from '@testing-library/react';
 import { describeShortcut, useShortcuts, type Shortcut } from '../src/hooks/useShortcuts.ts';
@@ -18,8 +18,18 @@ import { ShortcutSheet } from '../src/components/ShortcutSheet.tsx';
 const fired: string[] = [];
 
 const shortcuts = (): Shortcut[] => [
-  { key: 'k', mod: true, label: 'New conversation', run: () => fired.push('new') },
+  { key: 'k', mod: true, inText: true, label: 'Switch', run: () => fired.push('switch') },
+  { key: 'j', mod: true, label: 'Write', run: () => fired.push('write') },
   { key: '/', mod: true, label: 'Search conversations', run: () => fired.push('search') },
+  { key: 'arrowdown', alt: true, label: 'Next', run: () => fired.push('next') },
+  {
+    key: 'arrowdown',
+    alt: true,
+    shift: true,
+    label: 'Next that needs you',
+    run: () => fired.push('needs'),
+  },
+  { key: '.', mod: true, label: 'Stop', run: () => fired.push('stop') },
   { key: '?', shift: true, label: 'Show this list', run: () => fired.push('help') },
 ];
 
@@ -35,7 +45,7 @@ describe('an app-level shortcut', () => {
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
 
-    expect(fired).toEqual(['new']);
+    expect(fired).toEqual(['switch']);
   });
 
   it('does not fire on the bare key', () => {
@@ -54,9 +64,64 @@ describe('an app-level shortcut', () => {
     render(<textarea aria-label="composer" />);
     const composer = screen.getByLabelText('composer');
 
-    fireEvent.keyDown(composer, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(composer, { key: 'j', ctrlKey: true });
+    fireEvent.keyDown(composer, { key: '.', ctrlKey: true });
     fireEvent.keyDown(composer, { key: '?', shiftKey: true });
+    fireEvent.keyDown(composer, { key: 'ArrowDown', altKey: true });
 
+    expect(fired).toEqual([]);
+  });
+
+  it('lets the one binding that opts in work from the composer, with the modifier only', () => {
+    // After Enter sends, the caret stays in the composer; Mod+K from there is the fire-and-forget
+    // flow. It inserts nothing, so it is the one chord that may.
+    renderHook(() => useShortcuts(shortcuts()));
+    render(<textarea aria-label="composer" />);
+    const composer = screen.getByLabelText('composer');
+
+    fireEvent.keyDown(composer, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(composer, { key: 'k' });
+    fireEvent.keyDown(composer, { key: 'k', ctrlKey: true, isComposing: true });
+
+    expect(fired).toEqual(['switch']);
+  });
+
+  it('on macOS counts only Cmd inside a text control, where Ctrl+K deletes to the end of the line', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      renderHook(() => useShortcuts(shortcuts()));
+      render(<textarea aria-label="composer" />);
+      const composer = screen.getByLabelText('composer');
+
+      fireEvent.keyDown(composer, { key: 'k', ctrlKey: true });
+      expect(fired).toEqual([]);
+      fireEvent.keyDown(composer, { key: 'k', metaKey: true });
+      expect(fired).toEqual(['switch']);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it('keeps Alt out of the other chords and asks for it where it is declared', () => {
+    renderHook(() => useShortcuts(shortcuts()));
+
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true, altKey: true });
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
+    fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: '.', ctrlKey: true });
+
+    expect(fired).toEqual(['next', 'needs', 'stop']);
+  });
+
+  it('stands down while a modal owns the screen', () => {
+    renderHook(() => useShortcuts(shortcuts()));
+    document.body.setAttribute('data-scroll-locked', '1');
+    try {
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    } finally {
+      document.body.removeAttribute('data-scroll-locked');
+    }
     expect(fired).toEqual([]);
   });
 
@@ -86,8 +151,15 @@ describe('the list of shortcuts', () => {
     // A hand-written help panel describes last month's keys. This one cannot.
     render(<ShortcutSheet shortcuts={shortcuts()} open onOpenChange={() => {}} />);
 
-    expect(screen.getByText('New conversation')).toBeTruthy();
+    expect(screen.getByText('Switch')).toBeTruthy();
     expect(screen.getByText(describeShortcut(shortcuts()[0] as Shortcut))).toBeTruthy();
     expect(screen.getByText('Show this list')).toBeTruthy();
+  });
+});
+
+describe('how a binding is written', () => {
+  it('names arrows and the Alt key', () => {
+    const next = shortcuts().find((x) => x.label === 'Next that needs you') as Shortcut;
+    expect(describeShortcut(next)).toMatch(/^(Alt|⌥) \+ Shift \+ ↓$/);
   });
 });

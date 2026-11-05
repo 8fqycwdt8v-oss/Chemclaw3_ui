@@ -485,5 +485,32 @@ for (const theme of ['light', 'dark'] as const) {
       await expectTheme(page, theme);
       await scan(page);
     });
+
+    test('the quick switcher, open with results', async ({ page }) => {
+      const sids = [newSessionId(), newSessionId()];
+      await seedConversations(page, [
+        {
+          id: 'c-asks',
+          sessionId: sids[0] as string,
+          title: 'Asks a question',
+          messages: answered('q', { trace: [asking()] }),
+        },
+        {
+          id: 'c-new',
+          sessionId: sids[1] as string,
+          title: 'Has a new result',
+          viewedAgoMs: 120_000,
+          messages: answered('q'),
+        },
+      ]);
+      await page.goto('/c/c-asks');
+      await page.getByRole('heading', { name: 'Chemclaw', level: 1 }).click();
+      await page.keyboard.press('ControlOrMeta+k');
+      const dialog = page.getByRole('dialog', { name: 'Switch conversation' });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('option')).not.toHaveCount(0);
+      await expectTheme(page, theme);
+      await scan(page);
+    });
   });
 }

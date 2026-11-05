@@ -3,7 +3,7 @@
  * not-found panel appear inside the normal chrome.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from './auth/AuthContext.tsx';
 import { useChatStore } from './state/chatStore.ts';
@@ -23,11 +23,21 @@ import { Composer } from './components/Composer.tsx';
 import { RightColumn } from './components/exhibits/RightColumn.tsx';
 // The transcript→messages mapping lives in its own module, tested against real payloads.
 import { transcriptToMessages } from './state/transcript.ts';
-import { resumeInterruptedTurn } from './state/sendMessage.ts';
+import { resumeInterruptedTurn, stopTurn } from './state/sendMessage.ts';
+import { announceStatus } from './state/announce.ts';
+import { listedOrder, neighbour, nextAttention, type Direction } from './state/navigation.ts';
 import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
-import { createInCurrentProject, flushPlacements, pendingPlacementKey } from './state/projects.ts';
+import {
+  flushPlacements,
+  pendingPlacementKey,
+  projectsEnabled,
+  useProjects,
+} from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
+
+const loadQuickSwitcher = () => import('./components/QuickSwitcher.tsx');
+const QuickSwitcher = lazy(() => loadQuickSwitcher().then((m) => ({ default: m.QuickSwitcher })));
 
 /**
  * Pull a transcript the server has and this browser does not. Only for `sessionOrigin === 'server'`
@@ -316,16 +326,47 @@ export function AppShell({
   const [showingShortcuts, setShowingShortcuts] = useState(false);
   const navigate = useNavigate();
 
+  // The switcher chunk loads the first time it is asked for; each opening starts from an empty
+  // query (`switcherRun` keys it).
+  const [switcher, setSwitcher] = useState({ loaded: false, open: false, run: 0 });
+
   // Held in a memo so the listener is bound once rather than on every render of the shell.
-  const shortcuts = useMemo<Shortcut[]>(
-    () => [
+  const shortcuts = useMemo<Shortcut[]>(() => {
+    const go = (id: string | null): void => {
+      if (!id) return;
+      void navigate(`/c/${id}`);
+      announceStatus(
+        `Opened ${useChatStore.getState().conversations[id]?.title ?? 'conversation'}.`,
+      );
+    };
+    const order = (): string[] => {
+      const projects = useProjects.getState();
+      return listedOrder(
+        useChatStore.getState(),
+        !document.hidden,
+        projectsEnabled(projects) ? projects.projects : null,
+      );
+    };
+    // The address first: a held key repeats faster than a route renders, and the store's active
+    // conversation follows the address a beat later.
+    const current = (): string | null =>
+      /^\/c\/([^/]+)/.exec(window.location.pathname)?.[1] ?? useChatStore.getState().activeId;
+    const step = (dir: Direction) => (): void => go(neighbour(order(), current(), dir));
+    const attention = (dir: Direction) => (): void => {
+      const s = useChatStore.getState();
+      const target = nextAttention(s, order(), current(), dir);
+      if (target) go(target);
+      else announceStatus('Nothing is waiting on you.');
+    };
+    return [
       {
         key: 'k',
         mod: true,
-        label: 'New conversation',
-        run: () => {
-          void navigate(`/c/${createInCurrentProject()}`);
-        },
+        // The one binding that also works while typing: it inserts nothing, and the composer is
+        // where the cursor is after sending. First in the switcher is "New conversation".
+        inText: true,
+        label: 'Switch conversation or start a new one',
+        run: () => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 })),
       },
       {
         key: '/',
@@ -346,16 +387,48 @@ export function AppShell({
         label: 'Write a message',
         run: () => document.getElementById('composer-input')?.focus(),
       },
+      { key: 'arrowdown', alt: true, label: 'Next conversation', run: step(1) },
+      { key: 'arrowup', alt: true, label: 'Previous conversation', run: step(-1) },
+      // Not Mod+Shift+U: Edge reads the page aloud on it and Linux takes it for Unicode entry.
+      { key: 'arrowdown', alt: true, shift: true, label: 'Next that needs you', run: attention(1) },
+      {
+        key: 'arrowup',
+        alt: true,
+        shift: true,
+        label: 'Previous that needs you',
+        run: attention(-1),
+      },
+      {
+        key: '.',
+        mod: true,
+        label: 'Stop this conversation’s answer',
+        run: () => {
+          const id = current();
+          if (!id || !useChatStore.getState().turns[id]) return;
+          stopTurn(id);
+          announceStatus('Stopping the answer.');
+        },
+      },
       {
         key: '?',
         shift: true,
         label: 'Show this list',
         run: () => setShowingShortcuts(true),
       },
-    ],
-    [navigate],
-  );
+    ];
+  }, [navigate]);
   useShortcuts(shortcuts);
+  // Warm the switcher as soon as the app is idle, so the first Mod+K opens without a wait and
+  // keys typed straight after it are not lost to a chunk still arriving.
+  useEffect(() => {
+    const warm = (): void => void loadQuickSwitcher().catch(() => undefined);
+    if (window.requestIdleCallback) {
+      const handle = window.requestIdleCallback(warm, { timeout: 1_500 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = setTimeout(warm, 1_000);
+    return () => clearTimeout(timer);
+  }, []);
   useMarkViewed(conversationId);
 
   useVisualViewport();
@@ -388,9 +461,22 @@ export function AppShell({
         open={showingShortcuts}
         onOpenChange={setShowingShortcuts}
       />
+      {switcher.loaded && (
+        <Suspense fallback={null}>
+          <QuickSwitcher
+            key={switcher.run}
+            open={switcher.open}
+            onOpenChange={(open) => setSwitcher((v) => ({ ...v, open }))}
+          />
+        </Suspense>
+      )}
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onRetry={onRetry} conversationId={children ? undefined : conversationId} />
+        <TopBar
+          onRetry={onRetry}
+          onOpenSwitcher={() => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 }))}
+          conversationId={children ? undefined : conversationId}
+        />
         {/* The rail is a sibling of <main>, not inside it, and takes the same `conversationId` as the transcript. */}
         <div className="flex min-h-0 flex-1">
           <main className="flex min-w-0 flex-1 flex-col">

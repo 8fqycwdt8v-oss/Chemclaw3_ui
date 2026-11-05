@@ -175,7 +175,7 @@ export function ExhibitPaneTrigger({
               // Handing an artefact to the composer closes the sheet: the message being written is
               // behind it, which is `NoteSheet`'s rule for a structure.
               onAsked={() => useExhibitPane.setState({ sheetOpen: false })}
-              onClose={() => useExhibitPane.getState().close()}
+              onClose={() => useExhibitPane.getState().close(conversationId)}
             />
           </Suspense>
         </div>

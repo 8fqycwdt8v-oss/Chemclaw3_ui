@@ -38,7 +38,7 @@ beforeEach(() => {
     sheetOpen: false,
     tab: 'artefacts',
     focus: {},
-    dismissedThisTurn: false,
+    dismissedThisTurn: {},
     widthPx: PANE_DEFAULT_PX,
     refs: {},
     focusRequested: false,
@@ -94,7 +94,7 @@ describe('an agent’s new artefact while the chemist edits another', () => {
   it('does not take the pane away from the unsaved edit', () => {
     useExhibitPane.getState().focusOnly(SID, XID);
     setDocumentEdit(SID, XID, { text: 'mine', base: 2, from: 'theirs', note: '' });
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted(CONVERSATION);
     exhibitArrived(SID, {
       type: 'exhibit',
       exhibit_id: NEW,
@@ -110,7 +110,7 @@ describe('an agent’s new artefact while the chemist edits another', () => {
 
   it('opens on it as before when nothing is being edited', () => {
     useExhibitPane.getState().focusOnly(SID, XID);
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted(CONVERSATION);
     exhibitArrived(SID, {
       type: 'exhibit',
       exhibit_id: NEW,

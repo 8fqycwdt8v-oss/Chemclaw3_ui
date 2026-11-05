@@ -1,0 +1,280 @@
+/**
+ * Where an event is shown: nothing for the conversation in front, a toast when the tab is in front,
+ * an OS notification when it is not (and only the leader's for a run's ending).
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  bodyOf,
+  deliver,
+  eventForJob,
+  eventForTurn,
+  firstLine,
+  setLeaderCheck,
+  summaryLine,
+  type NotifyEvent,
+} from '../src/state/notifyEvents.ts';
+import { newConversation, useChatStore, type JobFeedItem } from '../src/state/chatStore.ts';
+import { resetProjects, useProjects } from '../src/state/projects.ts';
+import { useToasts } from '../src/state/toasts.ts';
+import { setNavigator } from '../src/lib/navigateRef.ts';
+import type { AssistantMessage, Conversation } from '../src/state/types.ts';
+
+const assistant = (over: Partial<AssistantMessage> = {}): AssistantMessage => ({
+  id: 'a1',
+  role: 'assistant',
+  at: 1,
+  status: 'done',
+  streamedText: '',
+  finalText: '# Result\n\nThe yield is 82 %.\nMore.',
+  confidence: null,
+  unsupportedClaims: [],
+  reviewRequired: false,
+  verifiedBy: null,
+  degradedConnectors: [],
+  partialReason: null,
+  queued: false,
+  trace: [],
+  latestPlan: null,
+  latestPlanHash: null,
+  latestPlanScope: null,
+  endedAt: 2,
+  error: null,
+  ...over,
+});
+
+const conv = (over: Partial<Conversation> = {}): Conversation => ({
+  ...newConversation(),
+  id: 'c1',
+  title: 'Ligand screen',
+  messages: [{ id: 'u', role: 'user', text: 'q', at: 0 }, assistant()],
+  ...over,
+});
+
+const hide = (hidden: boolean): void => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+};
+
+let shown: { title: string; body: string; tag: string; onclick?: () => void; closed: boolean }[] =
+  [];
+
+class FakeNotification {
+  static permission: NotificationPermission = 'granted';
+  onclick: (() => void) | null = null;
+  closed = false;
+  constructor(title: string, options: { body: string; tag: string }) {
+    const record = { title, ...options, closed: false } as (typeof shown)[number];
+    shown.push(record);
+    Object.defineProperty(this, 'onclick', {
+      set: (fn: () => void) => (record.onclick = fn),
+      get: () => record.onclick ?? null,
+    });
+  }
+  close(): void {
+    const last = shown.at(-1);
+    if (last) last.closed = true;
+  }
+}
+
+const event = (over: Partial<NotifyEvent> = {}): NotifyEvent => ({
+  kind: 'answer',
+  conversationId: 'c1',
+  tag: 'answer:a1',
+  title: 'Answer ready',
+  detail: 'The yield is 82 %.',
+  local: true,
+  ...over,
+});
+
+beforeEach(() => {
+  shown = [];
+  (globalThis as Record<string, unknown>).Notification = FakeNotification;
+  resetProjects();
+  useToasts.setState({ items: [] });
+  const c = conv();
+  useChatStore.setState({
+    conversations: { c1: c, c2: { ...conv({ id: 'c2', title: 'Other' }) } },
+    order: ['c1', 'c2'],
+    activeId: 'c2',
+    notifyOnJobComplete: true,
+  });
+  hide(false);
+  setLeaderCheck(() => true);
+});
+afterEach(() => {
+  delete (globalThis as Record<string, unknown>).Notification;
+  hide(false);
+  setLeaderCheck(() => true);
+  setNavigator(null);
+});
+
+describe('what an ended turn means', () => {
+  it('is the first line of the answer, with markup taken off', () => {
+    expect(eventForTurn(conv())).toMatchObject({
+      kind: 'answer',
+      tag: 'answer:a1',
+      detail: 'Result',
+      local: true,
+    });
+    expect(firstLine('\n\n  > **bold** idea  ')).toBe('bold idea');
+    expect(firstLine('x'.repeat(200), 10)).toBe('xxxxxxxxx…');
+  });
+
+  it('is a question or a decision when the answer asks one', () => {
+    const asking = conv({
+      messages: [
+        { id: 'u', role: 'user', text: 'q', at: 0 },
+        assistant({
+          trace: [{ id: 't', at: 1, kind: 'approval_request', approval: { prompt: 'Go?' } }],
+        }),
+      ],
+    });
+    expect(eventForTurn(asking)).toMatchObject({
+      kind: 'needs_you',
+      detail: 'A plan needs your decision',
+    });
+  });
+
+  it('is a failure for an error, and nothing for a stop or a reload cut', () => {
+    const failed = conv({
+      messages: [
+        { id: 'u', role: 'user', text: 'q', at: 0 },
+        assistant({
+          status: 'error',
+          error: { kind: 'capacity', message: 'The model timed out.' },
+        }),
+      ],
+    });
+    expect(eventForTurn(failed)).toMatchObject({
+      kind: 'answer_failed',
+      detail: 'The model timed out.',
+    });
+    const cut = conv({
+      messages: [
+        { id: 'u', role: 'user', text: 'q', at: 0 },
+        assistant({ status: 'error', error: { kind: 'turn_interrupted', message: 'cut' } }),
+      ],
+    });
+    expect(eventForTurn(cut)).toBeNull();
+    const stopped = conv({
+      messages: [{ id: 'u', role: 'user', text: 'q', at: 0 }, assistant({ status: 'aborted' })],
+    });
+    expect(eventForTurn(stopped)).toBeNull();
+  });
+});
+
+describe('what an ended run means', () => {
+  const item = (event: JobFeedItem['event']): JobFeedItem => ({
+    event,
+    sessionId: 's',
+    conversationId: 'c1',
+    receivedAt: 1,
+    seen: false,
+    dismissed: false,
+  });
+
+  it('reads a result summary in a few words, and a failure by its reason', () => {
+    expect(summaryLine({ headline: 'ΔG = −12.3 kJ/mol' })).toBe('ΔG = −12.3 kJ/mol');
+    expect(summaryLine({ total_energy_hartree: -76.123456, converged: false })).toBe(
+      'Energy -76.12346 Eh, not converged',
+    );
+    expect(summaryLine({})).toBe('');
+    expect(
+      eventForJob(item({ type: 'job_completed', job_id: 'j1', summary: { headline: 'Done' } })),
+    ).toMatchObject({
+      kind: 'job_completed',
+      tag: 'j1',
+      detail: 'Done',
+      local: false,
+    });
+    expect(
+      eventForJob(item({ type: 'job_failed', job_id: 'j2', reason: 'Out of memory' })),
+    ).toMatchObject({
+      kind: 'job_failed',
+      detail: 'Out of memory',
+    });
+  });
+
+  it('puts the project and the title before the detail', () => {
+    useProjects.setState({
+      status: 'ready',
+      projects: [{ id: 'p1', name: 'Suzuki', color: 'sky', archived: false }],
+    });
+    useChatStore.setState((s) => ({
+      conversations: {
+        ...s.conversations,
+        c1: { ...(s.conversations.c1 as Conversation), projectId: 'p1' },
+      },
+    }));
+    expect(bodyOf(event())).toBe('Suzuki · Ligand screen: The yield is 82 %.');
+    expect(bodyOf(event({ conversationId: 'c2' }))).toBe('Other: The yield is 82 %.');
+    expect(bodyOf(event({ conversationId: null, detail: '' }))).toBe('Answer ready');
+  });
+});
+
+describe('where it is shown', () => {
+  it('nowhere for the conversation in front of the person', () => {
+    useChatStore.setState({ activeId: 'c1' });
+    deliver(event());
+    expect(useToasts.getState().items).toEqual([]);
+    expect(shown).toEqual([]);
+  });
+
+  it('as a toast when the tab is in front but the work is elsewhere, one per event', () => {
+    deliver(event());
+    deliver(event());
+    deliver(event({ tag: 'j1', kind: 'job_failed', title: 'Calculation failed', local: false }));
+    expect(useToasts.getState().items.map((t) => [t.id, t.tone, t.conversationId])).toEqual([
+      ['answer:a1', 'ok', 'c1'],
+      ['j1', 'danger', 'c1'],
+    ]);
+    expect(shown).toEqual([]);
+  });
+
+  it('keeps three at most, newest last', () => {
+    for (const n of [1, 2, 3, 4]) deliver(event({ tag: `t${n}` }));
+    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['t2', 't3', 't4']);
+  });
+
+  it('as an OS notification when the tab is hidden, opted in, and permitted', () => {
+    hide(true);
+    deliver(event());
+    expect(shown.map((n) => [n.title, n.tag, n.body])).toEqual([
+      ['Answer ready', 'answer:a1', 'Ligand screen: The yield is 82 %.'],
+    ]);
+    expect(useToasts.getState().items).toEqual([]);
+  });
+
+  it('not without the opt-in, or without permission', () => {
+    hide(true);
+    useChatStore.setState({ notifyOnJobComplete: false });
+    deliver(event());
+    useChatStore.setState({ notifyOnJobComplete: true });
+    FakeNotification.permission = 'default';
+    deliver(event({ tag: 'b' }));
+    FakeNotification.permission = 'granted';
+    expect(shown).toEqual([]);
+  });
+
+  it('a run’s ending only from the leader tab; a turn this tab ran from this tab', () => {
+    hide(true);
+    setLeaderCheck(() => false);
+    deliver(event({ tag: 'j1', kind: 'job_completed', local: false }));
+    expect(shown).toEqual([]);
+    deliver(event({ tag: 'answer:a2', local: true }));
+    expect(shown.map((n) => n.tag)).toEqual(['answer:a2']);
+  });
+
+  it('a click focuses the window and goes through the router, not a reload', () => {
+    const navigate = vi.fn();
+    setNavigator(navigate);
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    hide(true);
+    deliver(event());
+    shown[0]?.onclick?.();
+    expect(focus).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith('/c/c1');
+    expect(shown[0]?.closed).toBe(true);
+    focus.mockRestore();
+  });
+});

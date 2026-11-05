@@ -1,34 +1,23 @@
 /**
- * Tell a chemist who is not looking at the tab that their job finished.
+ * Tell a chemist who is not looking at the conversation that work finished there.
  *
- * Two channels: the title badge (always works, no permission) and a desktop notification (needs
- * permission). This hook never calls `requestPermission()`: an unprompted dialog risks a permanent
- * `denied`, so the request happens on an explicit opt-in click (sidebar footer). Here we only read
- * `Notification.permission`.
+ * Channels: the tab title count and the icon's dot (always, no permission), an in-app toast when
+ * the tab is in front but the work belongs to another conversation, and a desktop notification
+ * when the tab is in the background and they opted in (`notifyEvents.ts` decides which). This hook
+ * never calls `requestPermission()`: an unprompted dialog risks a permanent `denied`, so the request
+ * happens on an explicit opt-in click (sidebar footer). Here we only read `Notification.permission`.
+ * It is the one writer of `document.title` and of the tab icon.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
 import { attentionCount } from '../state/conversationStatus.ts';
+import { deliver, eventForJob, eventForTurn } from '../state/notifyEvents.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 
 const BASE_TITLE = 'Chemclaw — process & analytical development assistant';
 
 export function useJobNotifications(): void {
-  const jobFeed = useChatStore((s) => s.jobFeed);
-  const notifyEnabled = useChatStore((s) => s.notifyOnJobComplete);
-  const announced = useRef(new Set<string>());
-
-  /**
-   * When this page started caring: feed items older than this are backlog, not news, and do not
-   * notify (a background-restored tab would otherwise fire one per persisted unseen job). The
-   * backlog still shows in `document.title`. Set in the effect below, since `Date.now()` in render
-   * is impure.
-   */
-  const startedAt = useRef<number | null>(null);
-
-  const unseen = jobFeed.filter((j) => !j.seen && !j.dismissed);
-
   // Conversations with news — an answer, a failure, a question — not jobs: three completions in
   // one conversation are one place to go. Reading is per conversation (`useMarkViewed`), so
   // surfacing the tab does not clear what was never opened.
@@ -54,38 +43,43 @@ export function useJobNotifications(): void {
     };
   }, [attention]);
 
+  // And of the tab icon: a dot while anything is waiting. Drawn by a chunk fetched the first time.
   useEffect(() => {
-    // Set before every guard and only on the first commit (`??=`): the effect re-runs every render,
-    // and a moving watermark would skip a completion already received.
-    startedAt.current ??= Date.now();
-    if (!notifyEnabled) return;
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    // Only when they cannot already see it. A notification for a visible tab is noise.
-    if (!document.hidden) return;
+    if (attention > 0) void import('../lib/faviconBadge.ts').then((m) => m.setFaviconBadge(true));
+    else if (badged) void import('../lib/faviconBadge.ts').then((m) => m.setFaviconBadge(false));
+    badged = attention > 0;
+  }, [attention]);
 
-    for (const item of unseen) {
-      // `receivedAt` is when THIS client took delivery, so the comparison is against one clock.
-      if (item.receivedAt < (startedAt.current ?? 0)) continue;
-      if (announced.current.has(item.event.job_id)) continue;
-      announced.current.add(item.event.job_id);
-      try {
-        const notification = new Notification('Background job finished', {
-          body: item.event.job_id,
-          // Re-delivery replaces rather than stacks.
-          tag: item.event.job_id,
-        });
-        notification.onclick = () => {
-          window.focus();
-          // Deep link straight to the conversation that launched it — the router's payoff. A
-          // full navigation rather than history.pushState: the click may arrive with the tab
-          // backgrounded, where React's router is not listening for us.
-          if (item.conversationId) window.location.assign(`/c/${item.conversationId}`);
-          notification.close();
-        };
-      } catch {
-        // Some engines throw on constructing a Notification outside a service worker. The title
-        // badge is still doing its job, so this is not worth surfacing.
+  // The events themselves, outside React: a token flush must not render this hook's owner.
+  useEffect(() => {
+    // When this page started caring: feed items older than this are backlog, not news (a
+    // background-restored tab would otherwise fire one per persisted unseen run). The backlog
+    // still shows in `document.title`. `receivedAt` is when THIS client took delivery, so the
+    // comparison is against one clock.
+    const startedAt = Date.now();
+    const told = new Set<string>();
+    return useChatStore.subscribe((s, prev) => {
+      if (s.turns !== prev.turns) {
+        for (const id of Object.keys(prev.turns)) {
+          if (s.turns[id]) continue;
+          const conv = s.conversations[id];
+          const event = conv ? eventForTurn(conv) : null;
+          if (!event || told.has(event.tag)) continue;
+          told.add(event.tag);
+          deliver(event);
+        }
       }
-    }
-  }, [unseen, notifyEnabled]);
+      if (s.jobFeed !== prev.jobFeed) {
+        for (const item of s.jobFeed) {
+          if (item.seen || item.dismissed || item.receivedAt < startedAt) continue;
+          if (told.has(item.event.job_id)) continue;
+          told.add(item.event.job_id);
+          deliver(eventForJob(item));
+        }
+      }
+    });
+  }, []);
 }
+
+/** Whether the icon currently carries the dot, so a clear is only asked for after one was set. */
+let badged = false;

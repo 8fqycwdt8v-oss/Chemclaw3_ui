@@ -1,5 +1,5 @@
 /**
- * Opt in to a notification when a background job finishes.
+ * Opt in to a desktop notification when work finishes while the tab is in the background.
  *
  * Lives in the sidebar footer — a settings-shaped place people go on purpose. Not the composer,
  * which is crowded and is not where you think about jobs; and not the job-feed band, which only
@@ -65,12 +65,12 @@ export function NotifyToggle(): React.JSX.Element | null {
       />
       <div className="min-w-0">
         <Label htmlFor="notify-jobs" className="text-2xs font-normal">
-          Notify me when a job finishes
+          Notify me when work finishes
         </Label>
         <p id="notify-jobs-hint" className="mt-0.5 text-2xs leading-snug text-ink-subtle">
           {blocked
             ? 'Blocked by the browser — allow notifications for this site to turn it on.'
-            : 'Only while this tab is in the background. A QM run can take hours.'}
+            : 'Answers and calculations that finish while this tab is in the background. A QM run can take hours.'}
         </p>
       </div>
     </div>

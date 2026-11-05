@@ -14,6 +14,8 @@ import { cancelHeldSend } from '../src/state/heldSends.ts';
 import { registerAnnouncer } from '../src/state/announce.ts';
 import { MAX_PARALLEL_TURNS, composerLockFor, runningTurnCount } from '../src/state/turns.ts';
 import { visibleConversationIds } from '../src/state/search.ts';
+import { normalizeEvent } from '../shared/events.ts';
+import { errorFromEvent } from '../src/api/errors.ts';
 import { TopBar } from '../src/components/TopBar.tsx';
 import { logger } from '../src/lib/logger.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
@@ -355,6 +357,21 @@ describe('budgets', () => {
     expect(useChatStore.getState().accountLock).toBe(false);
     store.lockBudget(a, 'account');
     expect(useChatStore.getState().accountLock).toBe('budget_exhausted');
+  });
+});
+
+describe('the scope an error frame names', () => {
+  const frame = { type: 'error', code: 'budget_exhausted', message: 'spent', retryable: false };
+
+  it('is read when the service sends it, and ignored when it is missing or unknown', () => {
+    const scopeOf = (extra: object): unknown => {
+      const event = normalizeEvent({ ...frame, ...extra });
+      return event?.type === 'error' ? errorFromEvent(event).budgetScope : 'not an error';
+    };
+    expect(scopeOf({ scope: 'session' })).toBe('session');
+    expect(scopeOf({ scope: 'account' })).toBe('account');
+    expect(scopeOf({})).toBeUndefined();
+    expect(scopeOf({ scope: 'planet' })).toBeUndefined();
   });
 });
 

@@ -453,9 +453,12 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
    * Lock this conversation's composer if the turn ended on a spent budget. The ordinary unlock is
    * the turn leaving `turns` in the `finally` below, so `false` has nothing to do.
    */
-  const releaseComposer = (lock: false | 'budget_exhausted'): void => {
+  const releaseComposer = (
+    lock: false | 'budget_exhausted',
+    scope?: 'session' | 'account',
+  ): void => {
     if (lock === 'budget_exhausted' && stillOurs()) {
-      useChatStore.getState().lockBudget(conversationId);
+      useChatStore.getState().lockBudget(conversationId, scope);
     }
   };
 
@@ -852,7 +855,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     // A non-retryable `budget_exhausted` is terminal: keep the composer locked. A shed turn is
     // `at_capacity` and offers Retry; the `retryable` check handles older services.
     if (apiError.kind === 'budget_exhausted' && !apiError.retryable) {
-      releaseComposer('budget_exhausted');
+      releaseComposer('budget_exhausted', apiError.budgetScope);
       showBanner({ kind: 'error', text });
       return;
     }
@@ -938,6 +941,8 @@ export async function recoverDetachedAnswer(
 ): Promise<string | TurnEnded | null> {
   const deadline = Date.now() + budgetMs;
   let attempt = 0;
+  // Stamped with this turn's ids: other turns may be recovering at the same moment.
+  const log = logger.scoped(() => ({ correlationId, sessionId }));
   /**
    * The answer this turn's own must differ from. `null` means unknown, so the first read becomes
    * the anchor. Without turn ids, an answer that landed before the first read, or one identical to
@@ -954,7 +959,7 @@ export async function recoverDetachedAnswer(
       transcript = await api.getMessages(sessionId, () => auth.getAccessToken());
     } catch (err) {
       // Keep trying through a flapping network, and log it.
-      logger.debug('recovery.poll_failed', {
+      log.debug('recovery.poll_failed', {
         kind: err instanceof ApiError ? err.kind : 'unknown',
       });
       continue;
@@ -1152,12 +1157,14 @@ async function followReloadedTurn(
   let lastToken: string | null = null;
   let stopped = false;
   let someoneElses = false;
+  // Stamped with the followed turn's ids, whichever conversation is on screen.
+  const log = logger.scoped(() => ({ correlationId: turnId, sessionId }));
   const stop = (): void => {
     stopped = true;
     void api
       .stopTurn(sessionId, () => auth.getAccessToken())
       .catch((err: unknown) => {
-        logger.warn('turn.stop_failed', { kind: err instanceof ApiError ? err.kind : 'unknown' });
+        log.warn('turn.stop_failed', { kind: err instanceof ApiError ? err.kind : 'unknown' });
       });
     follow.abort();
   };

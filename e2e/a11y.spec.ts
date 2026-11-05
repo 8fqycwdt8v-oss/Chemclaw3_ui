@@ -5,6 +5,7 @@ import {
   ask,
   asking,
   newSessionId,
+  openConversation,
   openSidebar,
   routeNewBackend,
   script,
@@ -509,6 +510,26 @@ for (const theme of ['light', 'dark'] as const) {
       const dialog = page.getByRole('dialog', { name: 'Switch conversation' });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole('option')).not.toHaveCount(0);
+      await expectTheme(page, theme);
+      await scan(page);
+    });
+
+    test('a toast for work that finished elsewhere', async ({ page, request, isMobile }) => {
+      const sa = newSessionId();
+      const sb = newSessionId();
+      await script(request, {
+        sessionId: sa,
+        turns: [{ durationMs: 600, text: 'Alpha is ready' }],
+      });
+      await seedConversations(page, [
+        { id: 'c-alpha', sessionId: sa, title: 'Alpha' },
+        { id: 'c-beta', sessionId: sb, title: 'Beta' },
+      ]);
+      await page.goto('/c/c-alpha');
+      await ask(page, 'Alpha question');
+      await openConversation(page, isMobile, 'Beta');
+      const region = page.getByRole('region', { name: 'Notifications' });
+      await expect(region).toContainText('Answer ready', { timeout: 15_000 });
       await expectTheme(page, theme);
       await scan(page);
     });

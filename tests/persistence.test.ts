@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { migratePersisted } from '../src/state/chatStore.ts';
+import { conversationStatus } from '../src/state/conversationStatus.ts';
 import type { Conversation } from '../src/state/types.ts';
 
 /** A conversation as v2 wrote it: no `sessionOrigin`, because the field did not exist. */
@@ -137,5 +138,51 @@ describe('migratePersisted', () => {
       lastViewedAt: 40,
       lastActivityAt: 40,
     });
+  });
+
+  it('leaves nothing the person had already seen reading as news after the upgrade', () => {
+    // An answer ends a moment after the write that stamps `updatedAt`, and a run's card arrives
+    // after both: neither may read as unread, or every upgraded user opens to a count.
+    const answer = {
+      id: 'm1',
+      role: 'assistant' as const,
+      at: 1,
+      status: 'done' as const,
+      endedAt: 501,
+      streamedText: '',
+      finalText: 'An answer.',
+      trace: [],
+    };
+    const card = {
+      event: { type: 'job_completed' as const, job_id: 'j1', summary: {} },
+      sessionId: 'a'.repeat(32),
+      conversationId: 'a',
+      receivedAt: 900,
+      seen: true,
+      dismissed: false,
+    };
+    const next = migratePersisted(
+      v2State({
+        conversations: {
+          a: v2Conversation('a', {
+            sessionOrigin: 'local',
+            updatedAt: 500,
+            messages: [{ id: 'u1', role: 'user', text: 'q', at: 1 }, answer],
+          }),
+        },
+        jobFeed: [card],
+      }),
+      3,
+    );
+
+    const conversation = next.conversations.a as Conversation;
+    expect(conversation.lastViewedAt).toBe(900);
+    const status = conversationStatus(conversation, {
+      turn: undefined,
+      held: undefined,
+      jobFeed: next.jobFeed,
+      viewing: false,
+    });
+    expect(status.state).toBe('idle');
   });
 });

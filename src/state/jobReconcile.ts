@@ -17,6 +17,7 @@
 
 import { api, type TokenGetter, type DurableJobStatus } from '../api/client.ts';
 import { normalizeEvent, type JobTerminalEvent } from '../../shared/events.ts';
+import { ApiError } from '../api/errors.ts';
 import { logger } from '../lib/logger.ts';
 import type { ChatState } from './chatStore.ts';
 import type { StreamLeader } from './jobStreamLeader.ts';
@@ -140,7 +141,11 @@ export async function checkJob(
     tab.publish({ kind: 'job', event, sessionId: job.sessionId });
     return 'ended';
   } catch (error) {
-    logger.warn('jobs.reconcile_read_failed', {
+    // The registry not knowing a run, or this person not being allowed to read it, is expected.
+    const expected =
+      error instanceof ApiError &&
+      (error.kind === 'session_not_found' || error.kind === 'forbidden');
+    logger[expected ? 'debug' : 'warn']('jobs.reconcile_read_failed', {
       job_id: job.jobId,
       error: error instanceof Error ? error.message : String(error),
     });

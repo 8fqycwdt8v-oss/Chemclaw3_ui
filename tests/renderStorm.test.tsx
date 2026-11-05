@@ -145,9 +145,9 @@ describe('a token flush', () => {
   });
 
   it('does not change the turn, lock, resume or stream-budget projections', () => {
-    // The per-conversation replacements for the old global `streaming` / `composerLock`. Each is
-    // read by a component that must not render per token (`Composer`, `AppShell`'s hooks), and
-    // each returns a primitive, so equality here is what makes zustand skip the render.
+    // The per-conversation turn, lock, resume and stream-budget selectors. Each is read by a
+    // component that must not render per token (`Composer`, `AppShell`'s hooks) and returns a
+    // primitive, so equality here is what makes zustand skip the render.
     const { cid, mid } = seed();
     const read = () => [
       runningTurnCount(useChatStore.getState()),

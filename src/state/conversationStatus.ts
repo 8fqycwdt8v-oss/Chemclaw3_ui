@@ -1,17 +1,10 @@
 /**
- * What a conversation is doing for the person, as one word and one line.
- *
- * One status language for every surface that lists conversations (sidebar row, switcher, board,
- * tab title): the state decides the glyph, `line` is the sentence under the title, and `since` is
- * when the state began so the surface can count up with the shared ticker rather than carry its
- * own clock. Pure over the conversation and a small context, so it cannot drift from the store.
- *
- * Priority when several apply: needs you, failed, answering, in line, calculating, unread,
- * interrupted, idle. The running-calculation count is reported whatever state wins.
- *
- * The scan that finds open jobs and open questions reads every trace, so it is cached per
- * `messages` array: a streaming conversation rescans once per flush, every other conversation not
- * at all.
+ * What a conversation is doing for the person, as one state and one line, for every surface that
+ * lists conversations: the state picks the glyph, `line` is the sentence under the title, `since`
+ * is when the state began so the surface counts up with the shared ticker. Priority: needs you,
+ * failed, answering, in line, calculating, unread, interrupted, idle; the open-run count is
+ * reported whichever wins. The trace scan is cached per `messages` array, so only a streaming
+ * conversation rescans per flush.
  */
 
 import { turnActivity } from './turnActivity.ts';
@@ -132,7 +125,8 @@ const newestAssistant = (messages: readonly ChatMessage[]): AssistantMessage | u
 const newFeed = (conv: Conversation, feed: readonly JobFeedItem[]): JobFeedItem[] => {
   const viewed = viewedAt(conv);
   return feed.filter(
-    (item) => item.conversationId === conv.id && !item.dismissed && item.receivedAt > viewed,
+    (item) =>
+      item.conversationId === conv.id && !item.dismissed && !item.seen && item.receivedAt > viewed,
   );
 };
 

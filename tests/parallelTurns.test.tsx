@@ -1,10 +1,8 @@
 /**
- * Several conversations answering at once.
- *
- * The browser used to run one turn at a time through a global slot, lock and banner. These pin the
- * per-conversation replacements: two live streams that do not touch each other, a banner that
- * belongs to the conversation it came from, a message the user cap turned away being held and
- * re-sent, and an order that does not move while both stream.
+ * Several conversations answering at once. Turn, lock and banner state is per conversation: two
+ * live streams that do not touch each other, a banner that belongs to the conversation it came
+ * from, a message the user cap turned away being held and re-sent, an order that holds while both
+ * stream.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -402,6 +400,33 @@ describe('banners', () => {
     expect(resetSession.mock.calls[0]?.[0]).not.toBe(a);
   });
 
+  it('counts a wait down from its deadline, however long the banner was out of sight', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    try {
+      const store = useChatStore.getState();
+      const a = store.createConversation();
+      const b = store.createConversation();
+      store.setBanner({ kind: 'warn', text: 'Slow down.', retryAfterSeconds: 90 }, a);
+      store.selectConversation(a);
+      const first = renderBar();
+      expect(screen.getByText('90s')).toBeTruthy();
+      first.unmount();
+
+      // Away in another conversation for a minute, then back: 30 s are left, not 90.
+      await act(async () => {
+        useChatStore.getState().selectConversation(b);
+        vi.advanceTimersByTime(60_000);
+        useChatStore.getState().selectConversation(a);
+      });
+      renderBar();
+      expect(screen.getByText('30s')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('dismisses only the banner it shows', async () => {
     const store = useChatStore.getState();
     const a = store.createConversation();
@@ -487,7 +512,7 @@ describe('the sidebar order', () => {
     const before = visibleConversationIds(useChatStore.getState(), '');
 
     for (let i = 0; i < 20; i += 1) {
-      // Each flush bumps `updatedAt`, alternately, which used to swap the two rows every frame.
+      // Each flush bumps `updatedAt`, alternately; ordering by it would swap the two rows every frame.
       store.appendTokens(i % 2 === 0 ? a : b, i % 2 === 0 ? ma : mb, 'x');
       expect(visibleConversationIds(useChatStore.getState(), '')).toEqual(before);
     }

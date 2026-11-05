@@ -31,7 +31,7 @@ export function useJobNotifications(): void {
 
   // Conversations with news — an answer, a failure, a question — not jobs: three completions in
   // one conversation are one place to go. Reading is per conversation (`useMarkViewed`), so
-  // surfacing the tab no longer clears what was never opened.
+  // surfacing the tab does not clear what was never opened.
   const visible = useDocumentVisible();
   const attention = useChatStore((s) => attentionCount(s, visible));
 

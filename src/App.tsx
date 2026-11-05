@@ -143,11 +143,9 @@ function useResumeInterruptedTurns(activeId: string | undefined): void {
   useEffect(() => {
     if (!ready) return;
     const ids = interrupted ? interrupted.split(',') : [];
-    for (const [id, stop] of started.current) {
-      if (ids.includes(id)) continue;
-      stop();
-      started.current.delete(id);
-    }
+    // A recovery is left to finish when its conversation moves on (a new message makes the cut-off
+    // answer no longer the newest): it re-checks the message before writing, and stopping it here
+    // would leave "interrupted" on the old one for good.
     for (const id of ids) {
       if (started.current.has(id)) continue;
       const free = runningTurnCount(useChatStore.getState()) < MAX_PARALLEL_TURNS;

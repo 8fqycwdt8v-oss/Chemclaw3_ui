@@ -237,7 +237,7 @@ export function TopBar({
         >
           <p className="text-sm text-danger-ink">{banner.text}</p>
           {banner.retryAfterSeconds !== undefined && (
-            <Countdown seconds={banner.retryAfterSeconds} />
+            <Countdown seconds={banner.retryAfterSeconds} until={banner.retryUntil} />
           )}
 
           {banner.action === 'retry' && onRetry && (
@@ -280,21 +280,38 @@ export function TopBar({
  * The remaining `Retry-After` wait, ticking to zero. `aria-hidden`: the banner (`role="alert"`)
  * already announced the wait once.
  */
-function Countdown({ seconds }: { seconds: number }): React.JSX.Element | null {
+function Countdown({
+  seconds,
+  until,
+}: {
+  seconds: number;
+  /** The deadline (epoch ms) when known, so a remount counts from what is left, not from `seconds`. */
+  until?: number;
+}): React.JSX.Element | null {
+  const left = (): number =>
+    until === undefined ? seconds : Math.max(0, Math.ceil((until - Date.now()) / 1_000));
   // Restart on a new wait via render-phase adjustment, so the previous number never paints.
   const [wait, setWait] = useState(seconds);
-  const [remaining, setRemaining] = useState(seconds);
+  const [remaining, setRemaining] = useState(left);
   if (wait !== seconds) {
     setWait(seconds);
-    setRemaining(seconds);
+    setRemaining(left());
   }
 
   useEffect(() => {
     if (seconds <= 0) return;
     // Left running at zero: the updater is idempotent and stops re-rendering on its own.
-    const timer = setInterval(() => setRemaining((left) => Math.max(0, left - 1)), 1_000);
+    const timer = setInterval(
+      () =>
+        setRemaining((rest) =>
+          until === undefined
+            ? Math.max(0, rest - 1)
+            : Math.max(0, Math.ceil((until - Date.now()) / 1_000)),
+        ),
+      1_000,
+    );
     return () => clearInterval(timer);
-  }, [seconds]);
+  }, [seconds, until]);
 
   if (remaining <= 0) return null;
   return (

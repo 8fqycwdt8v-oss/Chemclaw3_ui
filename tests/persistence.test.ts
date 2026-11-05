@@ -92,4 +92,50 @@ describe('migratePersisted', () => {
     expect(migratePersisted(undefined, 1).order).toEqual([]);
     expect(migratePersisted({ conversations: {} }, 2).conversations).toEqual({});
   });
+
+  it('adds the read marker and the sort key to every conversation from the last write', () => {
+    // Defaulted to the conversation's own `updatedAt`: nothing reads as unread after the upgrade,
+    // and the sidebar keeps the order it had.
+    const next = migratePersisted(
+      v2State({
+        conversations: {
+          a: v2Conversation('a', { sessionOrigin: 'local', updatedAt: 500 }),
+          b: v2Conversation('b', { sessionOrigin: 'local', updatedAt: 900 }),
+        },
+        order: ['a', 'b'],
+      }),
+      3,
+    );
+
+    expect(next.conversations.a).toMatchObject({ lastViewedAt: 500, lastActivityAt: 500 });
+    expect(next.conversations.b).toMatchObject({ lastViewedAt: 900, lastActivityAt: 900 });
+  });
+
+  it('keeps a marker that is already there', () => {
+    const next = migratePersisted(
+      v2State({
+        conversations: {
+          a: v2Conversation('a', { updatedAt: 500, lastViewedAt: 800, lastActivityAt: 700 }),
+        },
+      }),
+      3,
+    );
+    expect(next.conversations.a).toMatchObject({ lastViewedAt: 800, lastActivityAt: 700 });
+  });
+
+  it('runs every step from v1 to the current version', () => {
+    const next = migratePersisted(
+      {
+        conversations: { a: v2Conversation('a', { updatedAt: 40 }) },
+        order: ['a'],
+        activeId: 'a',
+      },
+      1,
+    );
+    expect(next.conversations.a).toMatchObject({
+      sessionOrigin: 'local',
+      lastViewedAt: 40,
+      lastActivityAt: 40,
+    });
+  });
 });

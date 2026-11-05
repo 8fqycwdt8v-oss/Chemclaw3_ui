@@ -60,8 +60,10 @@ beforeEach(() => {
     },
     order: [CONVERSATION],
     activeId: CONVERSATION,
-    composerLock: false,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
     drafts: {},
   });
 });

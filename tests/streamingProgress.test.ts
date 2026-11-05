@@ -12,6 +12,7 @@
  * moved before the response body is done.
  */
 
+import { anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sendMessage } from '../src/state/sendMessage.ts';
 import { useChatStore } from '../src/state/chatStore.ts';
@@ -75,9 +76,12 @@ beforeEach(() => {
     order: ['c1'],
     activeId: 'c1',
     drafts: {},
-    composerLock: false,
-    banner: null,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
   });
 });
 
@@ -134,14 +138,14 @@ describe('streaming progress is observable', () => {
     });
 
     // The decisive assertion: text is in the store while the response body is still open.
-    expect(useChatStore.getState().streaming).not.toBeNull();
+    expect(anyTurn()).not.toBeNull();
 
     release();
     await turn;
     raf.flush();
 
     expect(assistantText('c1')).toBe('The pKa of acetic acid is about 4.76.');
-    expect(useChatStore.getState().streaming).toBeNull();
+    expect(anyTurn()).toBeNull();
   });
 
   it('keeps a trace entry behind the text that preceded it', async () => {

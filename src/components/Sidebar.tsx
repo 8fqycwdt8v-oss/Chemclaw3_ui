@@ -36,6 +36,7 @@ import { sharedSessionsQuery } from '../api/queries.ts';
 import type { AuthProvider } from '../auth/types.ts';
 import { useChatStore, newConversation, forgetLocalHistory } from '../state/chatStore.ts';
 import type { ChatState } from '../state/chatStore.ts';
+import { activityAt } from '../state/turns.ts';
 import type { Conversation } from '../state/types.ts';
 import { announceStatus } from '../state/announce.ts';
 import { relativeTime } from '../lib/format.ts';
@@ -87,6 +88,10 @@ function adoptSessions(remote: SessionSummary[]): number {
         // Was left at Date.now() from newConversation(), so every conversation restored
         // from the server read "just now" — the one thing a timestamp exists to deny.
         updatedAt: Number.isNaN(touched) ? created : touched,
+        // The sort key and the read marker start at the service's last activity, so a restored
+        // list keeps the service's order and shows nothing as unread.
+        lastActivityAt: Number.isNaN(touched) ? created : touched,
+        lastViewedAt: Number.isNaN(touched) ? created : touched,
         // The backend has a transcript for this one, so the rehydrate effect should read it.
         sessionOrigin: 'server' as const,
       };
@@ -126,6 +131,8 @@ export function adoptShared(remote: SharedSessionSummary[]): void {
       title: summary.title?.trim() || 'Shared conversation',
       createdAt: at,
       updatedAt: at,
+      lastActivityAt: at,
+      lastViewedAt: at,
       sessionOrigin: 'server',
       membership,
     });
@@ -247,10 +254,13 @@ function haystack(c: Conversation): string {
  */
 export function visibleConversationIds(state: ChatState, needle: string): string[] {
   // The store prepends on create but server-merged stubs were appended, so a conversation used
-  // ten minutes ago could sit below one from last month.
-  const sorted = [...state.order].sort(
-    (a, b) => (state.conversations[b]?.updatedAt ?? 0) - (state.conversations[a]?.updatedAt ?? 0),
-  );
+  // ten minutes ago could sit below one from last month. By the last time the person sent, not
+  // `updatedAt`, which moves on every token and would swap two streaming rows 60 times a second.
+  const at = (id: string): number => {
+    const c = state.conversations[id];
+    return c ? activityAt(c) : 0;
+  };
+  const sorted = [...state.order].sort((a, b) => at(b) - at(a));
   if (!needle) return sorted;
   return sorted.filter((id) => {
     const c = state.conversations[id];
@@ -273,6 +283,8 @@ async function deleteConversation(id: string, auth: AuthProvider): Promise<void>
       });
       // A member cannot delete a shared conversation (403): final, and the message says who can.
       const forbidden = err instanceof ApiError && err.kind === 'forbidden';
+      // The account's, not the conversation's: it may not be the one on screen, and a banner
+      // nobody can see would say nothing at all.
       useChatStore.getState().setBanner({
         kind: 'warn',
         text: forbidden

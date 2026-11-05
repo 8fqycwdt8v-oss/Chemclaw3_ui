@@ -720,7 +720,10 @@ export function ExhibitPaneColumn(props: PaneProps): React.JSX.Element {
       className="relative flex shrink-0 flex-col border-l border-border-subtle bg-surface-sunken"
     >
       <Resizer width={width} onResize={setWidth} controls={id} />
-      <PaneBody {...props} onClose={() => useExhibitPane.getState().close()} />
+      <PaneBody
+        {...props}
+        onClose={() => useExhibitPane.getState().close(useChatStore.getState().activeId)}
+      />
     </aside>
   );
 }

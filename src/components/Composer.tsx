@@ -20,7 +20,9 @@ import { useAuth } from '../auth/AuthContext.tsx';
 import { useApiQuery } from '../api/queryClient.ts';
 import { profilesQuery } from '../api/queries.ts';
 import { useChatStore } from '../state/chatStore.ts';
-import { sendMessage, stopStreaming, warmSession } from '../state/sendMessage.ts';
+import { sendMessage, stopTurn, warmSession } from '../state/sendMessage.ts';
+import { cancelHeldSend } from '../state/heldSends.ts';
+import { MAX_PARALLEL_TURNS, composerLockFor, runningTurnCount } from '../state/turns.ts';
 import {
   INSERT_STRUCTURE_EVENT,
   PREFILL_EVENT,
@@ -260,15 +262,17 @@ export function Composer({ conversationId }: { conversationId: string }): React.
    */
   useEffect(() => () => uploadAbort.current?.abort(), [conversationId]);
 
-  const composerLock = useChatStore((s) => s.composerLock);
-  // Scoped to this conversation, so another conversation's stream does not lock this composer.
-  const streaming = useChatStore((s) =>
-    s.streaming?.conversationId === conversationId ? s.streaming : null,
-  );
+  // Per conversation: another conversation's turn does not lock this composer. A spent budget does,
+  // for this conversation or (once the service says so, or a second one hits it) the account.
+  const composerLock = useChatStore((s) => composerLockFor(s, conversationId));
+  const streaming = useChatStore((s) => s.turns[conversationId] ?? null);
+  // A message turned away by the turn cap, waiting for a slot — see `heldSends.ts`.
+  const held = useChatStore((s) => s.heldSends[conversationId] ?? null);
+  const runningTurns = useChatStore(runningTurnCount);
   // Whether this conversation's message is still waiting in a shared line; the control then
   // withdraws rather than stops.
   const waitingInLine = useChatStore((s) => {
-    const live = s.streaming?.conversationId === conversationId ? s.streaming : null;
+    const live = s.turns[conversationId];
     if (!live) return false;
     const message = s.conversations[conversationId]?.messages.find((m) => m.id === live.messageId);
     return message?.role === 'assistant' && Boolean(message.queuePlace);
@@ -298,9 +302,9 @@ export function Composer({ conversationId }: { conversationId: string }): React.
   // Updated after commit, not during render (StrictMode renders twice).
   useEffect(() => {
     autoSendRef.current = (message: string) => {
+      const state = useChatStore.getState();
       const isBlocked =
-        useChatStore.getState().composerLock !== false ||
-        useChatStore.getState().streaming !== null;
+        composerLockFor(state, conversationId) !== false || state.heldSends[conversationId];
       if (isBlocked || message.length > config.maxMessageChars || !message.trim()) return;
       setDraft(conversationId, '');
       void sendMessage({ conversationId, text: message, dryRun, auth });
@@ -403,7 +407,7 @@ export function Composer({ conversationId }: { conversationId: string }): React.
   const maxChars = config.maxMessageChars;
   const tooLong = text.length > maxChars;
   const isStreaming = streaming !== null;
-  const blocked = composerLock !== false || isStreaming;
+  const blocked = composerLock !== false || isStreaming || held !== null;
   // Typing stays open while auth resolves — that is the point of painting the shell early, and
   // `warmSession` needs the keystrokes. Only the two things that need a token are held back.
   const canSend = ready && !blocked && !tooLong && text.trim().length > 0;
@@ -611,11 +615,21 @@ export function Composer({ conversationId }: { conversationId: string }): React.
         </p>
       )}
       <div className="mx-auto w-full max-w-prose">
-        {composerLock === 'turn_in_flight' && !isStreaming && (
-          <p role="status" className="mb-2 text-xs text-warn-ink">
-            A turn is already running for this conversation. Wait for it, or start a fresh session
-            from the banner above.
-          </p>
+        {held && (
+          <div role="status" className="mb-2 flex items-center gap-2 text-xs text-warn-ink">
+            <span className="min-w-0 truncate">
+              Waiting for a free slot — {runningTurns} of {MAX_PARALLEL_TURNS} answers are running.
+              Your message goes out when one finishes.
+            </span>
+            <Button
+              variant="outline"
+              size="xs"
+              className="shrink-0"
+              onClick={() => cancelHeldSend(conversationId)}
+            >
+              Cancel
+            </Button>
+          </div>
         )}
         {composerLock === 'budget_exhausted' && (
           <p role="alert" className="mb-2 text-xs text-danger-ink">
@@ -796,12 +810,12 @@ export function Composer({ conversationId }: { conversationId: string }): React.
 
           {isStreaming ? (
             waitingInLine ? (
-              <Button variant="outline" size="sm" onClick={stopStreaming}>
+              <Button variant="outline" size="sm" onClick={() => stopTurn(conversationId)}>
                 <Undo2 className="size-3.5" />
                 Withdraw
               </Button>
             ) : (
-              <Button variant="destructive" size="sm" onClick={stopStreaming}>
+              <Button variant="destructive" size="sm" onClick={() => stopTurn(conversationId)}>
                 <Square className="size-3.5 fill-current" />
                 Stop
               </Button>
@@ -854,6 +868,12 @@ export function Composer({ conversationId }: { conversationId: string }): React.
               Plan the turn without launching QM jobs or other expensive work.
             </span>
           </div>
+
+          {runningTurns >= 2 && (
+            <span className="text-2xs tabular-nums" role="status">
+              {runningTurns} of {MAX_PARALLEL_TURNS} answers running
+            </span>
+          )}
 
           <span id={hintId} className="text-2xs">
             {text.length > maxChars * 0.8 ? (

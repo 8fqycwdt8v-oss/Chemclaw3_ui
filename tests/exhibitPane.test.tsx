@@ -61,7 +61,7 @@ beforeEach(() => {
     sheetOpen: false,
     tab: 'artefacts',
     focus: {},
-    dismissedThisTurn: false,
+    dismissedThisTurn: {},
     widthPx: PANE_DEFAULT_PX,
     refs: {},
   });
@@ -127,7 +127,7 @@ describe('the auto-open rule', () => {
   });
 
   it('opens the column on an artefact the agent created during the turn', () => {
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(SID, created());
     const state = useExhibitPane.getState();
     expect(state.open).toBe(true);
@@ -137,14 +137,14 @@ describe('the auto-open rule', () => {
   });
 
   it('does not reopen it when the reader closed the pane during this turn', () => {
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(SID, created());
-    useExhibitPane.getState().close();
+    useExhibitPane.getState().close('c-on-screen');
     exhibitArrived(SID, created({ exhibit_id: 'xb-1111111111111111' }));
     expect(useExhibitPane.getState().open).toBe(false);
 
     // The next question re-arms it.
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(SID, created({ exhibit_id: 'xb-2222222222222222' }));
     expect(useExhibitPane.getState().open).toBe(true);
     expect(useExhibitPane.getState().focus[SID]?.exhibitId).toBe('xb-2222222222222222');
@@ -154,14 +154,14 @@ describe('the auto-open rule', () => {
     // Review finding: a turn the reader switched away from opened the column over a different
     // conversation. Off screen, the artefact is only put in front for when they come back.
     const OTHER = 'b'.repeat(32);
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(OTHER, created());
     expect(useExhibitPane.getState().open).toBe(false);
     expect(useExhibitPane.getState().focus[OTHER]).toEqual({ exhibitId: XID, revision: 0 });
   });
 
   it('never opens on a revision, nor on a push from somebody else', () => {
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(SID, created({ op: 'revised', revision: 2 }));
     exhibitPushed(SID);
     expect(useExhibitPane.getState().open).toBe(false);
@@ -268,7 +268,7 @@ describe('the right column', () => {
     await waitFor(() =>
       expect(screen.queryByRole('complementary', { name: 'Artefacts' })).toBeNull(),
     );
-    expect(useExhibitPane.getState().dismissedThisTurn).toBe(true);
+    expect(useExhibitPane.getState().dismissedThisTurn).toEqual({ 'c-exhibits': true });
   });
 
   it('does not carry a picked revision to the next conversation’s artefact', async () => {

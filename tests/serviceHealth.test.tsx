@@ -73,7 +73,7 @@ beforeEach(() => {
   cleanup();
   probes = [];
   vi.useFakeTimers();
-  useChatStore.setState({ banner: null, activeId: null, conversations: {}, order: [] });
+  useChatStore.setState({ accountBanner: null, activeId: null, conversations: {}, order: [] });
 });
 
 afterEach(() => {

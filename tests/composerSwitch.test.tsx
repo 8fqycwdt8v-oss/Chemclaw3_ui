@@ -89,9 +89,12 @@ beforeEach(() => {
     activeId: A,
     drafts: {},
     sessionProfiles: {},
-    composerLock: false,
-    banner: null,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
   });
 });
 
@@ -181,5 +184,62 @@ describe('an upload the reader has walked away from', () => {
     unmount();
 
     expect(captured.signal?.aborted).toBe(true);
+  });
+});
+
+describe('parallel turns', () => {
+  const turn = (conversationId: string) => ({
+    conversationId,
+    messageId: `m-${conversationId}`,
+    abort: new AbortController(),
+    stop: () => undefined,
+    abandon: () => undefined,
+    startedAt: 0,
+  });
+
+  it('locks only the conversation whose own turn is running', () => {
+    useChatStore.setState({ turns: { [A]: turn(A) } });
+
+    const { rerender } = render(<Composer conversationId={A} />);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+
+    rerender(<Composer conversationId={B} />);
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+  });
+
+  it('says how many answers are running once there are two', () => {
+    useChatStore.setState({ turns: { [A]: turn(A) } });
+    const { rerender } = render(<Composer conversationId={B} />);
+    expect(screen.queryByText(/answers running/)).toBeNull();
+
+    useChatStore.setState({ turns: { [A]: turn(A), [B]: turn(B) } });
+    rerender(<Composer conversationId={B} />);
+    expect(screen.getByText('2 of 4 answers running')).toBeTruthy();
+  });
+
+  it('shows a held message and lets it be cancelled back into the box', () => {
+    useChatStore.setState({
+      heldSends: { [A]: { text: 'the held words', since: 1, retryAt: null, attempts: 0 } },
+    });
+    render(<Composer conversationId={A} />);
+
+    expect(screen.getByText(/Waiting for a free slot/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send' })?.hasAttribute('disabled')).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(useChatStore.getState().heldSends).toEqual({});
+    expect(useChatStore.getState().drafts[A]).toBe('the held words');
+    expect(screen.queryByText(/Waiting for a free slot/)).toBeNull();
+  });
+
+  it('locks a budget-exhausted conversation without touching the other', () => {
+    useChatStore.getState().lockBudget(A, 'session');
+    const { rerender } = render(<Composer conversationId={A} />);
+    expect(screen.getByRole('alert').textContent).toContain('budget');
+
+    rerender(<Composer conversationId={B} />);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

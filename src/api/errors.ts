@@ -73,6 +73,12 @@ export type ApiErrorKind =
    */
   | 'rate_limited'
   /**
+   * 429 `too many concurrent turns for this user`: the per-user cap on running turns, counting
+   * queued messages and detached turns. Carries a `Retry-After`, but is a different thing from the
+   * rate limiter: the message is held and sent when a slot frees, not shown as a failure.
+   */
+  | 'actor_turn_cap'
+  /**
    * Admission control shed the turn (a 503 before the stream, or an in-stream `at_capacity`).
    * Retryable.
    */
@@ -197,6 +203,9 @@ export function retryAfterSeconds(header: string | null | undefined): number | n
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
+/** The per-user turn cap's `detail` (`troubleshooting.md`: "too many concurrent turns for this user"). */
+const ACTOR_TURN_CAP = /too many concurrent turns/i;
+
 /**
  * Map an HTTP failure to a typed error. A 429 with `Retry-After` is the refilling rate limiter;
  * without one it is a spent budget. `correlationId` is carried on every branch so every banner has
@@ -286,6 +295,16 @@ export function errorFromStatus(
         options,
       );
     case 429: {
+      // Before the `Retry-After` branch: the cap sends one too. Matched by its sentence, since the
+      // service gives it no code.
+      if (ACTOR_TURN_CAP.test(detail ?? '')) {
+        return new ApiError(
+          'actor_turn_cap',
+          'Too many of your answers are running at once.',
+          429,
+          { ...options, retryAfterSeconds: retryAfterSeconds(retryAfter) ?? 0 },
+        );
+      }
       // The header's presence picks the kind; parsing only supplies the number. An unreadable value
       // is still a rate limit, shown without a countdown.
       if (retryAfter?.trim()) {

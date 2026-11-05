@@ -27,7 +27,8 @@ import { renderHook } from '@testing-library/react';
 import { useShallow } from 'zustand/react/shallow';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { visibleConversationIds } from '../src/components/Sidebar.tsx';
-import { watchedSessionKey } from '../src/hooks/useJobStreams.ts';
+import { eventStreamBudget, watchedSessionKey } from '../src/hooks/useJobStreams.ts';
+import { composerLockFor, interruptedKey, runningTurnCount } from '../src/state/turns.ts';
 import { jobFeedTitles } from '../src/components/JobFeed.tsx';
 
 const reset = (): void => {
@@ -35,10 +36,13 @@ const reset = (): void => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 };
 
@@ -137,5 +141,39 @@ describe('a token flush', () => {
     // about, and counting that would make the assertion depend on how the warning is worded.
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*/g, '');
     expect(code.match(/s\.conversations/g) ?? []).toHaveLength(1);
+  });
+
+  it('does not change the turn, lock, resume or stream-budget projections', () => {
+    // The per-conversation replacements for the old global `streaming` / `composerLock`. Each is
+    // read by a component that must not render per token (`Composer`, `AppShell`'s hooks), and
+    // each returns a primitive, so equality here is what makes zustand skip the render.
+    const { cid, mid } = seed();
+    const read = () => [
+      runningTurnCount(useChatStore.getState()),
+      composerLockFor(useChatStore.getState(), cid),
+      interruptedKey(useChatStore.getState(), cid),
+      eventStreamBudget(useChatStore.getState()),
+      watchedSessionKey(useChatStore.getState()),
+    ];
+    const before = read();
+
+    useChatStore.getState().appendTokens(cid, mid, 'tokens');
+    useChatStore.getState().appendTokens(cid, mid, 'more tokens');
+
+    expect(read()).toEqual(before);
+    expect(typeof before[0]).toBe('number');
+    expect(typeof before[2]).toBe('string');
+  });
+
+  it('keeps the sidebar order while two answers stream into different conversations', () => {
+    const first = seed(1);
+    const second = seed(1);
+    const before = visibleConversationIds(useChatStore.getState(), '');
+
+    for (let i = 0; i < 10; i += 1) {
+      const target = i % 2 === 0 ? first : second;
+      useChatStore.getState().appendTokens(target.cid, target.mid, 'flush');
+      expect(visibleConversationIds(useChatStore.getState(), '')).toEqual(before);
+    }
   });
 });

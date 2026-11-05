@@ -17,6 +17,7 @@ import { exhibitPushed } from '../state/exhibitEvents.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import type { AuthProvider } from '../auth/types.ts';
 import { useChatStore } from '../state/chatStore.ts';
+import { MAX_PARALLEL_TURNS, activityAt, interruptedKey } from '../state/turns.ts';
 import type { ChatState } from '../state/chatStore.ts';
 import { logger } from '../lib/logger.ts';
 import { readEventStream } from '../lib/sse.ts';
@@ -32,6 +33,27 @@ import { CSRF_HEADER, CSRF_VALUE } from '../../shared/auth.ts';
  * a tab that briefly believes it leads or a browser without `BroadcastChannel`.
  */
 const MAX_JOB_STREAMS = 3;
+
+/**
+ * The service's per-user cap on open event and watch streams (`service_max_event_streams_per_user`).
+ * A reattach to a running turn (`GET /turn/stream`) takes one of these slots, so after a reload the
+ * job streams make room for the turns about to be followed rather than racing them for the cap.
+ */
+const SERVICE_STREAM_CAP = 5;
+
+/**
+ * How many job streams the account may hold: the usual few, fewer while turns are being followed,
+ * one when this tab has been told it is over its share. A primitive, so subscribing to it costs
+ * nothing per token.
+ */
+export function eventStreamBudget(s: ChatState): number {
+  if (s.jobStreamsThrottled) return 1;
+  const watching = Object.values(s.turns).filter((turn) => turn.watching).length;
+  const key = interruptedKey(s);
+  const pending = key ? key.split(',').length : 0;
+  const reserved = Math.min(MAX_PARALLEL_TURNS, Math.max(watching, pending));
+  return Math.max(1, Math.min(MAX_JOB_STREAMS, SERVICE_STREAM_CAP - reserved));
+}
 
 /**
  * Consecutive failed connects before the stream is reported as failing (about 30 s of backoff), so
@@ -82,7 +104,7 @@ function useBackgrounded(): boolean {
 export function watchedSessionKey(s: ChatState, backgrounded = false): string {
   // `jobStreamsThrottled` (irreversible, this tab over its share) or `backgrounded` (reversible)
   // each cut to one stream. `backgrounded` defaults to false.
-  const budget = s.jobStreamsThrottled || backgrounded ? 1 : MAX_JOB_STREAMS;
+  const budget = backgrounded ? 1 : eventStreamBudget(s);
   const activeId = s.activeId;
   const candidates = Object.values(s.conversations)
     .filter((c) => c.sessionId)
@@ -92,7 +114,7 @@ export function watchedSessionKey(s: ChatState, backgrounded = false): string {
     .sort((a, b) => {
       if (a.id === activeId) return -1; // the active conversation is always watched
       if (b.id === activeId) return 1;
-      return b.updatedAt - a.updatedAt;
+      return activityAt(b) - activityAt(a);
     })
     .slice(0, budget)
     .map((c) => c.sessionId as string);
@@ -156,7 +178,7 @@ export function useJobStreams(): void {
    * How many streams the account may hold. A hidden tab trims what it asks for, not what the
    * account holds; only `jobStreamsThrottled` cuts the budget.
    */
-  const budget = useChatStore((s) => (s.jobStreamsThrottled ? 1 : MAX_JOB_STREAMS));
+  const budget = useChatStore(eventStreamBudget);
 
   /**
    * This tab's election membership for the life of the hook (mounted once by `AppShell`). A ref,

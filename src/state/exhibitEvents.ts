@@ -29,10 +29,13 @@ function refetch(sessionId: string): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: keys.exhibits(sessionId) });
 }
 
-/** Whether `sessionId` is the session of the conversation on screen (`activeId` follows the URL). */
-function onScreen(sessionId: string): boolean {
+/**
+ * The conversation on screen when `sessionId` is its session (`activeId` follows the URL), else
+ * `null`.
+ */
+function onScreen(sessionId: string): string | null {
   const { activeId, conversations } = useChatStore.getState();
-  return activeId !== null && conversations[activeId]?.sessionId === sessionId;
+  return activeId !== null && conversations[activeId]?.sessionId === sessionId ? activeId : null;
 }
 
 export function exhibitArrived(sessionId: string, event: ExhibitEvent): void {
@@ -46,7 +49,8 @@ export function exhibitArrived(sessionId: string, event: ExhibitEvent): void {
   // and opening the column then would put the *other* conversation's artefact rule into this one's
   // screen — the pane shows this session's list, so it would open on something unrelated to the
   // artefact that caused it. Off screen, the new artefact is put in front for when they come back.
-  if (onScreen(sessionId)) useExhibitPane.getState().autoOpen(sessionId, event.exhibit_id);
+  const screen = onScreen(sessionId);
+  if (screen) useExhibitPane.getState().autoOpen(sessionId, event.exhibit_id, screen);
   else useExhibitPane.getState().focusOnly(sessionId, event.exhibit_id);
 }
 
@@ -60,7 +64,8 @@ export function exhibitPushed(sessionId: string): void {
  */
 export function draftArrived(sessionId: string, event: ExhibitDraftEvent): void {
   const began = applyDraft(sessionId, event);
-  if (began && onScreen(sessionId)) useExhibitPane.getState().openForDraft();
+  const screen = onScreen(sessionId);
+  if (began && screen) useExhibitPane.getState().openForDraft(screen);
 }
 
 /** The two tools whose calls stream drafts, and the draft op each one's call is. */

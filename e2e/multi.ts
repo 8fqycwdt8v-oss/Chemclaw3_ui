@@ -5,7 +5,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { APIRequestContext, Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { ScriptBody } from './fixture-multi.ts';
 
 /** `playwright.config.ts`'s `FIXTURE_PORT`. */
@@ -35,7 +35,7 @@ export interface FixtureState {
     group: string | null;
     used: number;
     running: boolean;
-    stops: { immediate: number; deferred: number };
+    stops: { immediate: number; deferred: number; reattached: number };
     transcript: number;
   }[];
   groups: { name: string; limit: number; active: string[] }[];
@@ -99,4 +99,26 @@ export async function seedConversations(
     },
     [STORAGE_KEY, JSON.stringify(state)],
   );
+}
+
+/**
+ * Open a conversation from the sidebar, the way a person does, so no page load interrupts the turns
+ * running in the others. Below `lg` the list lives in a drawer.
+ */
+export async function openConversation(
+  page: Page,
+  isMobile: boolean,
+  title: string,
+): Promise<void> {
+  if (isMobile) await page.getByRole('button', { name: 'Conversations' }).click();
+  const row = page.getByRole('button', { name: new RegExp(`^${title}`) }).first();
+  await row.click();
+  // Typing before the route has settled would put the words in the conversation just left.
+  await expect(row).toHaveAttribute('aria-current', 'page');
+}
+
+/** Type a question into the open conversation and press Send. */
+export async function ask(page: Page, text: string): Promise<void> {
+  await page.getByPlaceholder(/Ask about a reaction/).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
 }

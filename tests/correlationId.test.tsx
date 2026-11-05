@@ -13,6 +13,7 @@
  * app's to quote.
  */
 
+import { anyBanner } from './turnProbes.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { streamTurn } from '../src/api/streamTurn.ts';
@@ -166,7 +167,7 @@ describe('a turn', () => {
     const cid = useChatStore.getState().createConversation();
     await sendMessage({ conversationId: cid, text: 'pKa?', auth: devAuth });
 
-    expect(useChatStore.getState().banner?.text).toContain('(reference corr-503)');
+    expect(anyBanner()?.text).toContain('(reference corr-503)');
   });
 
   it('records it on a turn that SUCCEEDED — the case that had no reference at all', async () => {

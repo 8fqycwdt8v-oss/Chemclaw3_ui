@@ -84,7 +84,7 @@ beforeEach(() => {
   resetHandles();
   resetSketcherStub();
   useEntityStore.getState().clear();
-  useChatStore.setState({ composerLock: false, streaming: null, drafts: {} });
+  useChatStore.setState({ turns: {}, drafts: {} });
 });
 
 afterEach(cleanup);

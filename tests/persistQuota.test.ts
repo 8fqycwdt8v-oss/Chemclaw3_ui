@@ -14,6 +14,7 @@
  * that makes it fail is bounded.
  */
 
+import { anyBanner, anyLock } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushChatPersistence, useChatStore } from '../src/state/chatStore.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
@@ -39,10 +40,13 @@ const reset = (): void => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 };
 
@@ -103,8 +107,8 @@ describe('a localStorage write that cannot succeed', () => {
     const conversation = store.getState().conversations[cid];
     // The user's question, and the answer that came back for it.
     expect(conversation?.messages).toHaveLength(2);
-    expect(store.getState().composerLock).toBe(false);
-    expect(store.getState().banner).toBeNull();
+    expect(anyLock()).toBe(false);
+    expect(anyBanner()).toBeNull();
   });
 });
 

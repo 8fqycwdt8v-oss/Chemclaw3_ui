@@ -1,3 +1,4 @@
+import { anyLock, anyTurn } from './turnProbes.ts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { newConversation, useChatStore } from '../src/state/chatStore.ts';
 import type { AssistantMessage } from '../src/state/types.ts';
@@ -8,10 +9,13 @@ const reset = (): void => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 };
 
@@ -168,9 +172,12 @@ describe('removing conversations does not strand live state', () => {
       order: ['a', 'b'],
       activeId: 'a',
       drafts: { a: 'half-written question', b: 'other draft' },
-      composerLock: false,
-      banner: null,
-      streaming: null,
+      turns: {},
+      budgetLocked: {},
+      accountLock: false,
+      heldSends: {},
+      banners: {},
+      accountBanner: null,
       ...over,
     });
   };
@@ -228,42 +235,42 @@ describe('removing conversations does not strand live state', () => {
     // `stop: () => abort.abort()`, so `expect(abort.signal.aborted).toBe(true)` passed identically
     // whichever the store called, and the store called the wrong one.
     const { slot, stopped, abort } = turnSlot('a');
-    seed({ composerLock: 'turn_in_flight', streaming: slot });
+    seed({ turns: { [slot.conversationId]: { ...slot, startedAt: 0 } } });
 
     useChatStore.getState().deleteConversation('a');
 
     expect(stopped()).toBe(true);
     // Without this the composer stays locked forever: the turn it waits on can no longer report.
     expect(abort.signal.aborted).toBe(true);
-    expect(useChatStore.getState().streaming).toBeNull();
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyTurn()).toBeNull();
+    expect(anyLock()).toBe(false);
     expect(useChatStore.getState().activeId).toBe('b');
   });
 
   it('leaves a turn belonging to another conversation alone', () => {
     const { slot, stopped, abort } = turnSlot('a');
-    seed({ composerLock: 'turn_in_flight', streaming: slot });
+    seed({ turns: { [slot.conversationId]: { ...slot, startedAt: 0 } } });
 
     useChatStore.getState().deleteConversation('b');
 
     expect(stopped()).toBe(false);
     expect(abort.signal.aborted).toBe(false);
-    expect(useChatStore.getState().streaming).not.toBeNull();
-    expect(useChatStore.getState().composerLock).toBe('turn_in_flight');
+    expect(anyTurn()).not.toBeNull();
+    expect(anyLock()).toBe('turn_in_flight');
   });
 
   it('clearAll leaves nothing behind — the server-side turn included', () => {
     // Same argument as the delete above, with more force: "Reset app" is what a chemist reaches
     // for when a turn is wedged, which is exactly when leaving it running is worst.
     const { slot, stopped, abort } = turnSlot('a');
-    seed({ composerLock: 'turn_in_flight', streaming: slot });
+    seed({ turns: { [slot.conversationId]: { ...slot, startedAt: 0 } } });
 
     useChatStore.getState().clearAll();
 
     expect(stopped()).toBe(true);
     expect(abort.signal.aborted).toBe(true);
     expect(useChatStore.getState().drafts).toEqual({});
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyLock()).toBe(false);
     expect(Object.keys(useChatStore.getState().conversations)).toHaveLength(1);
   });
 

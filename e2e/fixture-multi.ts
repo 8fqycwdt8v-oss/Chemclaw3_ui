@@ -74,7 +74,7 @@ interface Script {
   used: number;
   transcript: TranscriptMessage[];
   run: Run | null;
-  stops: { immediate: number; deferred: number };
+  stops: { immediate: number; deferred: number; reattached: number };
   deferredStop: ReturnType<typeof setTimeout> | null;
 }
 
@@ -85,7 +85,7 @@ interface LaunchedJob {
 }
 
 /** How long an `unload` stop waits for a reattach before it takes effect. */
-const DEFERRED_STOP_MS = 2_500;
+const DEFERRED_STOP_MS = 20_000;
 
 const scripts = new Map<string, Script>();
 const groups = new Map<string, { limit: number; active: Set<string> }>();
@@ -287,7 +287,7 @@ function register(body: ScriptBody): Script {
     used: 0,
     transcript: existing?.transcript ?? [],
     run: existing?.run ?? null,
-    stops: existing?.stops ?? { immediate: 0, deferred: 0 },
+    stops: existing?.stops ?? { immediate: 0, deferred: 0, reattached: 0 },
     deferredStop: existing?.deferredStop ?? null,
   };
   scripts.set(body.sessionId, script);
@@ -415,6 +415,7 @@ function reattach(res: ServerResponse, script: Script): void {
     return json(res, 404, { detail: 'no turn is running for this session' });
   }
   // A page that came back for its turn cancels the stop its unload deferred.
+  script.stops.reattached += 1;
   if (script.deferredStop) {
     clearTimeout(script.deferredStop);
     script.deferredStop = null;

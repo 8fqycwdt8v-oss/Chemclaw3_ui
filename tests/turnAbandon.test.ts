@@ -20,6 +20,7 @@
  *   3. the request is `keepalive`, or the navigation that triggered it kills it on the way out.
  */
 
+import { anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { sendMessage } from '../src/state/sendMessage.ts';
@@ -93,8 +94,8 @@ function startAnUnfinishedTurn(): void {
 async function turnIsRunning(): Promise<void> {
   await vi.waitFor(() => {
     const state = useChatStore.getState();
-    expect(state.streaming).not.toBeNull();
-    expect(state.conversations[state.streaming?.conversationId ?? '']?.sessionId).toBe(SESSION);
+    expect(anyTurn()).not.toBeNull();
+    expect(state.conversations[anyTurn()?.conversationId ?? '']?.sessionId).toBe(SESSION);
   });
 }
 
@@ -111,15 +112,18 @@ beforeEach(() => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 
 afterEach(() => {
-  useChatStore.getState().streaming?.abort.abort();
+  for (const turn of Object.values(useChatStore.getState().turns)) turn.abort.abort();
   restore?.();
   restore = null;
   vi.useRealTimers();
@@ -180,5 +184,63 @@ describe('a tab that goes away mid-turn', () => {
     // `persisted: true` means this document, this store and this in-flight `fetch` are frozen and
     // may all be restored — the reader pressed Back, and is about to press Forward.
     expect(stops).toEqual([]);
+  }, 20_000);
+
+  it('cancels every running turn, not only the one on screen', async () => {
+    // One session per conversation, and a stop request per session: the unload handler walks all
+    // of `turns`. A single global slot cancelled whichever turn started last and left the rest
+    // running for nobody.
+    const stopped: string[] = [];
+    let minted = 0;
+    const stub = stubFetch((url, init) => {
+      if (url.endsWith('/sessions') && init?.method === 'POST') {
+        minted += 1;
+        return new Response(JSON.stringify({ session_id: String(minted).repeat(32) }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const [path = ''] = url.split('?');
+      if (path.endsWith('/turn/stop')) {
+        stopped.push(/sessions\/([0-9a-f]{32})/.exec(path)?.[1] ?? '');
+        return new Response(JSON.stringify({ stopped: true }), { status: 200 });
+      }
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode(sseFrames([{ type: 'token', text: 'thinking' }])),
+            );
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      );
+    });
+    restore = stub.restore;
+
+    const a = useChatStore.getState().createConversation();
+    const b = useChatStore.getState().createConversation();
+    void sendMessage({ conversationId: a, text: 'one', auth: bffAuth });
+    void sendMessage({ conversationId: b, text: 'two', auth: bffAuth });
+    await vi.waitFor(() => {
+      const { conversations } = useChatStore.getState();
+      expect(conversations[a]?.sessionId).toBeTruthy();
+      expect(conversations[b]?.sessionId).toBeTruthy();
+    });
+    // Both turns have their stream open and have had a token, so there is something to cancel.
+    await vi.waitFor(() => {
+      for (const id of [a, b]) {
+        const last = useChatStore.getState().conversations[id]?.messages.at(-1);
+        expect(last?.role === 'assistant' && last.streamedText.length > 0).toBe(true);
+      }
+    });
+
+    pagehide(false);
+
+    const { conversations } = useChatStore.getState();
+    await vi.waitFor(() => expect(stopped).toHaveLength(2));
+    expect(new Set(stopped)).toEqual(
+      new Set([conversations[a]?.sessionId, conversations[b]?.sessionId]),
+    );
   }, 20_000);
 });

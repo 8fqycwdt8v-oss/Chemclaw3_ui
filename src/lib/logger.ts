@@ -103,15 +103,20 @@ let queue: LogEntry[] = [];
 
 let sink: ((entries: LogEntry[]) => void) | null = null;
 
-function emit(entryLevel: EmitLevel, message: string, ctx?: Record<string, unknown>): void {
+function emit(
+  entryLevel: EmitLevel,
+  message: string,
+  ctx?: Record<string, unknown>,
+  ids: { correlationId: string; sessionId: string } = context,
+): void {
   if (RANK[entryLevel] > RANK[level]) return;
 
   const entry: LogEntry = {
     ts: new Date().toISOString(),
     level: entryLevel,
     message,
-    correlationId: context.correlationId,
-    sessionId: context.sessionId,
+    correlationId: ids.correlationId,
+    sessionId: ids.sessionId,
     ...(ctx && Object.keys(ctx).length > 0 ? { context: ctx } : {}),
   };
 
@@ -134,11 +139,30 @@ export const logger = {
   info: (message: string, ctx?: Record<string, unknown>): void => emit('info', message, ctx),
   debug: (message: string, ctx?: Record<string, unknown>): void => emit('debug', message, ctx),
 
+  /**
+   * A logger whose entries carry the ids `ids()` returns at the moment of each call, not the
+   * module's current context. With several turns running at once the context belongs to whichever
+   * wrote it last, so each turn logs through its own.
+   */
+  scoped(ids: () => { correlationId: string; sessionId: string }) {
+    return {
+      error: (message: string, ctx?: Record<string, unknown>): void =>
+        emit('error', message, ctx, ids()),
+      warn: (message: string, ctx?: Record<string, unknown>): void =>
+        emit('warn', message, ctx, ids()),
+      info: (message: string, ctx?: Record<string, unknown>): void =>
+        emit('info', message, ctx, ids()),
+      debug: (message: string, ctx?: Record<string, unknown>): void =>
+        emit('debug', message, ctx, ids()),
+    };
+  },
+
   /** The level actually in force, after the per-session override. */
   level: (): LogLevel => level,
 
   /**
-   * Stamp subsequent entries with the current turn and session, which most call sites cannot know.
+   * Stamp unscoped entries with the conversation on screen's latest turn and session; what the
+   * crash screen and the diagnostics header read. A turn's own entries use `scoped`.
    */
   setContext(next: Partial<{ correlationId: string; sessionId: string }>): void {
     context = { ...context, ...next };

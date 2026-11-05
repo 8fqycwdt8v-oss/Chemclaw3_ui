@@ -53,9 +53,12 @@ beforeEach(() => {
     activeId: A,
     drafts: {},
     sessionProfiles: {},
-    composerLock: false,
-    banner: null,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
   });
 });
 

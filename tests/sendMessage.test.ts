@@ -1,3 +1,4 @@
+import { anyBanner, anyLock, anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { sendMessage } from '../src/state/sendMessage.ts';
@@ -61,10 +62,13 @@ beforeEach(() => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -101,8 +105,8 @@ describe('sendMessage', () => {
     const conversation = useChatStore.getState().conversations[cid];
     expect(conversation?.sessionId).toBe('a'.repeat(32));
     expect(conversation?.messages).toHaveLength(2);
-    expect(useChatStore.getState().composerLock).toBe(false);
-    expect(useChatStore.getState().streaming).toBeNull();
+    expect(anyLock()).toBe(false);
+    expect(anyTurn()).toBeNull();
   });
 
   it('recreates the session and replays exactly once on a 404', async () => {
@@ -155,8 +159,8 @@ describe('sendMessage', () => {
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
     expect(turnAttempts).toBe(2); // original + one replay, then stop
-    expect(useChatStore.getState().banner?.kind).toBe('error');
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyBanner()?.kind).toBe('error');
+    expect(anyLock()).toBe(false);
   });
 
   it('locks the composer permanently on a 429 budget refusal', async () => {
@@ -175,7 +179,7 @@ describe('sendMessage', () => {
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
     // The budget does not replenish on retry, so this is terminal rather than retryable.
-    expect(useChatStore.getState().composerLock).toBe('budget_exhausted');
+    expect(anyLock()).toBe('budget_exhausted');
   });
 
   it('offers a session reset when the backend reports a turn already running', async () => {
@@ -193,7 +197,7 @@ describe('sendMessage', () => {
     const cid = useChatStore.getState().createConversation();
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
-    expect(useChatStore.getState().banner?.action).toBe('reset');
+    expect(anyBanner()?.action).toBe('reset');
   });
 
   /**
@@ -230,11 +234,10 @@ describe('sendMessage', () => {
     const cid = useChatStore.getState().createConversation();
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
-    const state = useChatStore.getState();
-    expect(state.banner?.kind).toBe('warn');
-    expect(state.banner?.action).toBeUndefined();
-    expect(state.banner?.text).toMatch(banner);
-    expect(state.composerLock).toBe(false);
+    expect(anyBanner()?.kind).toBe('warn');
+    expect(anyBanner()?.action).toBeUndefined();
+    expect(anyBanner()?.text).toMatch(banner);
+    expect(anyLock()).toBe(false);
   });
 
   /**
@@ -286,9 +289,9 @@ describe('sendMessage', () => {
       expect(conversation?.messages).toHaveLength(2);
       expect(conversation?.messages[1]).toMatchObject({ role: 'assistant', status: 'done' });
       // Nothing to click, because nothing went wrong from the chemist's side.
-      expect(useChatStore.getState().banner).toBeNull();
-      expect(useChatStore.getState().composerLock).toBe(false);
-      expect(useChatStore.getState().streaming).toBeNull();
+      expect(anyBanner()).toBeNull();
+      expect(anyLock()).toBe(false);
+      expect(anyTurn()).toBeNull();
       // The session handle is untouched: a 401 says who you are, not which session this is.
       expect(conversation?.contextLost).toBeFalsy();
     });
@@ -305,8 +308,8 @@ describe('sendMessage', () => {
 
       expect(state.turns).toBe(2);
       expect(auth.asked).toBe(1);
-      expect(useChatStore.getState().banner?.action).toBe('reauth');
-      expect(useChatStore.getState().composerLock).toBe(false);
+      expect(anyBanner()?.action).toBe('reauth');
+      expect(anyLock()).toBe(false);
     });
 
     it('does not replay when recovery needs an interactive redirect', async () => {
@@ -320,7 +323,7 @@ describe('sendMessage', () => {
 
       expect(state.turns).toBe(1);
       expect(auth.asked).toBe(1);
-      expect(useChatStore.getState().banner?.action).toBe('reauth');
+      expect(anyBanner()?.action).toBe('reauth');
     });
   });
 
@@ -379,10 +382,10 @@ describe('sendMessage', () => {
         // A Stop raises no banner at all. A banner is therefore the whole visible difference
         // between "your network died" and "you cancelled this", and it is what a relabelling
         // mutation removes.
-        const banner = useChatStore.getState().banner;
+        const banner = anyBanner();
         expect(banner?.kind).toBe('error');
-        expect(useChatStore.getState().composerLock).toBe(false);
-        expect(useChatStore.getState().streaming).toBeNull();
+        expect(anyLock()).toBe(false);
+        expect(anyTurn()).toBeNull();
       } finally {
         vi.useRealTimers();
       }
@@ -401,7 +404,7 @@ describe('sendMessage', () => {
         return brokenSseResponse(
           sseFrames([{ type: 'token', text: 'The pKa of acetic acid is ' }]),
           new TypeError('network error'),
-          () => useChatStore.getState().streaming?.abort.abort(),
+          () => anyTurn()?.abort.abort(),
         );
       });
       restore = stub.restore;
@@ -411,7 +414,7 @@ describe('sendMessage', () => {
 
       const message = useChatStore.getState().conversations[cid]?.messages[1];
       expect(message).toMatchObject({ role: 'assistant', status: 'aborted' });
-      expect(useChatStore.getState().banner).toBeNull();
+      expect(anyBanner()).toBeNull();
     });
   });
 
@@ -477,8 +480,8 @@ describe('sendMessage', () => {
         await turn;
 
         expect(polls).toBe(0);
-        expect(useChatStore.getState().composerLock).toBe(false);
-        expect(useChatStore.getState().banner?.kind).toBe('error');
+        expect(anyLock()).toBe(false);
+        expect(anyBanner()?.kind).toBe('error');
       } finally {
         useChatStore.setState({ appendUserMessage });
         vi.useRealTimers();
@@ -669,11 +672,11 @@ describe('sendMessage', () => {
       expect(messagesPolled).toBe(false);
       const message = useChatStore.getState().conversations[cid]?.messages[1];
       expect(message && 'error' in message && message.error?.kind).toBe('token_unavailable');
-      const banner = useChatStore.getState().banner;
+      const banner = anyBanner();
       expect(banner?.kind).toBe('error');
       expect(banner?.text).not.toContain('Connection lost');
       expect(banner?.action).toBe('retry');
-      expect(useChatStore.getState().composerLock).toBe(false);
+      expect(anyLock()).toBe(false);
     });
 
     it('fails immediately when minting the very first session fails the same way', async () => {
@@ -688,8 +691,8 @@ describe('sendMessage', () => {
       expect(stub.calls).toHaveLength(0);
       const message = useChatStore.getState().conversations[cid]?.messages[1];
       expect(message && 'error' in message && message.error?.kind).toBe('token_unavailable');
-      expect(useChatStore.getState().banner?.action).toBe('retry');
-      expect(useChatStore.getState().composerLock).toBe(false);
+      expect(anyBanner()?.action).toBe('retry');
+      expect(anyLock()).toBe(false);
     });
   });
 
@@ -727,19 +730,26 @@ describe('sendMessage', () => {
       const message = useChatStore.getState().conversations[cid]?.messages[1];
       expect(message && 'error' in message && message.error?.kind).toBe('empty_answer');
 
-      const banner = useChatStore.getState().banner;
+      const banner = anyBanner();
       expect(banner?.kind).toBe('error');
       expect(banner?.text).not.toContain('Connection lost');
-      expect(useChatStore.getState().composerLock).toBe(false);
+      expect(anyLock()).toBe(false);
     });
   });
 
-  it('refuses to start a second turn while one is locked', async () => {
+  it('refuses to start a second turn in a conversation that is already running one', async () => {
     const stub = stubFetch(() => sseResponse(ANSWER));
     restore = stub.restore;
 
     const cid = useChatStore.getState().createConversation();
-    useChatStore.getState().setComposerLock('turn_in_flight');
+    useChatStore.getState().setTurn(cid, {
+      conversationId: cid,
+      messageId: 'm1',
+      abort: new AbortController(),
+      stop: () => undefined,
+      abandon: () => undefined,
+      startedAt: 0,
+    });
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
     expect(useChatStore.getState().conversations[cid]?.messages).toHaveLength(0);
@@ -770,8 +780,8 @@ async function until(ready: () => boolean, what: string, deadlineMs = 10_000): P
 }
 
 describe('detach and stop (D-2026-08-27-a-disconnect-is-a-detach-not-a-stop)', () => {
-  it('stopStreaming posts the explicit stop before aborting the stream', async () => {
-    const { stopStreaming } = await import('../src/state/sendMessage.ts');
+  it('stopTurn posts the explicit stop before aborting the stream', async () => {
+    const { stopTurn } = await import('../src/state/sendMessage.ts');
     let releaseStream: (() => void) | null = null;
     const hanging = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -813,7 +823,7 @@ describe('detach and stop (D-2026-08-27-a-disconnect-is-a-detach-not-a-stop)', (
       return message?.role === 'assistant' && message.streamedText.length > 0;
     };
     await until(firstToken, 'the first token of the streamed answer');
-    stopStreaming();
+    stopTurn(cid);
     await turn;
 
     expect(stub.calls.some((c) => c.url.endsWith('/turn/stop'))).toBe(true);
@@ -827,7 +837,7 @@ describe('detach and stop (D-2026-08-27-a-disconnect-is-a-detach-not-a-stop)', (
     // the answer was complete" while the turn kept running server-side — holding the session's
     // turn lock and spending budget — so their next message came back 409, which `sendMessage`
     // maps to a "reset" banner: an app bug to a chemist and nothing at all to an operator.
-    const { stopStreaming } = await import('../src/state/sendMessage.ts');
+    const { stopTurn } = await import('../src/state/sendMessage.ts');
     let releaseStream: (() => void) | null = null;
     const hanging = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -864,7 +874,7 @@ describe('detach and stop (D-2026-08-27-a-disconnect-is-a-detach-not-a-stop)', (
       return message?.role === 'assistant' && message.streamedText.length > 0;
     };
     await until(firstToken, 'the first token of the streamed answer');
-    stopStreaming();
+    stopTurn(cid);
     await turn;
 
     // The local stop still happened...
@@ -872,7 +882,7 @@ describe('detach and stop (D-2026-08-27-a-disconnect-is-a-detach-not-a-stop)', (
     expect(message?.role === 'assistant' && message.status).toBe('aborted');
     // ...and the reader is told the server did not confirm it, which is what makes the 409 their
     // next message may get an expected consequence rather than a mystery.
-    const banner = useChatStore.getState().banner;
+    const banner = anyBanner();
     expect(banner?.kind).toBe('warn');
     expect(banner?.text).toContain('did not confirm');
   }, 20_000);
@@ -921,7 +931,7 @@ describe('detach and stop (D-2026-08-27-a-disconnect-is-a-detach-not-a-stop)', (
 
     const message = useChatStore.getState().conversations[cid]?.messages.at(-1);
     expect(message?.role === 'assistant' && message.finalText).toBe('the recovered answer');
-    expect(useChatStore.getState().composerLock).toBe(false);
-    expect(useChatStore.getState().banner).toBeNull();
+    expect(anyLock()).toBe(false);
+    expect(anyBanner()).toBeNull();
   }, 20_000);
 });

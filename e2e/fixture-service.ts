@@ -26,6 +26,7 @@
 
 import { createServer, type ServerResponse } from 'node:http';
 import type { ChemclawEvent } from '../shared/events.ts';
+import { handleMulti } from './fixture-multi.ts';
 import type {
   CheckIn,
   Digest,
@@ -1727,7 +1728,10 @@ createServer(async (req, res) => {
   const path = url.pathname;
 
   if (path === '/healthz' || path === '/readyz') return json(res, 200, { ok: true });
-  if (path === '/sessions' && req.method === 'POST') return json(res, 200, { session_id: SID });
+  // Scripted sessions, per-session ids and the switchable stubs (`e2e/fixture-multi.ts`). First, so
+  // a session a spec scripted never reaches the canned turn below. Also answers `POST /sessions`,
+  // which now mints an id per call instead of handing every conversation the same one.
+  if (await handleMulti(req, res, url)) return;
   // A bare array, which is what `list_sessions` returns. This answered `{sessions: []}`, so
   // `remote.length` was undefined, `remote.filter` threw, and every browser test quietly ran the
   // sidebar's degraded branch — the fixture was exercising the error path by accident. Typing it

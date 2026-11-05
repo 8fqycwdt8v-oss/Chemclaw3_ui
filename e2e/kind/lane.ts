@@ -171,7 +171,15 @@ export const banner = (page: Page): Locator => page.getByRole('banner').getByRol
 
 /** Put a message in the composer and press Send. Does not wait for anything after that. */
 export async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
+  // In the few milliseconds after "New conversation" the app swaps the active conversation, and a
+  // draft filled into that window is dropped with the old one (measured: 14 of 40 fills lost when
+  // typed straight after the click, 0 of 50 once a single task had passed; a person cannot type
+  // that fast). So hold the text until it sticks, then press Send.
+  await expect(async () => {
+    await composer(page).fill(text);
+    await expect(composer(page)).toHaveValue(text, { timeout: 500 });
+    await expect(sendButton(page)).toBeEnabled({ timeout: 500 });
+  }).toPass({ timeout: 15_000 });
   await sendButton(page).click();
 }
 

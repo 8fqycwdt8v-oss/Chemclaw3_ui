@@ -17,7 +17,7 @@ import type { Banner, ChatMessage } from './types.ts';
 import { useChatStore } from './chatStore.ts';
 import { useEntityStore } from '../chem/entities.ts';
 import { announceStatus, describeAnswer } from './announce.ts';
-import { configureHeldSender, holdSend } from './heldSends.ts';
+import { configureHeldSender, holdSend, returnUnsent } from './heldSends.ts';
 import { MAX_PARALLEL_TURNS, runningTurnCount } from './turns.ts';
 import { logger } from '../lib/logger.ts';
 import { backoff } from '../lib/backoff.ts';
@@ -217,6 +217,8 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
 
   // One turn per conversation; a spent budget locks the conversation (or the account).
   if (store.turns[conversationId] || store.accountLock || store.budgetLocked[conversationId]) {
+    // A message released from the hold has left the held slot, so a refusal here would lose it.
+    if (opts.heldSince !== undefined) returnUnsent(opts);
     return;
   }
   // One message waits per conversation, and it is the one already held.
@@ -232,6 +234,11 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
   // Snapshot the newest held answer before this turn's writes, so detach recovery can tell this
   // turn's answer from one already there (`recoverDetachedAnswer`).
   const heldAnswer = newestHeldAnswer(store.conversations[conversationId]?.messages ?? []);
+  // The sort key and edit clock as they were, for putting back if the service turns this away.
+  const before = store.conversations[conversationId];
+  const beforeExchange = before
+    ? { updatedAt: before.updatedAt, lastActivityAt: before.lastActivityAt }
+    : undefined;
 
   const abort = new AbortController();
 
@@ -432,8 +439,21 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
 
   /** Whether this turn still owns its conversation's slot (a newer one may have replaced it). */
   const stillOurs = (): boolean => {
-    const turn = useChatStore.getState().turns[conversationId];
+    const state = useChatStore.getState();
+    // A deleted or reset conversation has nothing left to write to.
+    if (!state.conversations[conversationId]) return false;
+    const turn = state.turns[conversationId];
     return !turn || turn.messageId === messageId;
+  };
+
+  /**
+   * Mark this turn as holding one of the account's event-stream slots (a reattach to the running
+   * turn does), so `eventStreamBudget` leaves room for it.
+   */
+  const setFollowing = (following: boolean): void => {
+    const turn = useChatStore.getState().turns[conversationId];
+    if (!turn || turn.messageId !== messageId || Boolean(turn.watching) === following) return;
+    useChatStore.getState().setTurn(conversationId, { ...turn, watching: following });
   };
 
   /**
@@ -640,6 +660,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         if (err.kind === 'stream_lagged' && reattached < MAX_REATTACH) {
           reattached += 1;
           watching = true;
+          setFollowing(true);
           batcher?.flush();
           showBanner({
             kind: 'info',
@@ -697,6 +718,8 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         : new ApiError('stream', err instanceof Error ? err.message : 'The turn failed.');
 
     batcher?.flush();
+    // No stream is followed from here on; recovery only polls.
+    if (watching) setFollowing(false);
 
     // Check the signal too: a Stop racing the end of the stream is a stop, not a drop.
     if (apiError.kind === 'aborted' || abort.signal.aborted) {
@@ -717,7 +740,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     // The per-user cap turned this turn away before it began. Not a failure: the question comes out
     // of the transcript and waits for a free slot (`heldSends.ts`), keeping its place in line.
     if (apiError.kind === 'actor_turn_cap') {
-      useChatStore.getState().discardExchange(conversationId, messageId);
+      useChatStore.getState().discardExchange(conversationId, messageId, beforeExchange);
       holdSend(opts, apiError.retryAfterSeconds);
       announceProgress(conversationId, 'Waiting for a free slot.');
       log.info('turn.held_for_cap', { retryAfterSeconds: apiError.retryAfterSeconds });

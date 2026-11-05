@@ -3,7 +3,8 @@
  * refused: it can be cancelled, and goes out by itself when one of this browser's turns ends or, if
  * the cap is held by turns this browser does not know of, after the service's `Retry-After` and a
  * growing backoff. Oldest first, one per free slot. The store keeps what the screen shows; the
- * auth handle and attachments are not serialisable and live here with the timers.
+ * auth handle and attachments are not serialisable and live here with the timers. A held message
+ * is never dropped: whatever stops it from going out returns the words to the box.
  */
 
 import { backoffMs } from '../lib/backoff.ts';
@@ -21,6 +22,12 @@ export function configureHeldSender(sender: Sender): void {
   send = sender;
 }
 
+/**
+ * How many times the service may turn a held message away before the words go back to the box:
+ * with the backoff capped at 30 s this is a few minutes of trying.
+ */
+export const MAX_HELD_ATTEMPTS = 8;
+
 const options = new Map<string, SendOptions>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -37,6 +44,18 @@ function clearTimer(conversationId: string): void {
 export function holdSend(opts: SendOptions, retryAfterSeconds?: number): void {
   const { conversationId } = opts;
   const attempts = (opts.heldAttempts ?? 0) + (retryAfterSeconds === undefined ? 0 : 1);
+  if (attempts > MAX_HELD_ATTEMPTS) {
+    returnUnsent(opts);
+    useChatStore.getState().setHeldSend(conversationId, null);
+    useChatStore.getState().setBanner(
+      {
+        kind: 'warn',
+        text: 'Still no free slot after several tries. Your question is back in the box; send it again when an answer has finished.',
+      },
+      conversationId,
+    );
+    return;
+  }
   // The service's wait is a floor; the backoff grows on top of it for a cap that stays full.
   const retryAt =
     retryAfterSeconds === undefined
@@ -71,9 +90,24 @@ function arm(conversationId: string, delayMs: number): void {
 }
 
 /**
- * Give up on a held message: the words go back into the box (unless something newer is there) with
- * their attachments.
+ * Put a message's words back into the box (unless something newer is there) with their
+ * attachments. For a message that left the held slot and then could not go.
  */
+export function returnUnsent(
+  opts: Pick<SendOptions, 'conversationId' | 'text' | 'exhibitRefs'>,
+): void {
+  const { conversationId } = opts;
+  // A conversation that is gone has no box to return to.
+  if (!(conversationId in useChatStore.getState().conversations)) return;
+  if (!useChatStore.getState().drafts[conversationId]) {
+    useChatStore.getState().setDraft(conversationId, opts.text);
+  }
+  if (opts.exhibitRefs?.length) {
+    useExhibitPane.getState().restoreRefs(conversationId, opts.exhibitRefs);
+  }
+}
+
+/** Give up on a held message: the words go back into the box with their attachments. */
 export function cancelHeldSend(conversationId: string): void {
   const held = useChatStore.getState().heldSends[conversationId];
   const opts = options.get(conversationId);
@@ -81,12 +115,7 @@ export function cancelHeldSend(conversationId: string): void {
   clearTimer(conversationId);
   if (!held) return;
   useChatStore.getState().setHeldSend(conversationId, null);
-  if (!useChatStore.getState().drafts[conversationId]) {
-    useChatStore.getState().setDraft(conversationId, held.text);
-  }
-  if (opts?.exhibitRefs?.length) {
-    useExhibitPane.getState().restoreRefs(conversationId, opts.exhibitRefs);
-  }
+  returnUnsent({ conversationId, text: held.text, exhibitRefs: opts?.exhibitRefs });
 }
 
 /**
@@ -110,6 +139,13 @@ export function release(): void {
       useChatStore.getState().setHeldSend(conversationId, null);
       continue;
     }
+    const now = useChatStore.getState();
+    if (now.accountLock || now.budgetLocked[conversationId] || now.turns[conversationId]) {
+      // It can never go while this stands, and nothing else would hand the words back.
+      cancelHeldSend(conversationId);
+      now.setBanner({ kind: 'info', text: 'Your question is back in the box.' }, conversationId);
+      continue;
+    }
     options.delete(conversationId);
     clearTimer(conversationId);
     useChatStore.getState().setHeldSend(conversationId, null);
@@ -125,8 +161,19 @@ export function release(): void {
   }
 }
 
+/** Forget the options and timer of a message whose conversation was deleted or reset. */
+function sweep(heldSends: Record<string, unknown>): void {
+  for (const id of [...options.keys(), ...timers.keys()]) {
+    if (!(id in heldSends)) {
+      options.delete(id);
+      clearTimer(id);
+    }
+  }
+}
+
 // A turn ending frees a slot. Compared by count, since `turns` is a new object on every change.
 useChatStore.subscribe((state, previous) => {
+  if (state.heldSends !== previous.heldSends) sweep(state.heldSends);
   if (Object.keys(state.heldSends).length === 0) return;
   if (runningTurnCount(state) < runningTurnCount(previous)) release();
 });

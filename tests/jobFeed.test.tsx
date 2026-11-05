@@ -192,6 +192,7 @@ describe('JobFeed', () => {
           id: 'c-report',
           sessionId: SID,
           title: 'Process report',
+          messages: [],
         } as never,
       },
       activeId: 'c-report',

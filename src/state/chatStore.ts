@@ -22,6 +22,7 @@ import type {
   UserMessage,
 } from './types.ts';
 import { mergeTranscript } from './transcript.ts';
+import { useKnownJobs } from './knownJobs.ts';
 
 /**
  * One finished job, plus the session and timestamp the wire event does not carry (attached by the
@@ -1904,8 +1905,28 @@ export const useChatStore = create<ChatState>()(
             seen: false,
             dismissed: false,
           };
-          return { jobFeed: [item, ...s.jobFeed].slice(0, MAX_JOB_FEED) };
+          // The launch row is closed too, wherever the ending came from: a run that is over must
+          // not read as open once its card is dismissed or ages out. `updatedAt` stays put — this
+          // is bookkeeping, not content.
+          let settled = false;
+          const messages = conversation?.messages.map((m) => {
+            if (m.role !== 'assistant') return m;
+            const trace = settleJob(m.trace, event.job_id);
+            if (trace === m.trace) return m;
+            settled = true;
+            return { ...m, trace };
+          });
+          const conversations =
+            conversation && settled && messages
+              ? { ...s.conversations, [conversation.id]: { ...conversation, messages } }
+              : s.conversations;
+          return {
+            jobFeed: [item, ...s.jobFeed].slice(0, MAX_JOB_FEED),
+            conversations,
+          };
         });
+        // The run is over, so nothing should poll for it or count it as open.
+        useKnownJobs.getState().forget(event.job_id);
       },
 
       noteAwaiting(event) {

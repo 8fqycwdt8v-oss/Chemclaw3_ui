@@ -131,7 +131,8 @@ export function ExhibitPaneTrigger({
         variant="ghost"
         size="sm"
         aria-pressed={open}
-        aria-label={label}
+        // Ends in the visible count, as the name a speech-input user says must contain what is seen.
+        aria-label={`Artefacts: ${count}`}
         onClick={() => (open ? useExhibitPane.getState().close() : reveal())}
       >
         <Shapes aria-hidden />

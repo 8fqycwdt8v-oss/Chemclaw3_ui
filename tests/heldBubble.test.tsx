@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Composer } from '../src/components/Composer.tsx';
 import { MessageList } from '../src/components/MessageList.tsx';
-import { newConversation, useChatStore } from '../src/state/chatStore.ts';
+import { newConversation, persistedSlice, useChatStore } from '../src/state/chatStore.ts';
 import { setNavigator } from '../src/lib/navigateRef.ts';
 import type { LiveTurn } from '../src/state/types.ts';
 import { stubFetch } from './helpers.ts';
@@ -89,8 +89,7 @@ describe('a held message', () => {
   });
 
   it('comes back as the draft after a reload, never as a sent message', () => {
-    const persist = useChatStore.persist.getOptions().partialize;
-    const saved = persist?.(useChatStore.getState()) as {
+    const saved = persistedSlice(useChatStore.getState()) as {
       drafts: Record<string, string>;
       conversations: Record<string, { messages: { text?: string }[] }>;
     };
@@ -100,13 +99,13 @@ describe('a held message', () => {
 
   it('keeps what the person typed after sending, under the held words, rather than losing one', () => {
     useChatStore.setState({ drafts: { [ID]: 'a follow-up' } });
-    const saved = useChatStore.persist.getOptions().partialize?.(useChatStore.getState()) as {
+    const saved = persistedSlice(useChatStore.getState()) as {
       drafts: Record<string, string>;
     };
     expect(saved.drafts[ID]).toBe(`${WORDS}\n\na follow-up`);
     // The same words twice are not doubled.
     useChatStore.setState({ drafts: { [ID]: WORDS } });
-    const again = useChatStore.persist.getOptions().partialize?.(useChatStore.getState()) as {
+    const again = persistedSlice(useChatStore.getState()) as {
       drafts: Record<string, string>;
     };
     expect(again.drafts[ID]).toBe(WORDS);

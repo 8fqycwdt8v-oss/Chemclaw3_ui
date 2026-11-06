@@ -419,19 +419,83 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
   };
 }
 
+interface Memo {
+  conv: Conversation;
+  turn: LiveTurn | undefined;
+  held: HeldSend | undefined;
+  feed: readonly JobFeedItem[];
+  viewer: string | null;
+  jobs: unknown;
+  sessions: unknown;
+  requests: unknown;
+  status: ConversationStatus;
+}
+
+const memos = new Map<string, Memo>();
+
+/** How many statuses `statusOf` has worked out rather than remembered, for tests of that. */
+let computations = 0;
+export const statusComputations = (): number => computations;
+const MAX_MEMOS = 1_000;
+
+/**
+ * `conversationStatus` for a conversation of the store, remembered while nothing it reads has
+ * changed. A token changes one conversation's messages and nothing else, so every surface that
+ * walks all conversations (the strip, the sidebar, the title, the switcher) recomputes one status
+ * per token instead of all of them. Keyed on the identity of each input: the conversation (its
+ * messages), its turn and held message, the feed, the viewer, and the known-run maps.
+ */
+export function statusOf(s: ChatState, id: string, viewing: boolean): ConversationStatus | null {
+  const conv = Object.hasOwn(s.conversations, id) ? s.conversations[id] : undefined;
+  if (!conv) return null;
+  const known = useKnownJobs.getState();
+  const screen = viewing && s.screenId === id;
+  const key = screen ? `${id}\u0000v` : id;
+  const turn = s.turns[id];
+  const held = s.heldSends[id];
+  const hit = memos.get(key);
+  if (
+    hit &&
+    hit.conv === conv &&
+    hit.turn === turn &&
+    hit.held === held &&
+    hit.feed === s.jobFeed &&
+    hit.viewer === s.viewer &&
+    hit.jobs === known.jobs &&
+    hit.sessions === known.sessions &&
+    hit.requests === known.awaitingRequests
+  ) {
+    return hit.status;
+  }
+  computations += 1;
+  const status = conversationStatus(conv, statusContext(s, id, viewing));
+  if (memos.size >= MAX_MEMOS) memos.clear();
+  memos.set(key, {
+    conv,
+    turn,
+    held,
+    feed: s.jobFeed,
+    viewer: s.viewer,
+    jobs: known.jobs,
+    sessions: known.sessions,
+    requests: known.awaitingRequests,
+    status,
+  });
+  return status;
+}
+
 /**
  * The conversation's status as one string, for a zustand selector: it changes when the state, the
  * line, the count or the start does, and not when a token arrives, so a row subscribed to it does
  * not render per token. Decode with `parseStatusKey`. Empty for an unknown conversation.
  */
 export function statusKey(s: ChatState, id: string, viewing: boolean): string {
-  const conv = s.conversations[id];
-  if (!conv) return '';
-  const status = conversationStatus(conv, statusContext(s, id, viewing));
+  const status = statusOf(s, id, viewing);
+  if (!status) return '';
   return JSON.stringify([status.state, status.runningJobs, status.line, status.since]);
 }
 
-const IDLE: ConversationStatus = { state: 'idle', runningJobs: 0, line: '', since: null };
+export const IDLE: ConversationStatus = { state: 'idle', runningJobs: 0, line: '', since: null };
 
 export function parseStatusKey(key: string): ConversationStatus {
   if (!key) return IDLE;
@@ -456,9 +520,8 @@ export function parseStatusKey(key: string): ConversationStatus {
 export function laneCountsKey(s: ChatState, viewing: boolean): string {
   const counts = { needs: 0, running: 0, new: 0 };
   for (const id of s.order) {
-    const conv = s.conversations[id];
-    if (!conv) continue;
-    const lane = laneOf(conversationStatus(conv, statusContext(s, id, viewing)).state);
+    const status = statusOf(s, id, viewing);
+    const lane = status ? laneOf(status.state) : null;
     if (lane) counts[lane] += 1;
   }
   return `${counts.needs}.${counts.running}.${counts.new}`;
@@ -469,9 +532,8 @@ export function idsInLane(s: ChatState, lane: Lane, viewing: boolean): string[] 
   const found: { id: string; at: number }[] = [];
   for (const id of s.order) {
     const conv = s.conversations[id];
-    if (!conv) continue;
-    const status = conversationStatus(conv, statusContext(s, id, viewing));
-    if (laneOf(status.state) === lane)
+    const status = statusOf(s, id, viewing);
+    if (conv && status && laneOf(status.state) === lane)
       found.push({ id, at: conv.lastActivityAt ?? conv.updatedAt });
   }
   return found.sort((a, b) => b.at - a.at).map((x) => x.id);
@@ -497,10 +559,8 @@ export function attentionSummary(
   let failed = false;
   let needs = false;
   for (const id of s.order) {
-    const conv = s.conversations[id];
-    if (!conv) continue;
-    const { state } = conversationStatus(conv, statusContext(s, id, viewing));
-    if (!needsAttention(state)) continue;
+    const state = statusOf(s, id, viewing)?.state;
+    if (!state || !needsAttention(state)) continue;
     count += 1;
     if (state === 'failed') failed = true;
     else if (state === 'needs_you' || state === 'interrupted') needs = true;

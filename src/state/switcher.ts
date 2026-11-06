@@ -9,9 +9,9 @@
 import type { Project } from '../api/projects.ts';
 import type { ChatState } from './chatStore.ts';
 import {
-  conversationStatus,
+  IDLE,
   laneOf,
-  statusContext,
+  statusOf,
   type ConversationStatus,
 } from './conversationStatus.ts';
 import { haystack } from './search.ts';
@@ -129,7 +129,7 @@ export function rankConversations(
   for (const id of s.order) {
     const conv = s.conversations[id];
     if (!conv) continue;
-    const status = conversationStatus(conv, statusContext(s, id, viewing));
+    const status = (statusOf(s, id, viewing) ?? IDLE);
     const project = conv.projectId ? (byId.get(conv.projectId) ?? null) : null;
     const lane = laneOf(status.state);
     if (query.running && lane !== 'running' && status.runningJobs === 0) continue;

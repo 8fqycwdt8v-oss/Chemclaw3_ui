@@ -11,7 +11,7 @@ import { useAuth } from '../../auth/AuthContext.tsx';
 import { api } from '../../api/client.ts';
 import { ApiError } from '../../api/errors.ts';
 import { announceStatus } from '../../state/announce.ts';
-import { exhibitDeleted } from '../../state/exhibitEvents.ts';
+import { exhibitDeleted } from '../../state/exhibitDeleted.ts';
 import type { ExhibitView } from '../../../shared/exhibits.ts';
 import {
   AlertDialog,

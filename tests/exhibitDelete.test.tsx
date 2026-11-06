@@ -9,7 +9,8 @@ import { api } from '../src/api/client.ts';
 import { ApiError } from '../src/api/errors.ts';
 import { keys, queryClient } from '../src/api/queryClient.ts';
 import { DeleteExhibit, canDeleteExhibit } from '../src/components/exhibits/DeleteExhibit.tsx';
-import { exhibitDeleted, exhibitPushed } from '../src/state/exhibitEvents.ts';
+import { exhibitDeleted } from '../src/state/exhibitDeleted.ts';
+import { exhibitPushed } from '../src/state/exhibitEvents.ts';
 import {
   dropAllEdits,
   documentEditOf,
@@ -153,10 +154,11 @@ describe('what a delete forgets', () => {
     expect(useExhibitPane.getState().focus[SID]?.exhibitId).toBe(XID);
   });
 
-  it('is what another tab does when the push says an artefact was deleted', () => {
+  it('is what another tab does when the push says an artefact was deleted', async () => {
     seed();
     exhibitPushed(SID, XID);
-    expect(useExhibitPane.getState().focus[SID]).toBeUndefined();
+    // The cleanup is a chunk of its own, so it lands a moment after the push.
+    await waitFor(() => expect(useExhibitPane.getState().focus[SID]).toBeUndefined());
     expect(queryClient.getQueryData(keys.exhibit(SID, XID, 0))).toBeUndefined();
   });
 

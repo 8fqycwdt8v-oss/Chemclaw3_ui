@@ -52,7 +52,7 @@ export function nextAttention(
     const conv = id ? s.conversations[id] : undefined;
     if (!id || !conv || id === from) continue;
     // Not `viewing`: the tab is in front, but the question is what has not been looked at.
-    if (needsAttention(((statusOf(s, id, false) ?? IDLE)).state)) return id;
+    if (needsAttention((statusOf(s, id, false) ?? IDLE).state)) return id;
   }
   return null;
 }

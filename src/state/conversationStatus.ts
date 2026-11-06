@@ -310,7 +310,11 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
   }
 
   if (ctx.held) {
-    return result('in_line', heldLine(ctx.held, ctx.runningTurns ?? MAX_PARALLEL_TURNS), ctx.held.since);
+    return result(
+      'in_line',
+      heldLine(ctx.held, ctx.runningTurns ?? MAX_PARALLEL_TURNS),
+      ctx.held.since,
+    );
   }
 
   if (jobs.length > 0) {

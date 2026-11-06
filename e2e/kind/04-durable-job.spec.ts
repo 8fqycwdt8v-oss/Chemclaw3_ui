@@ -75,9 +75,9 @@ test('a calculation job runs to completion and its whole result is readable', as
   // The registry has it, completed, with its result in full rather than a preview.
   await page
     .getByRole('navigation', { name: 'Other views' })
-    .getByRole('button', { name: 'Durable runs' })
+    .getByRole('button', { name: 'Calculations' })
     .click();
-  await expect(page.getByRole('heading', { name: 'Durable runs', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Calculations', level: 2 })).toBeVisible();
   await expect(page.getByText('Reading the registry…')).toHaveCount(0);
   // Without an announcement, the newest *finished* row for this tool is the run the turn rejoined:
   // it is the one whose summary the turn's own preview quoted. (`hasText` matches the row's

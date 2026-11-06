@@ -72,11 +72,24 @@ export function currentProjectId(): string | null {
 export const createInCurrentProject = (): string =>
   useChatStore.getState().createConversation(currentProjectId());
 
+/**
+ * Whether `id` names a conversation held here. Ids come from a drag payload or a stored value, so
+ * the shape is checked before the map is read: `conversations['__proto__']` is an object.
+ */
+export function isKnownConversation(id: unknown): id is string {
+  return (
+    typeof id === 'string' &&
+    /^[0-9a-f-]{8,64}$/.test(id) &&
+    Object.hasOwn(useChatStore.getState().conversations, id)
+  );
+}
+
 export const setPlacement = (
   conversationId: string,
   projectId: string | null,
   pending: boolean,
 ): void => {
+  if (!isKnownConversation(conversationId)) return;
   useChatStore.setState((s) => {
     const c = s.conversations[conversationId];
     if (!c) return {};
@@ -87,6 +100,8 @@ export const setPlacement = (
         [conversationId]: {
           ...rest,
           projectId,
+          // A filing is an edit: the cross-tab merge keeps the newer copy.
+          updatedAt: Date.now(),
           ...(pending ? { projectPending: true as const } : {}),
         },
       },
@@ -94,18 +109,37 @@ export const setPlacement = (
   });
 };
 
-/** Write the placements chosen before a conversation had a session, now that it has one. */
-export async function flushPlacements(auth: TokenGetter): Promise<void> {
-  const { conversations } = useChatStore.getState();
-  for (const c of Object.values(conversations)) {
-    if (!c.projectPending || !c.sessionId) continue;
-    const projectId = c.projectId ?? null;
-    const res = await patchSession(auth, c.sessionId, { project_id: projectId });
-    const now = useChatStore.getState().conversations[c.id];
-    if (!now || (now.projectId ?? null) !== projectId) continue;
-    // A refused placement is dropped: the service is the source of truth for where it is filed.
-    setPlacement(c.id, res.ok ? projectId : null, false);
-  }
+/**
+ * Whether a failed write says the service will never take it (a 4xx), as against not having heard
+ * it (no answer, a 5xx), which is worth another try.
+ */
+export const isRefusal = (status: number): boolean => status >= 400 && status < 500;
+
+let flushing: Promise<number> | null = null;
+
+/**
+ * Write the placements chosen before a conversation had a session, now that it has one. A refused
+ * placement is dropped (the service decides where a conversation is filed); one the service did not
+ * answer stays pending. Resolves to how many are still waiting for a retry.
+ */
+export function flushPlacements(auth: TokenGetter): Promise<number> {
+  flushing ??= (async () => {
+    let waiting = 0;
+    for (const c of Object.values(useChatStore.getState().conversations)) {
+      if (!c.projectPending || !c.sessionId) continue;
+      const projectId = c.projectId ?? null;
+      const res = await patchSession(auth, c.sessionId, { project_id: projectId });
+      const now = useChatStore.getState().conversations[c.id];
+      if (!now || (now.projectId ?? null) !== projectId) continue;
+      if (res.ok) setPlacement(c.id, projectId, false);
+      else if (isRefusal(res.status)) setPlacement(c.id, null, false);
+      else waiting += 1;
+    }
+    return waiting;
+  })().finally(() => {
+    flushing = null;
+  });
+  return flushing;
 }
 
 /** The ids with a placement waiting for a session to land on, as a primitive for a selector. */
@@ -124,7 +158,10 @@ type PlacedSession = { session_id: string; project_id?: unknown };
 
 export function applyPlacements(remote: readonly PlacedSession[]): void {
   if (!projectsEnabled(useProjects.getState())) return;
-  const byId = new Map(remote.map((r) => [r.session_id, projectIdOf(r)] as const));
+  // A summary without the field says nothing about filing (an older service), not "unfiled".
+  const byId = new Map(
+    remote.filter((r) => 'project_id' in r).map((r) => [r.session_id, projectIdOf(r)] as const),
+  );
   useChatStore.setState((s) => {
     let changed = false;
     const conversations = { ...s.conversations };

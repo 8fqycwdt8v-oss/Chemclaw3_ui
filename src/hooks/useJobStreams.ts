@@ -139,7 +139,7 @@ function applyNote(note: Note): void {
   switch (note.kind) {
     case 'job':
       // Idempotent on `job_id`, so duplicates across a takeover cost nothing.
-      store.pushJobFinished(note.event, note.sessionId);
+      store.pushJobFinished(note.event, note.sessionId, note.backlog === true);
       return;
     case 'awaiting':
       store.noteAwaiting(note.event);

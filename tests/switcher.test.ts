@@ -102,12 +102,22 @@ beforeEach(() => seed([]));
 
 describe('parseQuery', () => {
   it('takes the filter words and @project out of the text', () => {
-    expect(parseQuery('Running ligand @suz needs')).toEqual({
+    expect(parseQuery('is:Running ligand @suz is:needs')).toEqual({
       words: ['ligand'],
       running: true,
       fresh: false,
       needs: true,
       project: 'suz',
+    });
+  });
+
+  it('keeps plain words that happen to be filter names as search terms', () => {
+    expect(parseQuery('new running needs')).toEqual({
+      words: ['new', 'running', 'needs'],
+      running: false,
+      fresh: false,
+      needs: false,
+      project: null,
     });
   });
 });
@@ -153,7 +163,7 @@ describe('ranking conversations', () => {
     expect(rank('zzz')).toEqual([]);
   });
 
-  it('narrows by the words running, new and needs, and by @project', () => {
+  it('narrows by is:running, is:new and is:needs, and by @project', () => {
     seed(
       [
         conv('run', 'Running one', { projectId: 'p1' }),
@@ -163,9 +173,11 @@ describe('ranking conversations', () => {
       { run: live('run') },
     );
     const projects = [project('p1', 'Suzuki')];
-    expect(ids(rank('running'))).toEqual(['run']);
-    expect(ids(rank('new'))).toEqual(['new']);
-    expect(ids(rank('needs'))).toEqual(['ask']);
+    expect(ids(rank('is:running'))).toEqual(['run']);
+    expect(ids(rank('is:new'))).toEqual(['new']);
+    expect(ids(rank('is:needs'))).toEqual(['ask']);
+    // A title that merely contains the word is found by searching, not swallowed as a filter.
+    expect(ids(rank('news'))).toEqual(['new']);
     expect(ids(rank('@suz', projects))).toEqual(['run']);
   });
 });
@@ -213,7 +225,7 @@ describe('the list', () => {
       currentProject: null,
     });
     expect(JSON.stringify(without)).not.toContain('Move');
-    const filtered = rootItems(useChatStore.getState(), 'running', {
+    const filtered = rootItems(useChatStore.getState(), 'is:running', {
       ...ctx,
       currentProject: null,
     });

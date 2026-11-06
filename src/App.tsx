@@ -13,6 +13,8 @@ import { useJobStreams } from './hooks/useJobStreams.ts';
 import { useJobNotifications } from './hooks/useJobNotifications.ts';
 import { useMarkViewed } from './hooks/useConversationStatus.ts';
 import { useVisualViewport } from './hooks/useVisualViewport.ts';
+import { appShortcuts } from './hooks/appShortcuts.ts';
+import { setSwitcherOpener } from './state/switcherEvents.ts';
 import { useShortcuts, type Shortcut } from './hooks/useShortcuts.ts';
 import { ShortcutSheet } from './components/ShortcutSheet.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -23,19 +25,11 @@ import { Composer } from './components/Composer.tsx';
 import { RightColumn } from './components/exhibits/RightColumn.tsx';
 // The transcript→messages mapping lives in its own module, tested against real payloads.
 import { transcriptToMessages } from './state/transcript.ts';
-import { resumeInterruptedTurn, stopTurn } from './state/sendMessage.ts';
-import { announceStatus } from './state/announce.ts';
-import { setNavigator } from './lib/navigateRef.ts';
+import { resumeInterruptedTurn } from './state/sendMessage.ts';
 import { useToasts } from './state/toasts.ts';
-import { listedOrder, neighbour, nextAttention, type Direction } from './state/navigation.ts';
 import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
-import {
-  flushPlacements,
-  pendingPlacementKey,
-  projectsEnabled,
-  useProjects,
-} from './state/projects.ts';
+import { flushPlacements, pendingPlacementKey } from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
 
 const Toasts = lazy(() => import('./components/Toasts.tsx').then((m) => ({ default: m.Toasts })));
@@ -147,8 +141,9 @@ function useRemoteTranscript(conversationId: string | undefined, nonce: number):
  * browser has a free turn slot and polls the transcript after that. Separate from
  * `useRemoteTranscript`, which runs only for an empty conversation.
  */
-function useResumeInterruptedTurns(activeId: string | undefined): void {
+function useResumeInterruptedTurns(): void {
   const { auth, ready } = useAuth();
+  const activeId = useChatStore((s) => s.screenId ?? undefined);
   // One primitive, so token flushes (which replace `conversations` every frame) change nothing and
   // the effect fires only when a conversation acquires or loses an interrupted turn.
   const interrupted = useChatStore((s) => interruptedKey(s, activeId));
@@ -186,9 +181,16 @@ function usePlacementSync(): void {
   const { auth, ready } = useAuth();
   const pending = useChatStore((s) => pendingPlacementKey(s.conversations));
   useEffect(() => {
-    if (ready && pending) void flushPlacements(auth);
+    if (!ready || !pending) return;
+    void flushPlacements(auth);
+    // A write the service did not answer stays pending; ask again until it does.
+    const timer = setInterval(() => void flushPlacements(auth), PLACEMENT_RETRY_MS);
+    return () => clearInterval(timer);
   }, [auth, ready, pending]);
 }
+
+/** How often a filing the service did not answer is written again. */
+const PLACEMENT_RETRY_MS = 30_000;
 
 /**
  * How long the shell trusts an owned conversation's roster; the people panel invalidates it on
@@ -318,6 +320,26 @@ function useAwaitingBadge(): void {
   }, [auth, ready]);
 }
 
+/**
+ * The work that belongs to the page, not to a screen: it keeps running while the person moves
+ * between conversations and panels, and restarts for neither. Mounted once by the layout route
+ * around every screen of the app (`Standing` in `routes.tsx`), so a route change does not remount
+ * it (an election join, a stream or a poll restarting per navigation).
+ */
+export function useStandingWork(): void {
+  useResumeInterruptedTurns();
+  useDigests();
+  useCheckIns();
+  useAwaitingBadge();
+  usePlacementSync();
+  // Watches several conversations, not just the one on screen: a job launched in one and completing
+  // while the chemist reads another is the case the feature exists for.
+  useJobStreams();
+  // Title badge, and a notification if they opted in. A completion that lands while the tab is
+  // backgrounded is the case this whole path exists for.
+  useJobNotifications();
+}
+
 export function AppShell({
   conversationId,
   children,
@@ -335,96 +357,23 @@ export function AppShell({
   const [switcher, setSwitcher] = useState({ loaded: false, open: false, run: 0 });
 
   // Held in a memo so the listener is bound once rather than on every render of the shell.
-  const shortcuts = useMemo<Shortcut[]>(() => {
-    const go = (id: string | null): void => {
-      if (!id) return;
-      void navigate(`/c/${id}`);
-      announceStatus(
-        `Opened ${useChatStore.getState().conversations[id]?.title ?? 'conversation'}.`,
-      );
-    };
-    const order = (): string[] => {
-      const projects = useProjects.getState();
-      return listedOrder(
-        useChatStore.getState(),
-        !document.hidden,
-        projectsEnabled(projects) ? projects.projects : null,
-      );
-    };
-    // The address first: a held key repeats faster than a route renders, and the store's active
-    // conversation follows the address a beat later.
-    const current = (): string | null =>
-      /^\/c\/([^/]+)/.exec(window.location.pathname)?.[1] ?? useChatStore.getState().activeId;
-    const step = (dir: Direction) => (): void => go(neighbour(order(), current(), dir));
-    const attention = (dir: Direction) => (): void => {
-      const s = useChatStore.getState();
-      const target = nextAttention(s, order(), current(), dir);
-      if (target) go(target);
-      else announceStatus('Nothing is waiting on you.');
-    };
-    return [
-      {
-        key: 'k',
-        mod: true,
-        // The one binding that also works while typing: it inserts nothing, and the composer is
-        // where the cursor is after sending. First in the switcher is "New conversation".
-        inText: true,
-        label: 'Switch conversation or start a new one',
-        run: () => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 })),
-      },
-      {
-        key: '/',
-        mod: true,
-        label: 'Search conversations',
-        // Two copies of the sidebar exist (column and drawer); focus the one that is visible
-        // (`offsetParent`).
-        run: () => {
-          const boxes = Array.from(
-            document.querySelectorAll<HTMLInputElement>('[data-conversation-search]'),
-          );
-          (boxes.find((box) => box.offsetParent !== null) ?? boxes[0])?.focus();
-        },
-      },
-      {
-        key: 'j',
-        mod: true,
-        label: 'Write a message',
-        run: () => document.getElementById('composer-input')?.focus(),
-      },
-      { key: 'arrowdown', alt: true, label: 'Next conversation', run: step(1) },
-      { key: 'arrowup', alt: true, label: 'Previous conversation', run: step(-1) },
-      // Not Mod+Shift+U: Edge reads the page aloud on it and Linux takes it for Unicode entry.
-      { key: 'arrowdown', alt: true, shift: true, label: 'Next that needs you', run: attention(1) },
-      {
-        key: 'arrowup',
-        alt: true,
-        shift: true,
-        label: 'Previous that needs you',
-        run: attention(-1),
-      },
-      {
-        key: '.',
-        mod: true,
-        label: 'Stop this conversation’s answer',
-        run: () => {
-          const id = current();
-          if (!id || !useChatStore.getState().turns[id]) return;
-          stopTurn(id);
-          announceStatus('Stopping the answer.');
-        },
-      },
-      {
-        key: '?',
-        shift: true,
-        label: 'Show this list',
-        run: () => setShowingShortcuts(true),
-      },
-    ];
-  }, [navigate]);
+  const shortcuts = useMemo<Shortcut[]>(
+    () =>
+      appShortcuts({
+        navigate: (to) => void navigate(to),
+        openSwitcher: () => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 })),
+        showShortcuts: () => setShowingShortcuts(true),
+      }),
+    [navigate],
+  );
   useShortcuts(shortcuts);
-  // A notification's click goes through the router, not a page load.
-  useEffect(() => setNavigator(navigate), [navigate]);
   const toasting = useToasts((s) => s.items.length > 0);
+  // The sidebar's search field opens the switcher too.
+  useEffect(
+    () =>
+      setSwitcherOpener(() => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 }))),
+    [],
+  );
   // Warm the switcher as soon as the app is idle, so the first Mod+K opens without a wait and
   // keys typed straight after it are not lost to a chunk still arriving.
   useEffect(() => {
@@ -440,18 +389,7 @@ export function AppShell({
 
   useVisualViewport();
   useRemoteTranscript(conversationId, rehydrateNonce);
-  useResumeInterruptedTurns(conversationId);
   useSharedConversationSync(conversationId);
-  useDigests();
-  useCheckIns();
-  useAwaitingBadge();
-  usePlacementSync();
-  // Watches several conversations, not just this one: a job launched in one and completing while
-  // the chemist reads another is the case the feature exists for.
-  useJobStreams();
-  // Title badge, and a notification if they opted in. A completion that lands while the tab is
-  // backgrounded is the case this whole path exists for.
-  useJobNotifications();
 
   // What the banner's Retry does: clear it and let the transcript read run again.
   const onRetry = useCallback(() => {

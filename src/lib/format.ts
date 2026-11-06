@@ -83,3 +83,46 @@ export function formatElapsed(ms: number): string {
   if (hours < 24) return `${hours} h ${minutes % 60} m`;
   return `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
+
+/** Words a job kind keeps in capitals or in their own spelling. */
+const KIND_WORDS: Record<string, string> = {
+  dft: 'DFT',
+  xtb: 'xTB',
+  qm: 'QM',
+  md: 'MD',
+  nmr: 'NMR',
+  hplc: 'HPLC',
+  gc: 'GC',
+  ms: 'MS',
+  uv: 'UV',
+  ir: 'IR',
+  pka: 'pKa',
+  hf: 'HF',
+  mp2: 'MP2',
+  smiles: 'SMILES',
+  optimization: 'optimisation',
+  optimisation: 'optimisation',
+  crest: 'CREST',
+  orca: 'ORCA',
+};
+
+/**
+ * A job kind as a person reads it: `dft_optimization` is "DFT optimisation". A kind this does not
+ * know comes out as plain sentence-case words, and an empty one as "Calculation", so a new kind
+ * from the service is never shown raw.
+ */
+export function kindLabel(kind: string): string {
+  const words = kind
+    .trim()
+    .split(/[_\-\s]+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'Calculation';
+  const spelled = words.map((w) => KIND_WORDS[w.toLowerCase()] ?? w.toLowerCase());
+  const [first = '', ...rest] = spelled;
+  // A known word keeps its own capitals ("xTB", "DFT"); any other opens the label.
+  const lead =
+    KIND_WORDS[(words[0] ?? '').toLowerCase()] !== undefined
+      ? first
+      : first.charAt(0).toUpperCase() + first.slice(1);
+  return [lead, ...rest].join(' ');
+}

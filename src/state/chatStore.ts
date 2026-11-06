@@ -22,7 +22,8 @@ import type {
   UserMessage,
 } from './types.ts';
 import { mergeTranscript } from './transcript.ts';
-import { useKnownJobs } from './knownJobs.ts';
+import { forgetLiveActivity, useKnownJobs } from './knownJobs.ts';
+import { useToasts } from './toasts.ts';
 import { useExhibitPane } from './exhibitPane.ts';
 import { dropAllDrafts, dropDraftsForSession } from './exhibitDrafts.ts';
 import { dropAllEdits, dropEditsForSession } from './exhibitEdits.ts';
@@ -774,7 +775,11 @@ export interface ChatState {
    * forward, so a late call cannot make something unread again.
    */
   markViewed: (conversationId: string, at?: number) => void;
-  pushJobFinished: (event: JobTerminalEvent, sessionId: string) => void;
+  /**
+   * Record a run's ending. `backlog`: it is old news, found long after (a registry read for a run
+   * that ended while the page was closed), so it is kept as seen and announces nothing.
+   */
+  pushJobFinished: (event: JobTerminalEvent, sessionId: string, backlog?: boolean) => void;
   /**
    * Record one `awaiting_answer` frame: add on `state: 'waiting'`, remove on anything else (an
    * expiry is pushed too). Idempotent on `request_id` (reminders and reconnects re-push).
@@ -1210,6 +1215,9 @@ const chatStorage: PersistStorage<PersistedState> = {
  */
 export function forgetLocalHistory(): void {
   useChatStore.getState().clearAll();
+  // What the account's activity and the notices said belongs to the person who is leaving.
+  forgetLiveActivity();
+  useToasts.getState().clear();
   useChatStore.persist.clearStorage();
 }
 
@@ -1967,7 +1975,7 @@ export const useChatStore = create<ChatState>()(
           };
         });
       },
-      pushJobFinished(event, sessionId) {
+      pushJobFinished(event, sessionId, backlog = false) {
         set((s) => {
           const existing = s.jobFeed.find((j) => j.event.job_id === event.job_id);
           // Delivery is at-least-once: keep the original item so a reconnect does not move an old
@@ -1981,7 +1989,7 @@ export const useChatStore = create<ChatState>()(
             sessionId,
             conversationId: conversation?.id ?? null,
             receivedAt: Date.now(),
-            seen: false,
+            seen: backlog,
             dismissed: false,
           };
           // The launch row is closed too, wherever the ending came from: a run that is over must

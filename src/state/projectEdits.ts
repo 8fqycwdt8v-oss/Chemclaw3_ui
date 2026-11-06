@@ -8,7 +8,14 @@ import { createProject, updateProject } from '../api/projectWrites.ts';
 import { patchSession, type Project, type ProjectColor } from '../api/projects.ts';
 import type { TokenGetter } from '../api/client.ts';
 import { useChatStore } from './chatStore.ts';
-import { projectsEnabled, setPlacement, useProjects, warn } from './projects.ts';
+import {
+  isKnownConversation,
+  isRefusal,
+  projectsEnabled,
+  setPlacement,
+  useProjects,
+  warn,
+} from './projects.ts';
 
 /**
  * File a new project; resolves to its id, or `null` after saying why not. Not optimistic: an id
@@ -59,6 +66,7 @@ export async function moveToProject(
   conversationId: string,
   projectId: string | null,
 ): Promise<void> {
+  if (!isKnownConversation(conversationId)) return;
   const conv = useChatStore.getState().conversations[conversationId];
   if (!conv || (conv.projectId ?? null) === projectId) return;
   const previous = conv.projectId ?? null;
@@ -70,10 +78,11 @@ export async function moveToProject(
   // Superseded by a later move: that one owns the outcome.
   if (!now || (now.projectId ?? null) !== projectId) return;
   if (res.ok) setPlacement(conversationId, projectId, false);
-  else {
+  else if (isRefusal(res.status)) {
     setPlacement(conversationId, previous, previousPending);
     warn('The conversation was not moved. Try again in a moment.');
   }
+  // Otherwise the service did not answer: the move stays shown and pending, and is retried.
 }
 
 /** Rename a conversation here, and on the service when it has one (the owner's right). */

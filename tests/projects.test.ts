@@ -19,8 +19,10 @@ import {
   applyPlacements,
   createInCurrentProject,
   flushPlacements,
+  isKnownConversation,
   loadProjects,
   resetProjects,
+  setPlacement,
   useProjects,
 } from '../src/state/projects.ts';
 import {
@@ -164,10 +166,57 @@ describe('filing a conversation', () => {
   it('puts it back and says so when the service refuses', async () => {
     ready();
     const id = seedConversation();
-    vi.stubGlobal('fetch', respond(500));
+    vi.stubGlobal('fetch', respond(403));
     await moveToProject(auth, id, 'p1');
     expect(useChatStore.getState().conversations[id]?.projectId ?? null).toBeNull();
     expect(JSON.stringify(useChatStore.getState().accountBanner)).toContain('not moved');
+  });
+
+  it('keeps the move pending when the service did not answer, and writes it on the next try', async () => {
+    ready();
+    const id = seedConversation();
+    vi.stubGlobal('fetch', respond(503));
+    await moveToProject(auth, id, 'p1');
+    expect(useChatStore.getState().conversations[id]).toMatchObject({
+      projectId: 'p1',
+      projectPending: true,
+    });
+    expect(await flushPlacements(auth)).toBe(1);
+    expect(useChatStore.getState().conversations[id]?.projectPending).toBe(true);
+
+    vi.stubGlobal('fetch', respond(200));
+    expect(await flushPlacements(auth)).toBe(0);
+    expect(useChatStore.getState().conversations[id]?.projectPending).toBeUndefined();
+  });
+
+  it('drops a placement the service refuses when it is flushed', async () => {
+    ready();
+    const id = seedConversation(null);
+    await moveToProject(auth, id, 'p1');
+    useChatStore.getState().setSessionId(id, 't'.repeat(32));
+    vi.stubGlobal('fetch', respond(409));
+    await flushPlacements(auth);
+    expect(useChatStore.getState().conversations[id]?.projectId).toBeNull();
+    expect(useChatStore.getState().conversations[id]?.projectPending).toBeUndefined();
+  });
+
+  it('ignores ids that are not conversations held here', async () => {
+    ready();
+    useChatStore.setState({ conversations: {}, order: [] });
+    vi.stubGlobal('fetch', respond(200));
+    await moveToProject(auth, '__proto__', 'p1');
+    await moveToProject(auth, 'constructor', 'p1');
+    expect(isKnownConversation('__proto__')).toBe(false);
+    expect(isKnownConversation('0123456789abcdef')).toBe(false);
+    expect(Object.keys(useChatStore.getState().conversations)).toEqual([]);
+  });
+
+  it('counts a placement as an edit, for the cross-tab merge', () => {
+    ready();
+    const id = seedConversation();
+    patchConversation(id, { updatedAt: 5 });
+    setPlacement(id, 'p1', false);
+    expect(useChatStore.getState().conversations[id]?.updatedAt).toBeGreaterThan(5);
   });
 
   it('waits for a session before writing, then writes the placement once', async () => {
@@ -203,10 +252,13 @@ describe('filing a conversation', () => {
     const id = seedConversation();
     applyPlacements([{ session_id: 's'.repeat(32), project_id: 'p1' }]);
     expect(useChatStore.getState().conversations[id]?.projectId).toBe('p1');
+    // A summary without the field (an older service) says nothing about filing.
     applyPlacements([{ session_id: 's'.repeat(32) }]);
+    expect(useChatStore.getState().conversations[id]?.projectId).toBe('p1');
+    applyPlacements([{ session_id: 's'.repeat(32), project_id: null }]);
     expect(useChatStore.getState().conversations[id]?.projectId).toBeNull();
     patchConversation(id, { projectId: 'p1', projectPending: true });
-    applyPlacements([{ session_id: 's'.repeat(32) }]);
+    applyPlacements([{ session_id: 's'.repeat(32), project_id: null }]);
     expect(useChatStore.getState().conversations[id]?.projectId).toBe('p1');
   });
 

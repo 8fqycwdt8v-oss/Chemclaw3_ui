@@ -9,10 +9,10 @@
  * notification (opt-in, permission granted) when it is not.
  */
 
-import type { JobTerminalEvent } from '../../shared/events.ts';
 import { openPath } from '../lib/navigateRef.ts';
 import { announceStatus } from './announce.ts';
 import { useChatStore, type JobFeedItem } from './chatStore.ts';
+import { usePrefsStore } from './prefsStore.ts';
 import { useProjects } from './projects.ts';
 import { planDecisionLock } from './planDecision.ts';
 import { useToasts, type ToastTone } from './toasts.ts';
@@ -116,23 +116,60 @@ export function eventForTurn(conv: Conversation, messageId: string): NotifyEvent
   };
 }
 
+/** A failed run's reason in a toast: the cause in a few words, the rest is on the run. */
+const FAILURE_DETAIL_MAX = 90;
+
+/**
+ * A run's ending as an event. The feed item may have crossed tabs, so what is read from it is
+ * checked, not assumed: a malformed note says nothing rather than throwing.
+ */
 export function eventForJob(item: JobFeedItem): NotifyEvent {
   const failed = item.event.type === 'job_failed';
   const kind = failed ? 'job_failed' : 'job_completed';
+  const reason = (item.event as { reason?: unknown }).reason;
+  const summary = (item.event as { summary?: unknown }).summary;
   const detail = failed
     ? firstLine(
-        (item.event as Extract<JobTerminalEvent, { type: 'job_failed' }>).reason ||
-          'The run failed',
+        typeof reason === 'string' && reason ? reason : 'The run failed',
+        FAILURE_DETAIL_MAX,
       )
-    : summaryLine((item.event as Extract<JobTerminalEvent, { type: 'job_completed' }>).summary);
+    : summaryLine(
+        typeof summary === 'object' && summary !== null
+          ? (summary as Record<string, unknown>)
+          : undefined,
+      );
+  const jobId = (item.event as { job_id?: unknown }).job_id;
   return {
     kind,
-    conversationId: item.conversationId,
-    tag: item.event.job_id,
+    conversationId: typeof item.conversationId === 'string' ? item.conversationId : null,
+    tag: typeof jobId === 'string' ? jobId : '',
     title: TITLE[kind],
     detail,
     local: false,
   };
+}
+
+/**
+ * What a desktop notification says unless the person asked for details: where and what kind of
+ * thing, never the content. A notification shows on a locked screen and in screen shares.
+ */
+export function genericBodyOf(event: NotifyEvent): string {
+  const title = event.conversationId
+    ? useChatStore.getState().conversations[event.conversationId]?.title
+    : undefined;
+  const where = title ? ` in ${title}` : '';
+  switch (event.kind) {
+    case 'answer':
+      return `Answer ready${where}`;
+    case 'needs_you':
+      return 'Needs your input';
+    case 'answer_failed':
+      return `Answer failed${where}`;
+    case 'job_completed':
+      return 'Calculation finished';
+    case 'job_failed':
+      return 'Calculation failed';
+  }
 }
 
 /** `Project · Title: detail`, as far as each part is known. */
@@ -162,22 +199,45 @@ export function osNotificationsAllowed(): boolean {
   );
 }
 
+/**
+ * Whether another surface on screen already says it, so a toast would be the same event twice: a
+ * run's ending is a card in the feed under the transcript of any conversation, and what needs the
+ * person is a row in the sidebar's strip while the sidebar is a column (not a closed drawer).
+ */
+function shownElsewhere(event: NotifyEvent): boolean {
+  const run = event.kind === 'job_completed' || event.kind === 'job_failed';
+  if (run && useChatStore.getState().screenId !== null) return true;
+  const needsYou = event.kind !== 'answer' && event.kind !== 'job_completed';
+  return (
+    needsYou &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(min-width: 1024px)').matches
+  );
+}
+
 /** Show the event where the person can see it, or nowhere if they already are looking at it. */
 export function deliver(event: NotifyEvent): void {
-  const { activeId } = useChatStore.getState();
+  if (typeof event.tag !== 'string' || typeof event.title !== 'string') return;
+  // What is in front is the route's conversation: on a panel (`/activity`, `/jobs`) none is, and
+  // the last one opened (`activeId`) is not being looked at.
+  const { screenId } = useChatStore.getState();
   const visible = !document.hidden;
-  if (visible && event.conversationId !== null && activeId === event.conversationId) return;
+  if (visible && event.conversationId !== null && screenId === event.conversationId) return;
   const body = bodyOf(event);
 
   if (visible) {
     if (!event.conversationId) return;
-    useToasts.getState().push({
-      id: event.tag,
-      tone: TONE[event.kind],
-      title: event.title,
-      body,
-      conversationId: event.conversationId,
-    });
+    useToasts.getState().push(
+      {
+        id: event.tag,
+        tone: TONE[event.kind],
+        kind: event.kind,
+        title: event.title,
+        body,
+        conversationId: event.conversationId,
+      },
+      { quiet: shownElsewhere(event) },
+    );
     // A turn's end is already said by the live region (`announceAnswerReady`); a run's is not.
     if (!event.local) announceStatus(`${event.title}. ${body}`);
     return;
@@ -186,7 +246,11 @@ export function deliver(event: NotifyEvent): void {
   // Out of sight. A run's ending reaches every tab, so only the leader speaks for it.
   if (!osNotificationsAllowed() || (!event.local && !leaderCheck())) return;
   try {
-    const notification = new Notification(event.title, { body, tag: event.tag });
+    const details = usePrefsStore.getState().notifyDetails;
+    const notification = new Notification(details ? event.title : 'Chemclaw', {
+      body: details ? body : genericBodyOf(event),
+      tag: event.tag,
+    });
     notification.onclick = () => {
       window.focus();
       if (event.conversationId) openPath(`/c/${event.conversationId}`);

@@ -13,8 +13,15 @@ let id: string;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   vi.setSystemTime(new Date('2026-11-05T10:00:00Z'));
-  useChatStore.setState({ conversations: {}, order: [], activeId: null, jobFeed: [] });
+  useChatStore.setState({
+    conversations: {},
+    order: [],
+    activeId: null,
+    screenId: null,
+    jobFeed: [],
+  });
   id = useChatStore.getState().createConversation();
+  useChatStore.getState().setScreen(id);
   useChatStore.setState((s) => ({
     conversations: {
       ...s.conversations,
@@ -84,13 +91,20 @@ describe('marking a conversation as seen', () => {
         .getState()
         .pushJobFinished({ type: 'job_completed', job_id: 'j1', summary: {} }, 's'.repeat(32));
     });
-    expect(viewed()).toBe(first);
-    act(() => {
-      vi.advanceTimersByTime(VIEW_DWELL_MS + 10);
-    });
+    // Read at once, with no dwell: it was on screen when it ended, so leaving within the dwell
+    // does not turn it into news.
     expect(viewed()).toBeGreaterThan(first);
     // And the completion that belongs to it is read with it.
     expect(useChatStore.getState().jobFeed[0]?.seen).toBe(true);
+  });
+
+  it('marks nothing on a panel route, where the last conversation opened is not in front', () => {
+    useChatStore.getState().setScreen(null);
+    renderHook(() => useMarkViewed(id));
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(viewed()).toBe(1);
   });
 
   it('reads only its own conversation’s completions', () => {

@@ -163,3 +163,36 @@ describe('how a binding is written', () => {
     expect(describeShortcut(next)).toMatch(/^(Alt|⌥) \+ Shift \+ ↓$/);
   });
 });
+
+describe('the app’s own bindings', () => {
+  it('stop works from the composer, where the cursor is while an answer runs', async () => {
+    const { appShortcuts } = await import('../src/hooks/appShortcuts.ts');
+    const { useChatStore } = await import('../src/state/chatStore.ts');
+    const id = useChatStore.getState().createConversation();
+    const stop = vi.fn();
+    useChatStore.getState().setTurn(id, {
+      conversationId: id,
+      messageId: 'm',
+      abort: new AbortController(),
+      stop,
+      abandon: () => undefined,
+      startedAt: 0,
+    });
+    window.history.pushState({}, '', `/c/${id}`);
+    renderHook(() =>
+      useShortcuts(
+        appShortcuts({
+          navigate: () => undefined,
+          openSwitcher: () => undefined,
+          showShortcuts: () => undefined,
+        }),
+      ),
+    );
+    render(<textarea aria-label="composer" />);
+
+    fireEvent.keyDown(screen.getByLabelText('composer'), { key: '.', ctrlKey: true });
+
+    expect(stop).toHaveBeenCalled();
+    useChatStore.getState().setTurn(id, null);
+  });
+});

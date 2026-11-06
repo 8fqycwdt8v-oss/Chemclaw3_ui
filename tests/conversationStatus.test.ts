@@ -451,6 +451,7 @@ describe('the cached scan and the key', () => {
     stale(b);
     useChatStore.setState({
       activeId: a,
+      screenId: a,
       jobFeed: [
         feedItem({ conversationId: b, event: { type: 'job_completed', job_id: 'x', summary: {} } }),
         feedItem({ conversationId: b, event: { type: 'job_completed', job_id: 'y', summary: {} } }),

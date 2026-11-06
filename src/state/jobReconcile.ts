@@ -31,6 +31,12 @@ export const RECONCILE_MAX_JOBS = 10;
  */
 export const RECONCILE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * A run launched longer ago than this was over, if it is over, long before anyone could act on
+ * news of it: its ending is recorded as seen and announces nothing.
+ */
+export const BACKLOG_AGE_MS = 6 * 60 * 60 * 1000;
+
 /** One run the account saw launched and has not seen end. */
 export interface AwaitedJob {
   jobId: string;
@@ -138,7 +144,12 @@ export async function checkJob(
     // reconciled card still offers Open report (`api.getJob`).
     const event = terminalEventFrom(await getJob(job.jobId, getToken, job.sessionId));
     if (!event) return 'open';
-    tab.publish({ kind: 'job', event, sessionId: job.sessionId });
+    tab.publish({
+      kind: 'job',
+      event,
+      sessionId: job.sessionId,
+      backlog: Date.now() - job.startedAt > BACKLOG_AGE_MS,
+    });
     return 'ended';
   } catch (error) {
     // The registry not knowing a run, or this person not being allowed to read it, is expected.

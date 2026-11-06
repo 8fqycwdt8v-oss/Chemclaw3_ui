@@ -45,7 +45,8 @@ export const INTEREST_LEASE_MS = 5 * 60 * 1_000;
 
 /** What a leader tells the other tabs. Everything here is structured-clone safe. */
 export type Note =
-  | { kind: 'job'; event: JobTerminalEvent; sessionId: string }
+  /** `backlog`: the run is long over by the time it was found; recorded, not announced. */
+  | { kind: 'job'; event: JobTerminalEvent; sessionId: string; backlog?: boolean }
   | { kind: 'awaiting'; event: AwaitingAnswerEvent }
   /** An artefact moved in a watched session; the receiver refetches that session's list. */
   | { kind: 'exhibit'; sessionId: string }

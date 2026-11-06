@@ -62,12 +62,12 @@ function editingInFront(sessionId: string): boolean {
 }
 
 /**
- * The conversation on screen when `sessionId` is its session (`activeId` follows the URL), else
+ * The conversation on screen when `sessionId` is its session (`screenId` is set only by a conversation route), else
  * `null`.
  */
 function onScreen(sessionId: string): string | null {
-  const { activeId, conversations } = useChatStore.getState();
-  return activeId !== null && conversations[activeId]?.sessionId === sessionId ? activeId : null;
+  const { screenId, conversations } = useChatStore.getState();
+  return screenId !== null && conversations[screenId]?.sessionId === sessionId ? screenId : null;
 }
 
 export function exhibitArrived(sessionId: string, event: ExhibitEvent): void {

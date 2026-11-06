@@ -422,8 +422,8 @@ export function AppShell({
 
   // What the banner's Retry does: clear it and let the transcript read run again.
   const onRetry = useCallback(() => {
-    const { activeId } = useChatStore.getState();
-    useChatStore.getState().setBanner(null, activeId ?? undefined);
+    const { screenId } = useChatStore.getState();
+    useChatStore.getState().setBanner(null, screenId ?? undefined);
     useChatStore.getState().setBanner(null);
     setRehydrateNonce((n) => n + 1);
   }, []);

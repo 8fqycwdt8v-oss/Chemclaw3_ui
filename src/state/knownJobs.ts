@@ -138,6 +138,13 @@ function newestRequests(held: Record<string, AwaitingRequest>): Record<string, A
   return kept;
 }
 
+/**
+ * When this browser's own turn in a session last ended. A snapshot whose read began before that
+ * still shows the turn running; it is stale on that point and must not bring it back.
+ */
+const turnEndedAt = new Map<string, number>();
+const MAX_ENDED_TURNS = 200;
+
 export const useKnownJobs = create<KnownJobsState>()((set) => ({
   jobs: dictionary<KnownJobRecord>(),
   sessions: dictionary<RemoteSession>(),
@@ -156,6 +163,12 @@ export const useKnownJobs = create<KnownJobsState>()((set) => ({
     });
   },
   endTurn(sessionId) {
+    turnEndedAt.delete(sessionId);
+    turnEndedAt.set(sessionId, Date.now());
+    if (turnEndedAt.size > MAX_ENDED_TURNS) {
+      const oldest = turnEndedAt.keys().next().value;
+      if (oldest !== undefined) turnEndedAt.delete(oldest);
+    }
     set((s) => {
       const held = s.sessions[sessionId];
       if (!held?.turnRunning) return {};
@@ -211,8 +224,11 @@ export const useKnownJobs = create<KnownJobsState>()((set) => ({
       }
       const sessions = dictionary<RemoteSession>();
       for (const row of activity.sessions) {
-        if (row.turnRunning || row.awaiting > 0) {
-          sessions[row.sessionId] = { turnRunning: row.turnRunning, awaiting: row.awaiting };
+        // A read that began before this browser's own turn ended there still shows it running.
+        const stale = row.turnRunning && (turnEndedAt.get(row.sessionId) ?? 0) >= readAt;
+        const turnRunning = row.turnRunning && !stale;
+        if (turnRunning || row.awaiting > 0) {
+          sessions[row.sessionId] = { turnRunning, awaiting: row.awaiting };
         }
       }
       // The snapshot counts the questions waiting on this person itself: a question a frame named
@@ -274,6 +290,7 @@ export const useActivitySnapshot = create<SnapshotState>()(() => ({ result: null
 
 /** Forget everything read from the account's live activity (a sign-out, a reset). */
 export function forgetLiveActivity(): void {
+  turnEndedAt.clear();
   useKnownJobs.getState().clear();
   useActivitySnapshot.setState({ result: null, at: 0 });
 }

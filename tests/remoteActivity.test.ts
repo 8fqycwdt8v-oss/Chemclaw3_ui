@@ -120,6 +120,30 @@ describe('a turn running somewhere else', () => {
     });
   });
 
+  it('is not brought back by a snapshot whose read began before the turn ended here', () => {
+    seedConversation();
+    const readAt = Date.now() - 50;
+    useKnownJobs.getState().endTurn(SID);
+    useKnownJobs
+      .getState()
+      .ingestActivity(
+        readActivity(snapshot([session({ turn_running: true })]))!,
+        Date.now(),
+        readAt,
+      );
+    expect(remoteStateOf(useKnownJobs.getState(), SID).turnRunning).toBe(false);
+
+    // A read that began after it is believed.
+    useKnownJobs
+      .getState()
+      .ingestActivity(
+        readActivity(snapshot([session({ turn_running: true })]))!,
+        Date.now() + 10,
+        Date.now() + 10,
+      );
+    expect(remoteStateOf(useKnownJobs.getState(), SID).turnRunning).toBe(true);
+  });
+
   it('is seeded from a session listing only until a snapshot has been read', () => {
     useKnownJobs.getState().seedFromListing([{ session_id: SID, turn_running: true }]);
     expect(remoteStateOf(useKnownJobs.getState(), SID).turnRunning).toBe(true);

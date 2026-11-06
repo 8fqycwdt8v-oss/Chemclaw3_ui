@@ -327,12 +327,16 @@ describe('the touch hint', () => {
       removeEventListener: () => undefined,
     }));
   };
-  const strip = () =>
-    render(
+  const strip = () => {
+    const rendered = render(
       <MemoryRouter>
         <AttentionStrip />
       </MemoryRouter>,
     );
+    // The hint is decided on the next tick.
+    act(() => void vi.advanceTimersByTime(0));
+    return rendered;
+  };
 
   beforeEach(() => {
     vi.useFakeTimers();

@@ -378,7 +378,9 @@ describe('writing a filing again after the service did not answer', () => {
       conversations: { ...s.conversations, [second.id]: second },
       order: [...s.order, second.id],
     }));
-    const fetchMock = respond(503);
+    const fetchMock = vi.fn<(url: string) => Promise<Response>>(() =>
+      Promise.resolve(new Response('{}', { status: 503 })),
+    );
     vi.stubGlobal('fetch', fetchMock);
     await moveToProject(auth, first, 'p1');
     await moveToProject(auth, second.id, 'p1');
@@ -390,7 +392,7 @@ describe('writing a filing again after the service did not answer', () => {
     expect(fetchMock).toHaveBeenCalledTimes(6);
 
     // The service answers for the first conversation only: progress, so the next wait is 30 s again.
-    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+    fetchMock.mockImplementation((url) =>
       Promise.resolve(
         new Response('{}', { status: String(url).includes('s'.repeat(32)) ? 200 : 503 }),
       ),

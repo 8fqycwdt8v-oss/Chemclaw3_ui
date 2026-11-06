@@ -187,16 +187,23 @@ function useTouchHint(anything: boolean): boolean {
   useEffect(() => {
     if (!anything || !window.matchMedia?.('(pointer: coarse)').matches) return;
     const key = stripHintKey(account);
-    try {
-      if (localStorage.getItem(key)) return;
-      localStorage.setItem(key, '1');
-    } catch {
-      // Storage blocked: the hint is shown, and may be shown again.
-    }
-    setShown(true);
-    const timer = setTimeout(() => setShown(false), STRIP_HINT_MS);
+    // Decided after the commit, not in the effect body, so showing it is not a cascading render.
+    const timer = setTimeout(() => {
+      try {
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(key, '1');
+      } catch {
+        // Storage blocked: the hint is shown, and may be shown again.
+      }
+      setShown(true);
+    }, 0);
     return () => clearTimeout(timer);
   }, [anything, account]);
+  useEffect(() => {
+    if (!shown) return;
+    const timer = setTimeout(() => setShown(false), STRIP_HINT_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
   return shown;
 }
 

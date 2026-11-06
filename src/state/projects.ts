@@ -14,6 +14,7 @@ import {
   markProjectsAbsent,
   patchSession,
   projectIdOf,
+  resetProjectsProbe,
   type Project,
 } from '../api/projects.ts';
 import type { TokenGetter } from '../api/client.ts';
@@ -56,6 +57,7 @@ export function loadProjects(auth: TokenGetter): Promise<void> {
 /** Back to "not asked", for a sign-out or a test. */
 export function resetProjects(): void {
   loading = null;
+  resetProjectsProbe();
   useProjects.setState({ status: 'unknown', projects: [], creating: null });
 }
 resetWithHistory(resetProjects);

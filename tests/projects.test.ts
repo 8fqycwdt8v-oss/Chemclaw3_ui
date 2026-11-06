@@ -21,13 +21,8 @@ import type { Conversation } from '../src/state/types.ts';
 import {
   applyPlacements,
   createInCurrentProject,
-  flushPlacements,
-  PLACEMENT_RETRY_CAP_MS,
-  PLACEMENT_RETRY_START_MS,
   isKnownConversation,
-  keepFlushingPlacements,
   loadProjects,
-  placementRetryDelay,
   resetProjects,
   setPlacement,
   useProjects,
@@ -39,6 +34,14 @@ import {
   removeProject,
   renameConversation,
 } from '../src/state/projectEdits.ts';
+
+import {
+  PLACEMENT_RETRY_CAP_MS,
+  PLACEMENT_RETRY_START_MS,
+  flushPlacements,
+  keepFlushingPlacements,
+  placementRetryDelay,
+} from '../src/state/placementRetry.ts';
 
 const auth = () => Promise.resolve(null);
 const respond = (status: number, body: unknown = {}) =>
@@ -346,7 +349,8 @@ describe('writing a filing again after the service did not answer', () => {
   it('retries at growing gaps while the service stays silent, and stops when it is stopped', async () => {
     vi.useFakeTimers();
     const fetchMock = await unanswered();
-    const stop = keepFlushingPlacements(auth, () => 0.5);
+    const stop = new AbortController();
+    void keepFlushingPlacements(auth, stop.signal, () => 0.5);
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
@@ -364,7 +368,7 @@ describe('writing a filing again after the service did not answer', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(fetchMock).toHaveBeenCalledTimes(4);
 
-    stop();
+    stop.abort();
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
@@ -386,7 +390,8 @@ describe('writing a filing again after the service did not answer', () => {
     await moveToProject(auth, second.id, 'p1');
     fetchMock.mockClear();
 
-    const stop = keepFlushingPlacements(auth, () => 0.5);
+    const stop = new AbortController();
+    void keepFlushingPlacements(auth, stop.signal, () => 0.5);
     await vi.advanceTimersByTimeAsync(30_000);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(fetchMock).toHaveBeenCalledTimes(6);
@@ -411,7 +416,7 @@ describe('writing a filing again after the service did not answer', () => {
     const settled = fetchMock.mock.calls.length;
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(fetchMock.mock.calls.length).toBe(settled);
-    stop();
+    stop.abort();
   });
 });
 

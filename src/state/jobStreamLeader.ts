@@ -210,28 +210,14 @@ export function isNote(note: unknown): note is Note {
         typeof note.throttled === 'boolean'
       );
     case 'activity': {
+      // Read by the status layer as `readActivity` flattens it; only its two lists are checked.
       const { activity } = note;
       return (
         isRecord(activity) &&
         typeof note.readAt === 'number' &&
         typeof note.at === 'number' &&
         Array.isArray(activity.sessions) &&
-        activity.sessions.every(
-          (row) =>
-            isRecord(row) &&
-            isString(row.sessionId) &&
-            typeof row.turnRunning === 'boolean' &&
-            typeof row.awaiting === 'number',
-        ) &&
-        Array.isArray(activity.jobs) &&
-        activity.jobs.every(
-          (job) =>
-            isRecord(job) &&
-            isString(job.jobId) &&
-            isString(job.sessionId) &&
-            typeof job.running === 'boolean',
-        ) &&
-        (activity.generatedAt === null || isString(activity.generatedAt))
+        Array.isArray(activity.jobs)
       );
     }
     default:

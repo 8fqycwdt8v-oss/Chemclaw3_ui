@@ -8,10 +8,10 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Activity, CircleCheck, CircleHelp, Loader, Plus } from 'lucide-react';
+import { Activity, CircleCheck, CircleHelp, Loader, Plus, TriangleAlert } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { keys, queryClient } from '../api/queryClient.ts';
-import { StaleMark } from './AttentionStrip.tsx';
+import { STALE } from './AttentionStrip.tsx';
 import { useChatStore } from '../state/chatStore.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { projectsEnabled, useProjects } from '../state/projects.ts';
@@ -381,8 +381,10 @@ export function ActivityBoard(): React.JSX.Element {
           <Activity aria-hidden className="size-6" /> Activity
         </h2>
         {stale && (
-          <p className="mb-1">
-            <StaleMark words />
+          <p className="mb-1 inline-flex items-center gap-1 text-xs text-warn-ink">
+            <TriangleAlert aria-hidden className="size-3.5" />
+            last known
+            <span className="sr-only-live">{STALE}</span>
           </p>
         )}
         {!empty && (

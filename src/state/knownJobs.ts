@@ -148,10 +148,10 @@ const MAX_ENDED_TURNS = 200;
 /**
  * Runs the last snapshots stopped listing as open, kept for `GONE_GRACE_MS`. A run that finished
  * between one snapshot and the next frame about it is otherwise unknown to both the takeover
- * reconcile and the tracker, and its ending is never asked for.
+ * reconcile and the tracker, and its ending is never asked for. Expired on every read, which the
+ * tracker makes every few seconds, so the set stays as small as the runs of the last two minutes.
  */
 export const GONE_GRACE_MS = 2 * 60_000;
-const MAX_GONE = 200;
 const goneRuns = new Map<string, { record: KnownJobRecord; at: number }>();
 
 /** Runs a snapshot dropped within the grace period and no ending has been seen for. */
@@ -227,6 +227,7 @@ export const useKnownJobs = create<KnownJobsState>()((set) => ({
         // A question waiting on the person is listed with the runs, but it is not a calculation.
         if (!job.running || job.kind === 'awaiting') continue;
         const key = runKey(job.jobId, job.sessionId);
+        goneRuns.delete(key);
         next[key] = {
           jobId: job.jobId,
           sessionId: job.sessionId,
@@ -235,12 +236,9 @@ export const useKnownJobs = create<KnownJobsState>()((set) => ({
           startedAt: job.startedAt ?? s.jobs[key]?.startedAt ?? now,
         };
       }
-      for (const key of Object.keys(next)) goneRuns.delete(key);
       for (const key of Object.keys(s.jobs)) {
-        if (Object.hasOwn(next, key)) continue;
-        goneRuns.delete(key);
-        goneRuns.set(key, { record: s.jobs[key] as KnownJobRecord, at: now });
-        if (goneRuns.size > MAX_GONE) goneRuns.delete(goneRuns.keys().next().value as string);
+        if (!Object.hasOwn(next, key))
+          goneRuns.set(key, { record: s.jobs[key] as KnownJobRecord, at: now });
       }
       const sessions = dictionary<RemoteSession>();
       for (const row of activity.sessions) {

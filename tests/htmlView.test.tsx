@@ -261,7 +261,7 @@ describe('with a sandbox origin', () => {
       expect(SCRIPT_RISKS).not.toMatch(/navigate/);
       const link = screen.getByRole('link', { name: 'How the sandbox works' });
       expect(link.getAttribute('href')).toBe(
-        'https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/blob/main/README.md#html-sandbox-artefacts',
+        'http://git-server.internal:3030/robert/Chemclaw3_ui/src/branch/main/README.md#html-sandbox-artefacts',
       );
       expect(link.getAttribute('rel')).toContain('noopener');
     },

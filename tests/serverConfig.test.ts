@@ -86,7 +86,7 @@ const base: BffConfig = {
   htmlScriptsDefault: true,
   logLevel: 'error',
   clientLogLevel: 'info',
-  docsBaseUrl: 'https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/blob/main/',
+  docsBaseUrl: 'http://git-server.internal:3030/robert/Chemclaw3_ui/src/branch/main/',
 };
 
 const config = (over: Partial<BffConfig> = {}): BffConfig => ({ ...base, ...over });

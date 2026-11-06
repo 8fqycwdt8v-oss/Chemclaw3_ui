@@ -1,4 +1,5 @@
 import dgram from 'node:dgram';
+import net from 'node:net';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 
 /**
@@ -227,6 +228,67 @@ test.describe('WebRTC', () => {
       udp?.close();
     }
   });
+});
+
+/** Where the resource-hint probe aims; a TCP listener there counts what the browser opened. */
+const HINT_PROBE_PORT = 47141;
+
+/** A TCP listener on the hint probe's port, counting connections (a control connection first). */
+async function tcpListener(): Promise<{ connections: () => number; close: () => Promise<void> }> {
+  let connections = 0;
+  const server = net.createServer((socket) => {
+    connections += 1;
+    socket.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(HINT_PROBE_PORT, '127.0.0.1', resolve));
+  const control = net.connect(HINT_PROBE_PORT, '127.0.0.1');
+  await expect.poll(() => connections).toBe(1);
+  control.destroy();
+  connections = 0;
+  return {
+    connections: () => connections,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+test('a running page cannot open a connection through resource hints', async ({
+  page,
+  isMobile,
+}) => {
+  // One TCP port, so one project at a time; hint handling is not viewport-dependent.
+  test.skip(isMobile, 'the TCP listener is a single port');
+  const tcp = await tcpListener();
+  try {
+    // Control: on a page with no policy the same hints do open a connection, so a zero below is
+    // the sandbox's doing and not a browser that ignores hints.
+    const open = await page.context().newPage();
+    await open.setContent(
+      `<link rel="preconnect" href="http://127.0.0.1:${HINT_PROBE_PORT}/control">` +
+        `<link rel="prefetch" href="http://127.0.0.1:${HINT_PROBE_PORT}/control">`,
+    );
+    await expect.poll(() => tcp.connections(), { timeout: 10_000 }).toBeGreaterThan(0);
+    await open.close();
+    await page.waitForTimeout(500);
+    const before = tcp.connections();
+
+    const { content } = await openProbe(page, isMobile);
+    await expect(content.locator('#ran')).toHaveText('script ran');
+    // What a page's own script can add: every hint that may open a socket before any fetch, so
+    // `connect-src 'none'` is not what is being leaned on for the ones that are not fetches.
+    await frames(page).content.evaluate((port) => {
+      for (const rel of ['preconnect', 'dns-prefetch', 'prefetch', 'preload']) {
+        const link = document.createElement('link');
+        link.rel = rel;
+        link.href = `http://127.0.0.1:${port}/hint-${rel}`;
+        if (rel === 'preload') link.as = 'fetch';
+        document.head.appendChild(link);
+      }
+    }, HINT_PROBE_PORT);
+    await page.waitForTimeout(2_500);
+    expect(tcp.connections()).toBe(before);
+  } finally {
+    await tcp.close();
+  }
 });
 
 test('the frame cannot navigate itself off the sandbox origin', async ({ page, isMobile }) => {

@@ -108,19 +108,19 @@ None of the `ENTRA_*` values, the scope or the secret is sent to the browser (`G
 
 ### Listeners and the HTML sandbox
 
-| Variable               | Default                                                     | Meaning                                                                                                          |
-| ---------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `PORT`                 | `8080`                                                      | The app listener. (`start.sh` defaults it to 8099; `npm run dev` runs the BFF on `BFF_PORT`, 8787.)              |
-| `BIND_HOST`            | `0.0.0.0`                                                   | The app listener's address.                                                                                      |
-| `CLIENT_DIR`           | `client` beside the server bundle (`dist/client`)           | Where the built SPA is read from. The image sets `/app/dist/client`.                                             |
-| `SANDBOX_ORIGIN`       | unset (sandbox off)                                         | The origin the **browser** reaches the sandbox at, exactly. Unset: HTML artefacts are shown as source.           |
-| `APP_ORIGIN`           | unset                                                       | The origin the **browser** reaches the app at, exactly. Required with `SANDBOX_ORIGIN`, and must differ from it. |
-| `SANDBOX_PORT`         | `8081`                                                      | The sandbox listener's port; 1–65535 (always checked), not `PORT`.                                               |
-| `SANDBOX_BIND_HOST`    | `BIND_HOST`                                                 | The sandbox listener's address.                                                                                  |
-| `METRICS_PORT`         | `8082`                                                      | The metrics listener's port, on `BIND_HOST`; 1–65535, not `PORT` or `SANDBOX_PORT`. Never put a Route on it.     |
-| `HTML_SCRIPTS_DEFAULT` | `off`                                                       | Whether an HTML artefact's script runs without a click. `off` waits for **Run scripts**.                         |
-| `ALLOW_FRAMING`        | `false`                                                     | Lets any origin frame the app (a preview host). Also turns the sandbox **off**.                                  |
-| `DOCS_BASE_URL`        | `https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/blob/main/` | Where the app links to the README; point it at an internal mirror when air-gapped.                               |
+| Variable               | Default                                                            | Meaning                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `PORT`                 | `8080`                                                             | The app listener. (`start.sh` defaults it to 8099; `npm run dev` runs the BFF on `BFF_PORT`, 8787.)              |
+| `BIND_HOST`            | `0.0.0.0`                                                          | The app listener's address.                                                                                      |
+| `CLIENT_DIR`           | `client` beside the server bundle (`dist/client`)                  | Where the built SPA is read from. The image sets `/app/dist/client`.                                             |
+| `SANDBOX_ORIGIN`       | unset (sandbox off)                                                | The origin the **browser** reaches the sandbox at, exactly. Unset: HTML artefacts are shown as source.           |
+| `APP_ORIGIN`           | unset                                                              | The origin the **browser** reaches the app at, exactly. Required with `SANDBOX_ORIGIN`, and must differ from it. |
+| `SANDBOX_PORT`         | `8081`                                                             | The sandbox listener's port; 1–65535 (always checked), not `PORT`.                                               |
+| `SANDBOX_BIND_HOST`    | `BIND_HOST`                                                        | The sandbox listener's address.                                                                                  |
+| `METRICS_PORT`         | `8082`                                                             | The metrics listener's port, on `BIND_HOST`; 1–65535, not `PORT` or `SANDBOX_PORT`. Never put a Route on it.     |
+| `HTML_SCRIPTS_DEFAULT` | `off`                                                              | Whether an HTML artefact's script runs without a click. `off` waits for **Run scripts**.                         |
+| `ALLOW_FRAMING`        | `false`                                                            | Lets any origin frame the app (a preview host). Also turns the sandbox **off**.                                  |
+| `DOCS_BASE_URL`        | `http://git-server.internal:3030/robert/Chemclaw3_ui/src/branch/main/` | Where the app links to the README; point it at an internal mirror when air-gapped.                               |
 
 ### Logging
 

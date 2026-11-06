@@ -282,7 +282,8 @@ describe('two tabs on one account', () => {
       }),
     );
 
-    // A write after the other tab's, so there is something to merge into.
+    // Another tab's write announces itself; a write after it has something to merge into.
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY }));
     useChatStore.getState().appendUserMessage(mine, 'a question');
     flushChatPersistence();
 

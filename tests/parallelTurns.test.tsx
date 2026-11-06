@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { useChatStore } from '../src/state/chatStore.ts';
+import { persistedSlice, useChatStore } from '../src/state/chatStore.ts';
 import { sendMessage, stopTurn } from '../src/state/sendMessage.ts';
 import { cancelHeldSend } from '../src/state/heldSends.ts';
 import { registerAnnouncer } from '../src/state/announce.ts';
@@ -311,7 +311,7 @@ describe('the per-user turn cap', () => {
       .getState()
       .setHeldSend(id, { text: 'held words', since: 1, retryAt: null, attempts: 0 });
 
-    const persisted = useChatStore.persist.getOptions().partialize?.(useChatStore.getState());
+    const persisted = persistedSlice(useChatStore.getState());
 
     expect((persisted as { drafts: Record<string, string> }).drafts[id]).toBe('held words');
   });
@@ -394,11 +394,15 @@ describe('banners', () => {
     const b = store.createConversation();
     store.setBanner({ kind: 'error', text: 'B failed in the background', action: 'reset' }, b);
     store.selectConversation(a);
+    store.setScreen(a);
 
     renderBar();
     expect(screen.queryByText('B failed in the background')).toBeNull();
 
-    await act(async () => useChatStore.getState().selectConversation(b));
+    await act(async () => {
+      useChatStore.getState().selectConversation(b);
+      useChatStore.getState().setScreen(b);
+    });
     expect(screen.getByText('B failed in the background')).toBeTruthy();
   });
 
@@ -408,6 +412,7 @@ describe('banners', () => {
     const b = store.createConversation();
     store.setBanner({ kind: 'error', text: 'B is wedged', action: 'reset' }, b);
     store.selectConversation(b);
+    store.setScreen(b);
 
     renderBar();
     await act(async () => screen.getByRole('button', { name: 'Start a fresh session' }).click());
@@ -427,6 +432,7 @@ describe('banners', () => {
       const b = store.createConversation();
       store.setBanner({ kind: 'warn', text: 'Slow down.', retryAfterSeconds: 90 }, a);
       store.selectConversation(a);
+      store.setScreen(a);
       const first = renderBar();
       expect(screen.getByText('90s')).toBeTruthy();
       first.unmount();
@@ -451,6 +457,7 @@ describe('banners', () => {
     store.setBanner({ kind: 'warn', text: 'about A' }, a);
     store.setBanner({ kind: 'warn', text: 'about B' }, b);
     store.selectConversation(a);
+    store.setScreen(a);
 
     renderBar();
     await act(async () => screen.getByRole('button', { name: 'Dismiss' }).click());

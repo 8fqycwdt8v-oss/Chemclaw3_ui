@@ -970,6 +970,30 @@ let scheduledName: string | null = null;
 let scheduledValue: StorageValue<PersistedState> | null = null;
 let throttleTimer: ReturnType<typeof setTimeout> | null = null;
 let lastWriteAt = 0;
+let idleHandle: number | null = null;
+
+/**
+ * Write when the browser is idle while the page is in front, so a flush (a parse-free but large
+ * `stringify`) does not land in the middle of a token burst; at once where there is no idle
+ * callback or the page is hidden (a hidden page may never get an idle slot).
+ */
+function flushWhenIdle(): void {
+  if (
+    typeof requestIdleCallback !== 'function' ||
+    typeof document === 'undefined' ||
+    document.visibilityState !== 'visible'
+  ) {
+    flushChatPersistence();
+    return;
+  }
+  idleHandle ??= requestIdleCallback(
+    () => {
+      idleHandle = null;
+      flushChatPersistence();
+    },
+    { timeout: 2_000 },
+  );
+}
 
 /**
  * How many conversations this browser has been shown to accept, learned from a refusal, so an
@@ -1021,6 +1045,15 @@ export function forgetConversationOnDisk(...ids: string[]): void {
 }
 
 /**
+ * Whether a tab other than this one may have written the key since this tab last did, learned from
+ * the `storage` event. Until then the merge needs no read of the disk.
+ */
+let diskChanged = true;
+
+/** What this tab last wrote, to merge against while `diskChanged` is false. */
+let lastWritten: { name: string; state: PersistedState } | null = null;
+
+/**
  * Fold in conversations another tab wrote, so two tabs flushing their whole maps do not erase each
  * other's conversations. Same-id collisions keep the newer `updatedAt`; tombstoned ids are skipped.
  * This is not live cross-tab sync — another tab's conversations appear here only after a reload.
@@ -1028,9 +1061,15 @@ export function forgetConversationOnDisk(...ids: string[]): void {
 function mergeWithStored(name: string, next: PersistedState): PersistedState {
   let stored: PersistedState | undefined;
   try {
-    const raw = localStorage.getItem(name);
-    if (!raw) return next;
-    stored = (JSON.parse(raw) as StorageValue<PersistedState>).state;
+    if (!diskChanged && lastWritten?.name === name) {
+      // Nothing wrote the key but this tab since: the disk holds what was last written, which is
+      // not read and parsed again.
+      stored = lastWritten.state;
+    } else {
+      const raw = localStorage.getItem(name);
+      if (!raw) return next;
+      stored = (JSON.parse(raw) as StorageValue<PersistedState>).state;
+    }
   } catch {
     // Unreadable or not ours to parse. There is nothing to merge, and refusing to write would
     // turn an unreadable neighbour into a total loss of our own history.
@@ -1150,9 +1189,86 @@ function mergeWithStored(name: string, next: PersistedState): PersistedState {
   };
 }
 
+/**
+ * What goes to disk for a state: the newest conversations, trimmed, with a streaming message
+ * turned into an interrupted one. The work of a write, so it runs when the write happens
+ * (`flushChatPersistence`), not on every store change.
+ */
+export function persistedSlice(state: ChatState): PersistedState {
+    // Keep only the newest conversations, and never persist a message still marked
+    // 'streaming' — there is no resume endpoint, so on reload it would hang forever.
+    const order = state.order.slice(0, MAX_CONVERSATIONS);
+    const conversations: Record<string, Conversation> = {};
+    for (const id of order) {
+      const conversation = state.conversations[id];
+      if (!conversation) continue;
+      conversations[id] = {
+        ...conversation,
+        messages: conversation.messages
+          // Never persist a watched turn: it would come back as an interrupted turn of this
+          // browser's own.
+          .filter((m) => !(m.role === 'assistant' && m.watched))
+          .slice(-MAX_PERSISTED_MESSAGES)
+          .map((m) =>
+            m.role === 'assistant' && m.status === 'streaming'
+              ? {
+                  ...m,
+                  status: 'aborted' as const,
+                  // Tells the next boot to look for this turn's answer on the server. See
+                  // `AssistantMessage.interruptedByReload`.
+                  interruptedByReload: true,
+                  error: {
+                    kind: 'stream' as ApiErrorKind,
+                    message: 'Interrupted by a page reload.',
+                  },
+                }
+              : m,
+          )
+          .map(withoutDuplicateAnswer),
+      };
+    }
+
+    // The job feed is dropped with its conversation and aged out.
+    const cutoff = Date.now() - JOB_FEED_MAX_AGE_MS;
+    const jobFeed = state.jobFeed.filter(
+      (j) =>
+        j.receivedAt > cutoff && (j.conversationId === null || conversations[j.conversationId]),
+    );
+
+    // `sessionId` is persisted; a dead one is recreated on 404. Drafts are kept only for
+    // conversations that survived the trim.
+    const drafts: Record<string, string> = {};
+    for (const [id, text] of Object.entries(state.drafts)) {
+      if (text && conversations[id]) drafts[id] = text;
+    }
+    // A message still waiting for a slot is not sent by the next boot, but its words come back
+    // in the box rather than vanishing with the page. What was typed after it stays too, under it.
+    for (const [id, held] of Object.entries(state.heldSends)) {
+      if (!conversations[id]) continue;
+      const typed = drafts[id];
+      drafts[id] = mergeReturned(held.text, typed);
+    }
+
+    return {
+      conversations,
+      order,
+      activeId: state.activeId,
+      drafts,
+      jobFeed,
+      // Aged out like the job feed; never dropped for being unread (the claim cannot be
+      // repeated).
+      digests: state.digests.filter((d) => d.receivedAt > cutoff),
+      // Aged on the countdown's freshness (`checkInFreshAt`): a week-old countdown is wrong,
+      // not just old.
+      checkIns: state.checkIns.filter((c) => checkInFreshAt(c) > cutoff),
+      notifyOnJobComplete: state.notifyOnJobComplete,
+    };
+}
+
 function writeChatStorageNow(name: string, value: StorageValue<PersistedState>): void {
   if (!storageWritable) return;
-  const merged = mergeWithStored(name, value.state);
+  // The store hands over its live state; the slice is made now, once per write.
+  const merged = mergeWithStored(name, persistedSlice(value.state as unknown as ChatState));
   /** How many conversations this write *wanted* to keep, before the learned cap trimmed it. */
   const wanted = merged.order.length;
   let state: PersistedState | null = withinLearnedCap(merged);
@@ -1164,6 +1280,8 @@ function writeChatStorageNow(name: string, value: StorageValue<PersistedState>):
   while (state) {
     try {
       localStorage.setItem(name, JSON.stringify({ ...value, state }));
+      lastWritten = { name, state };
+      diskChanged = false;
       // Never to zero: a cap of nothing is the empty-state bug again by another route.
       if (shed) {
         learnedConversationCap = Math.max(1, Math.min(learnedConversationCap, state.order.length));
@@ -1190,6 +1308,10 @@ export function flushChatPersistence(): void {
     clearTimeout(throttleTimer);
     throttleTimer = null;
   }
+  if (idleHandle !== null) {
+    cancelIdleCallback(idleHandle);
+    idleHandle = null;
+  }
   if (scheduledName === null || scheduledValue === null) return;
   const name = scheduledName;
   const value = scheduledValue;
@@ -1199,7 +1321,51 @@ export function flushChatPersistence(): void {
   writeChatStorageNow(name, value);
 }
 
+/**
+ * Written by the tab that forgets the history, so every other tab of this browser forgets its own
+ * copy too: a tab left open on the account would otherwise write it back on its next flush.
+ */
+const FORGOTTEN_KEY = 'chemclaw3.forgotten';
+
+/**
+ * Take a newer `lastViewedAt` from what another tab wrote, so reading a conversation in one tab
+ * clears its "new" mark in the others without a reload. Nothing else is taken from it.
+ */
+function adoptViewedFrom(raw: string): void {
+  try {
+    const stored = (JSON.parse(raw) as StorageValue<PersistedState>).state;
+    if (!stored?.conversations) return;
+    const now = Date.now();
+    useChatStore.setState((s) => {
+      let conversations: Record<string, Conversation> | null = null;
+      for (const [id, theirs] of Object.entries(stored.conversations)) {
+        const ours = Object.hasOwn(s.conversations, id) ? s.conversations[id] : undefined;
+        const at = typeof theirs?.lastViewedAt === 'number' ? Math.min(theirs.lastViewedAt, now) : 0;
+        if (ours && at > (ours.lastViewedAt ?? 0)) {
+          conversations ??= { ...s.conversations };
+          conversations[id] = { ...ours, lastViewedAt: at };
+        }
+      }
+      return conversations ? { conversations } : {};
+    });
+  } catch {
+    // Not ours to parse: nothing to adopt.
+  }
+}
+
 if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === FORGOTTEN_KEY) {
+      if (event.newValue) forgetLocalHistory({ remote: true });
+      return;
+    }
+    if (event.key !== null && !event.key.startsWith(`${CHAT_STORAGE_BASE}.`)) return;
+    diskChanged = true;
+    const raw = event.newValue;
+    if (raw && event.key === useChatStore.persist.getOptions().name) {
+      setTimeout(() => adoptViewedFrom(raw), 0);
+    }
+  });
   window.addEventListener('pagehide', flushChatPersistence);
   window.addEventListener('beforeunload', flushChatPersistence);
   window.addEventListener('pagehide', abandonTurnOnUnload);
@@ -1237,18 +1403,27 @@ const chatStorage: PersistStorage<PersistedState> = {
     scheduledValue = value;
     const elapsed = Date.now() - lastWriteAt;
     if (elapsed >= PERSIST_THROTTLE_MS) {
-      flushChatPersistence();
+      flushWhenIdle();
       return;
     }
     if (throttleTimer === null) {
       throttleTimer = setTimeout(() => {
         throttleTimer = null;
-        flushChatPersistence();
+        flushWhenIdle();
       }, PERSIST_THROTTLE_MS - elapsed);
     }
   },
 
   removeItem(name) {
+    // Whatever was waiting to be written belongs to the history being removed.
+    if (throttleTimer !== null) clearTimeout(throttleTimer);
+    throttleTimer = null;
+    if (idleHandle !== null) cancelIdleCallback(idleHandle);
+    idleHandle = null;
+    scheduledName = null;
+    scheduledValue = null;
+    lastWritten = null;
+    diskChanged = true;
     try {
       localStorage.removeItem(name);
     } catch {
@@ -1288,7 +1463,7 @@ export function resetWithHistory(reset: () => void): void {
  * live in `localStorage`, which sign-out must empty itself. `clearAll` first (it
  * writes through persist), then remove the key. Also used by "Reset app".
  */
-export function forgetLocalHistory(opts?: { stopped?: boolean }): void {
+export function forgetLocalHistory(opts?: { stopped?: boolean; remote?: boolean }): void {
   useChatStore.getState().clearAll(opts);
   supersededRuns.clear();
   // Everything else this browser keeps about the account that is not in this store (the project
@@ -1302,6 +1477,14 @@ export function forgetLocalHistory(opts?: { stopped?: boolean }): void {
   useToasts.getState().clear();
   forgetNotifyDetails();
   useChatStore.persist.clearStorage();
+  // Tell this browser's other tabs; the one that heard it does not echo.
+  if (!opts?.remote) {
+    try {
+      localStorage.setItem(FORGOTTEN_KEY, String(Date.now()));
+    } catch {
+      // Blocked storage has no other tab to tell.
+    }
+  }
 }
 
 /**
@@ -2352,76 +2535,9 @@ export const useChatStore = create<ChatState>()(
         return { ...current, ...(saved?.conversations ? withReadState(saved) : saved) };
       },
 
-      partialize: (state) => {
-        // Keep only the newest conversations, and never persist a message still marked
-        // 'streaming' — there is no resume endpoint, so on reload it would hang forever.
-        const order = state.order.slice(0, MAX_CONVERSATIONS);
-        const conversations: Record<string, Conversation> = {};
-        for (const id of order) {
-          const conversation = state.conversations[id];
-          if (!conversation) continue;
-          conversations[id] = {
-            ...conversation,
-            messages: conversation.messages
-              // Never persist a watched turn: it would come back as an interrupted turn of this
-              // browser's own.
-              .filter((m) => !(m.role === 'assistant' && m.watched))
-              .slice(-MAX_PERSISTED_MESSAGES)
-              .map((m) =>
-                m.role === 'assistant' && m.status === 'streaming'
-                  ? {
-                      ...m,
-                      status: 'aborted' as const,
-                      // Tells the next boot to look for this turn's answer on the server. See
-                      // `AssistantMessage.interruptedByReload`.
-                      interruptedByReload: true,
-                      error: {
-                        kind: 'stream' as ApiErrorKind,
-                        message: 'Interrupted by a page reload.',
-                      },
-                    }
-                  : m,
-              )
-              .map(withoutDuplicateAnswer),
-          };
-        }
-
-        // The job feed is dropped with its conversation and aged out.
-        const cutoff = Date.now() - JOB_FEED_MAX_AGE_MS;
-        const jobFeed = state.jobFeed.filter(
-          (j) =>
-            j.receivedAt > cutoff && (j.conversationId === null || conversations[j.conversationId]),
-        );
-
-        // `sessionId` is persisted; a dead one is recreated on 404. Drafts are kept only for
-        // conversations that survived the trim.
-        const drafts: Record<string, string> = {};
-        for (const [id, text] of Object.entries(state.drafts)) {
-          if (text && conversations[id]) drafts[id] = text;
-        }
-        // A message still waiting for a slot is not sent by the next boot, but its words come back
-        // in the box rather than vanishing with the page. What was typed after it stays too, under it.
-        for (const [id, held] of Object.entries(state.heldSends)) {
-          if (!conversations[id]) continue;
-          const typed = drafts[id];
-          drafts[id] = mergeReturned(held.text, typed);
-        }
-
-        return {
-          conversations,
-          order,
-          activeId: state.activeId,
-          drafts,
-          jobFeed,
-          // Aged out like the job feed; never dropped for being unread (the claim cannot be
-          // repeated).
-          digests: state.digests.filter((d) => d.receivedAt > cutoff),
-          // Aged on the countdown's freshness (`checkInFreshAt`): a week-old countdown is wrong,
-          // not just old.
-          checkIns: state.checkIns.filter((c) => checkInFreshAt(c) > cutoff),
-          notifyOnJobComplete: state.notifyOnJobComplete,
-        };
-      },
+      // A pass-through: the store hands `chatStorage` the live state and the slice is built when
+      // the write happens (`persistedSlice`), not on every token.
+      partialize: (state) => state as unknown as PersistedState,
     },
   ),
 );

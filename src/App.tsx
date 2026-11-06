@@ -21,6 +21,7 @@ import { setSwitcherOpener } from './state/switcherEvents.ts';
 import { useShortcuts, type Shortcut } from './hooks/useShortcuts.ts';
 import { ShortcutSheet } from './components/ShortcutSheet.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
+import { TabStrip } from './components/TabStrip.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { MessageList } from './components/MessageList.tsx';
 import { Composer } from './components/Composer.tsx';
@@ -456,6 +457,7 @@ export function AppShell({
           onOpenSwitcher={() => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 }))}
           conversationId={children ? undefined : conversationId}
         />
+        <TabStrip activeId={children ? undefined : conversationId} />
         {/* The rail is a sibling of <main>, not inside it, and takes the same `conversationId` as the transcript. */}
         <div className="flex min-h-0 flex-1">
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">

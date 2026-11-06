@@ -16,6 +16,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import type { AuthProvider } from '../src/auth/types.ts';
+import { markUserStreamAbsent, resetUserStreamProbe } from '../src/state/userStream.ts';
+
+// What follows describes the per-conversation streams, which a service without `GET /events` gets.
+// The user stream is in `tests/userStream.test.ts`.
+beforeEach(() => markUserStreamAbsent());
+afterEach(() => resetUserStreamProbe());
 
 const SID = 'a'.repeat(32);
 
@@ -156,6 +162,8 @@ async function load(): Promise<{
 }> {
   const { useJobStreams } = await import('../src/hooks/useJobStreams.ts');
   const { useChatStore } = await import('../src/state/chatStore.ts');
+  // The per-conversation streams are what this file is about: a service without `GET /events`.
+  (await import('../src/state/userStream.ts')).markUserStreamAbsent();
   useChatStore.setState({
     conversations: {
       c1: {

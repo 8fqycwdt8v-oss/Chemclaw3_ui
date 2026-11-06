@@ -40,7 +40,7 @@ function serveSessions(answers: Answer[]) {
     const url = typeof input === 'string' ? input : input.toString();
     // The sidebar also asks for the conversations other people shared with this person — a
     // different listing, answered here with none so it cannot consume the owned pages below.
-    if (url.endsWith('/projects')) {
+    if (/\/projects(\?.*)?$/.test(url)) {
       return Promise.resolve(new Response('{"detail":"not found"}', { status: 404 }));
     }
     if (url.includes('/sessions/shared')) {

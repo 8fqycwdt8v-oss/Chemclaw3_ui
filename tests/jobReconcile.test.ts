@@ -145,7 +145,21 @@ describe('what the registry’s answer becomes', () => {
   it('is a completion carrying the run’s result', () => {
     expect(
       terminalEventFrom(status({ job_id: 'j1', status: 'completed', result: { converged: true } })),
-    ).toEqual({ type: 'job_completed', job_id: 'j1', summary: { converged: true } });
+    ).toEqual({
+      type: 'job_completed',
+      job_id: 'j1',
+      session_id: '',
+      summary: { converged: true },
+    });
+  });
+
+  it('carries the conversation the caller says the run was launched from', () => {
+    expect(terminalEventFrom(status({ job_id: 'j1', status: 'completed' }), SID)).toMatchObject({
+      session_id: SID,
+    });
+    expect(
+      terminalEventFrom(status({ job_id: 'j2', status: 'failed', summary: 'x' }), SID),
+    ).toMatchObject({ session_id: SID });
   });
 
   it.each([
@@ -156,6 +170,7 @@ describe('what the registry’s answer becomes', () => {
     expect(terminalEventFrom(status({ job_id: 'j2', status: word, summary }))).toEqual({
       type: 'job_failed',
       job_id: 'j2',
+      session_id: '',
       reason,
     });
   });
@@ -194,7 +209,7 @@ describe('reconciling', () => {
     expect(leader.notes).toEqual([
       {
         kind: 'job',
-        event: { type: 'job_completed', job_id: 'done', summary: {} },
+        event: { type: 'job_completed', job_id: 'done', session_id: SID, summary: {} },
         sessionId: SID,
         backlog: false,
       },

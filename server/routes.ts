@@ -12,6 +12,13 @@ import { CALC_ARTIFACT_REF } from '../shared/exhibitConstants.ts';
 const SID = '([0-9a-f]{32})';
 
 /**
+ * A project id: the service mints `uuid4().hex` (`agent/projects.py`), so exactly the shape of a
+ * session id, and a narrow pattern doubles as traversal protection. A longer id would be a 404
+ * upstream anyway (its own bound is 64).
+ */
+const PID = '([0-9a-f]{32})';
+
+/**
  * Knowledge-note ids: `note-{slug}`, where the slug may be model-written, so the set is everything
  * `encodeURIComponent` emits (including `!~*'()` and `%`). The segment is forwarded still-encoded;
  * `isTraversal` refuses anything a normalising hop would decode into a traversal. The length cap
@@ -111,6 +118,59 @@ function onlySessionId(search: string): boolean {
   );
 }
 
+/**
+ * Parse a raw query into its pairs, or `null` when it holds a malformed escape. Used by the
+ * validators below so each states only which keys it admits.
+ */
+function pairsOf(search: string): [string, string][] | null {
+  try {
+    decodeURIComponent(search.replace(/\+/g, ' '));
+    return [...new URLSearchParams(search).entries()];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A query holding at most the named keys, each at most once, each value checked by its own
+ * pattern. An empty query is admitted. Anything else (a stray key, a repeated key) is refused, so
+ * what reaches the service is what this app sends.
+ */
+function onlyKeys(patterns: Readonly<Record<string, RegExp>>): (search: string) => boolean {
+  return (search) => {
+    if (search === '') return true;
+    const pairs = pairsOf(search);
+    if (!pairs) return false;
+    const seen = new Set<string>();
+    return pairs.every(([key, value]) => {
+      const pattern = patterns[key];
+      if (!pattern || seen.has(key) || !pattern.test(value)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+}
+
+/** An ISO-8601 instant with an offset, which is what `GET /activity?since=` parses. */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * A session-list cursor: base64url with the padding stripped (`encode_session_cursor`), a
+ * timestamp and a session id inside, so well under 200 characters.
+ */
+const SESSION_CURSOR = /^[A-Za-z0-9_-]{1,200}$/;
+
+/** A user-stream cursor: `<event id>-<launch seq>`, both up to 18 digits (`_CURSOR` upstream). */
+const EVENTS_CURSOR = /^[0-9]{1,18}-[0-9]{1,18}$/;
+
+const activityQuery = onlyKeys({ since: ISO_INSTANT });
+const eventsQuery = onlyKeys({ after: EVENTS_CURSOR });
+const projectsQuery = onlyKeys({ include_archived: /^(?:true|false)$/ });
+const sessionsQuery = onlyKeys({
+  after: SESSION_CURSOR,
+  project: new RegExp(`^${PID}$`),
+});
+
 /** What a proposal proposes. Two values, because the service's `ProposalKind` has exactly two. */
 const KIND = '(skill|profile)';
 
@@ -160,8 +220,22 @@ export const ROUTES: readonly Route[] = [
   { method: 'POST', pattern: /^\/api\/sessions$/, target: () => '/sessions', sse: false },
   // The deployment's agent profiles, so the picker never hardcodes names.
   { method: 'GET', pattern: /^\/api\/profiles$/, target: () => '/profiles', sse: false },
-  // Added by the companion backend change: list the caller's sessions.
-  { method: 'GET', pattern: /^\/api\/sessions$/, target: () => '/sessions', sse: false },
+  // The caller's sessions, one page at a time (`after`), or those filed in one of their projects
+  // (`project`; a project that is not theirs is a 404 upstream).
+  {
+    method: 'GET',
+    pattern: /^\/api\/sessions$/,
+    target: () => '/sessions',
+    query: sessionsQuery,
+    sse: false,
+  },
+  // Rename a conversation (its owner) and/or file it in one of the caller's own projects.
+  {
+    method: 'PATCH',
+    pattern: new RegExp(`^/api/sessions/${SID}$`),
+    target: (m) => `/sessions/${m[1]}`,
+    sse: false,
+  },
   // Added by the companion backend change: read a transcript back after a reload.
   {
     method: 'GET',
@@ -225,6 +299,46 @@ export const ROUTES: readonly Route[] = [
     pattern: new RegExp(`^/api/sessions/${SID}/events$`),
     target: (m) => `/sessions/${m[1]}/events`,
     sse: true,
+  },
+  // The ONE per-user event stream: every conversation's job starts and endings, open questions and
+  // artefact writes, read by cursor and claiming nothing. SSE, and holds one of the same per-user
+  // slots as the per-conversation streams. `Last-Event-ID` is forwarded with the other headers.
+  {
+    method: 'GET',
+    pattern: /^\/api\/events$/,
+    target: () => '/events',
+    query: eventsQuery,
+    sse: true,
+  },
+  // What the caller's conversations are doing now, in one answer.
+  {
+    method: 'GET',
+    pattern: /^\/api\/activity$/,
+    target: () => '/activity',
+    query: activityQuery,
+    sse: false,
+  },
+  // The caller's projects: their own folders for conversations.
+  {
+    method: 'GET',
+    pattern: /^\/api\/projects$/,
+    target: () => '/projects',
+    query: projectsQuery,
+    sse: false,
+  },
+  { method: 'POST', pattern: /^\/api\/projects$/, target: () => '/projects', sse: false },
+  {
+    method: 'PATCH',
+    pattern: new RegExp(`^/api/projects/${PID}$`),
+    target: (m) => `/projects/${m[1]}`,
+    sse: false,
+  },
+  // Its conversations are unplaced, never deleted.
+  {
+    method: 'DELETE',
+    pattern: new RegExp(`^/api/projects/${PID}$`),
+    target: (m) => `/projects/${m[1]}`,
+    sse: false,
   },
   {
     method: 'POST',

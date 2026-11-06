@@ -41,12 +41,7 @@ import {
 import { DESIGN_STATUSES } from '../shared/protocols.ts';
 import { EVENT_MODELS, EVENT_SCHEMAS, GUESSED_FALLBACKS } from '../shared/generated/events.ts';
 import type { TurnEventKind } from '../shared/generated/events.ts';
-import {
-  PROVISIONAL_ROUTES,
-  clientRequests,
-  normalizeTemplate,
-  whitelistTemplate,
-} from './clientRequests.ts';
+import { clientRequests, normalizeTemplate, whitelistTemplate } from './clientRequests.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the document is data, read by shape */
 type Schema = Record<string, any>;
@@ -101,22 +96,6 @@ describe('the routes the BFF forwards', () => {
   });
 });
 
-describe('the provisional routes', () => {
-  it('are in neither the contract nor the BFF whitelist, so the step that adds one deletes its entry', () => {
-    for (const route of PROVISIONAL_ROUTES) {
-      const [method, template] = route.split(' ') as [string, string];
-      expect(
-        registered.has(route),
-        `${route} is now in the pinned contract: delete it from PROVISIONAL_ROUTES (tests/clientRequests.ts)`,
-      ).toBe(false);
-      expect(
-        forwarded(method, template),
-        `${route} is now forwarded by the BFF: delete it from PROVISIONAL_ROUTES (tests/clientRequests.ts)`,
-      ).toBe(false);
-    }
-  });
-});
-
 describe('the requests this client makes', () => {
   const requests = clientRequests();
 
@@ -125,17 +104,15 @@ describe('the requests this client makes', () => {
     expect(requests.length).toBeGreaterThan(40);
   });
 
-  it('go to routes the document declares, or to one listed as provisional', () => {
+  it('go to routes the document declares', () => {
     const unknown = requests
-      .filter((request) => !PROVISIONAL_ROUTES.has(`${request.method} ${request.template}`))
       .filter((request) => !registered.has(`${request.method} ${request.template}`))
       .map((request) => `${request.method} ${request.template} (${request.file}:${request.line})`);
     expect(unknown, 'requested here and declared nowhere in the pinned contract').toEqual([]);
   });
 
-  it('go through routes the BFF forwards, bar the provisional ones', () => {
+  it('go through routes the BFF forwards', () => {
     const blocked = requests
-      .filter((request) => !PROVISIONAL_ROUTES.has(`${request.method} ${request.template}`))
       .filter((request) => !forwarded(request.method, request.template))
       .map((request) => `${request.method} ${request.template} (${request.file}:${request.line})`);
     expect(
@@ -146,20 +123,28 @@ describe('the requests this client makes', () => {
 
   it('read the files that name the base URL too, not a fixed list of three', () => {
     const files = new Set(requests.map((request) => request.file));
-    // The activity and project reads live in files the old list did not name.
+    // The activity, project and user-stream requests live in files the old list did not name.
     expect(files.has('src/api/activity.ts')).toBe(true);
     expect(files.has('src/api/projects.ts')).toBe(true);
-    expect(files.has('src/api/projectWrites.ts')).toBe(true);
+    expect(files.has('src/state/userStream.ts')).toBe(true);
   });
 
-  it('find every provisional route this client calls, so the list cannot go stale', () => {
+  it('include the multi-project requests, each checked against the contract and the whitelist', () => {
     const called = new Set(requests.map((request) => `${request.method} ${request.template}`));
-    for (const route of PROVISIONAL_ROUTES) {
-      // `GET /events` is reserved: nothing requests it yet.
-      if (route === 'GET /events') continue;
-      expect(called.has(route), `${route} is listed as provisional and nothing calls it`).toBe(
-        true,
-      );
+    for (const route of [
+      'GET /activity',
+      'GET /events',
+      'GET /projects',
+      'POST /projects',
+      'PATCH /projects/{}',
+      'DELETE /projects/{}',
+      'PATCH /sessions/{}',
+      'GET /sessions',
+    ]) {
+      expect(called.has(route), `${route} is not found in the client's source`).toBe(true);
+      expect(registered.has(route), `${route} is not in the pinned contract`).toBe(true);
+      const [method, template] = route.split(' ') as [string, string];
+      expect(forwarded(method, template), `${route} is not forwarded by the BFF`).toBe(true);
     }
   });
 
@@ -222,6 +207,8 @@ const DISPOSITION = {
   job_completed: 'row',
   job_failed: 'row',
   awaiting_answer: 'other-consumer',
+  // The user stream's opening frame: a position and no news; the stream consumer reads it.
+  stream_ready: 'other-consumer',
   capability_degraded: 'message',
   note_recorded: 'row',
   approval_request: 'row',

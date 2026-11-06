@@ -160,6 +160,7 @@ describe('the schedule', () => {
     conversationWith(['late']);
     useKnownJobs.getState().ingestActivity({
       sessions: [],
+      generatedAt: null,
       jobs: [
         {
           jobId: 'elsewhere',
@@ -195,6 +196,7 @@ describe('the schedule', () => {
   it('forgets a known run once its ending is published', async () => {
     useKnownJobs.getState().ingestActivity({
       sessions: [],
+      generatedAt: null,
       jobs: [
         {
           jobId: 'elsewhere',

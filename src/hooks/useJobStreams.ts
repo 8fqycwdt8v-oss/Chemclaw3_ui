@@ -1,12 +1,16 @@
 /**
- * Consume `GET /sessions/{id}/events` — the durable-job push-back stream — for the active
- * conversation and the most recently used ones, so a completion is seen wherever the chemist is.
+ * Hold the account's job streams so a completion is seen wherever the chemist is.
  *
- * - The backend caps event streams per user (429 beyond it). One tab per account holds the streams
- *   (`src/state/jobStreamLeader.ts`); every tab declares what it wants watched, and only the leader
- *   opens. The budget only ever moves down.
- * - The claim is destructive and shared with other consumers, so a missed event is expected, not an
- *   error.
+ * - One tab per account holds them (`src/state/jobStreamLeader.ts`), because the backend caps event
+ *   streams per user (429 beyond it). Every tab declares what it wants watched; only the leader
+ *   opens.
+ * - **The user stream** (`GET /events`, `src/state/userStream.ts`) is the way: one non-destructive,
+ *   resumable stream for every conversation, using one of the per-user slots. The leader opens it
+ *   first.
+ * - **The fallback** is `GET /sessions/{id}/events` for the active conversation and the most
+ *   recent ones, used only when the service answers the user stream with no such route. That claim
+ *   is destructive and shared with the model, so a missed event is expected, not an error; the
+ *   budget only ever moves down.
  * - A silent stream stays open; only the connect phase is bounded.
  */
 
@@ -25,9 +29,18 @@ import { logger } from '../lib/logger.ts';
 import { readEventStream } from '../lib/sse.ts';
 // The one backoff implementation.
 import { MAX_BACKOFF_MS, backoff, sleep } from '../lib/backoff.ts';
+import { sessionIdOf } from '../../shared/events.ts';
 import { createStreamLeader, type Note, type StreamLeader } from '../state/jobStreamLeader.ts';
-import { reconcileAfterTakeover } from '../state/jobReconcile.ts';
+import { awaitedJobs, checkJob, reconcileAfterTakeover } from '../state/jobReconcile.ts';
 import { createJobTracker } from '../state/jobTracker.ts';
+import { useKnownJobs } from '../state/knownJobs.ts';
+import {
+  USER_STREAM_KEY,
+  newUserStreamMemory,
+  runUserStream,
+  userStreamAbsent,
+  type UserStreamSink,
+} from '../state/userStream.ts';
 import { setLeaderCheck } from '../state/notifyEvents.ts';
 import { refreshActivity } from '../state/activitySync.ts';
 import { CSRF_HEADER, CSRF_VALUE } from '../../shared/auth.ts';
@@ -47,9 +60,13 @@ const MAX_JOB_STREAMS = 3;
 const SERVICE_STREAM_CAP = 5;
 
 /**
- * How many job streams the account may hold: the usual few, fewer while turns are being followed,
- * one when this tab has been told it is over its share. A primitive, so subscribing to it costs
- * nothing per token.
+ * How many per-conversation job streams the account may hold: the usual few, fewer while turns are
+ * being followed, one when this tab has been told it is over its share. A primitive, so
+ * subscribing to it costs nothing per token.
+ *
+ * It budgets the fallback. The user stream is one more slot of the same five and replaces those
+ * streams rather than adding to them, so with it open the account holds 1 plus the turns being
+ * followed (at most `MAX_PARALLEL_TURNS`), which never exceeds the cap.
  */
 export function eventStreamBudget(s: ChatState): number {
   if (s.jobStreamsThrottled) return 1;
@@ -143,6 +160,14 @@ function applyNote(note: Note): void {
       return;
     case 'awaiting':
       store.noteAwaiting(note.event);
+      // Which conversation the question is in, when the frame says (an older service does not).
+      useKnownJobs
+        .getState()
+        .noteAwaitingRequest(
+          note.event.request_id,
+          sessionIdOf(note.event),
+          note.event.state === 'waiting',
+        );
       return;
     case 'exhibit':
       // Refetch, never open: a push is somebody else's act, not an answer to a question this
@@ -236,12 +261,94 @@ export function useJobStreams(): void {
     };
 
     /**
+     * Which streams this leader holds: `probing` and `user` hold the one user stream (a service
+     * that has it), `sessions` holds one stream per watched conversation (a service that does not).
+     */
+    let mode: 'user' | 'sessions' = userStreamAbsent() ? 'sessions' : 'user';
+    let user: AbortController | null = null;
+    /** Where the user stream resumes from, for the length of this tab's leadership. */
+    let memory = newUserStreamMemory();
+    let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /**
+     * Re-read the snapshot after a gap or a start elsewhere, then ask the registry about every
+     * run this browser awaited that the snapshot says has ended. Debounced: a burst of frames is one
+     * read.
+     */
+    const reconcile = (): void => {
+      if (reconcileTimer !== undefined) return;
+      reconcileTimer = setTimeout(() => {
+        reconcileTimer = undefined;
+        void (async () => {
+          const before = new Set(Object.keys(useKnownJobs.getState().jobs));
+          const result = await refreshActivity(auth);
+          if (result.state !== 'ok' || !joined.isLeader()) return;
+          const stillOpen = new Set(
+            result.activity.jobs.filter((j) => j.running).map((j) => j.jobId),
+          );
+          const ended = new Set(result.activity.jobs.filter((j) => !j.running).map((j) => j.jobId));
+          // Runs this browser awaited that have ended, and runs the last snapshot had open that
+          // this one does not: the ending's frame may have been missed.
+          const state = useChatStore.getState();
+          const asked = awaitedJobs(state);
+          const vanished = [...before]
+            .filter((id) => !stillOpen.has(id))
+            .map((id) => result.activity.jobs.find((j) => j.jobId === id))
+            .filter((j): j is NonNullable<typeof j> => j !== undefined)
+            .map((j) => ({ jobId: j.jobId, sessionId: j.sessionId, startedAt: j.startedAt ?? 0 }));
+          const byId = new Map([...vanished, ...asked].map((j) => [j.jobId, j]));
+          await Promise.all(
+            [...byId.values()]
+              .filter((j) => ended.has(j.jobId))
+              .map((j) => checkJob(joined, j, auth)),
+          );
+          tracker.wake();
+        })();
+      }, 800);
+    };
+
+    const sink: UserStreamSink = {
+      job: (event, sessionId) => joined.publish({ kind: 'job', event, sessionId }),
+      awaiting: (event) => joined.publish({ kind: 'awaiting', event }),
+      exhibit: (sessionId) => joined.publish({ kind: 'exhibit', sessionId }),
+      refresh: reconcile,
+      health: (failing) => {
+        useChatStore.getState().setJobStreamFailing(USER_STREAM_KEY, failing);
+        publishHealth(joined);
+      },
+      throttled: () => {
+        useChatStore.getState().setJobStreamsThrottled(true);
+        publishHealth(joined);
+      },
+    };
+
+    const openUser = (): void => {
+      const controller = new AbortController();
+      user = controller;
+      void runUserStream(auth, controller.signal, memory, sink).then((outcome) => {
+        if (user !== controller) return;
+        user = null;
+        // No such route: the older service's per-conversation streams take over.
+        if (outcome === 'absent') {
+          mode = 'sessions';
+          sync();
+        }
+      });
+    };
+
+    const closeUser = (): void => {
+      user?.abort();
+      user = null;
+      useChatStore.getState().setJobStreamFailing(USER_STREAM_KEY, false);
+    };
+
+    /**
      * Hold exactly the streams the election assigns, driven outside React state so leadership does
      * not re-render `AppShell`. A diff rather than a teardown, to save connects.
      */
     const sync = (): void => {
-      const wanted = joined.watched();
-      if (joined.isLeader() && !held) {
+      const leading = joined.isLeader();
+      if (leading && !held) {
         // Taking over: clear failure warnings relayed by the previous leader.
         for (const sessionId of [...useChatStore.getState().jobStreamsFailing]) {
           useChatStore.getState().setJobStreamFailing(sessionId, false);
@@ -254,9 +361,17 @@ export function useJobStreams(): void {
         // device); a service without the route changes nothing.
         void refreshActivity(auth);
       }
-      held = joined.isLeader();
+      if (!leading && held) {
+        // Stood down: the next leader starts from the tail and reads the snapshot itself.
+        closeUser();
+        memory = newUserStreamMemory();
+        mode = userStreamAbsent() ? 'sessions' : 'user';
+      }
+      held = leading;
       if (held) tracker.start();
       else tracker.stop();
+      if (held && mode === 'user' && user === null) openUser();
+      const wanted = held && mode === 'sessions' ? joined.watched() : [];
       for (const sessionId of [...open.keys()]) if (!wanted.includes(sessionId)) drop(sessionId);
       for (const sessionId of wanted) {
         if (open.has(sessionId)) continue;
@@ -275,6 +390,8 @@ export function useJobStreams(): void {
       document.removeEventListener('visibilitychange', onVisible);
       tracker.stop();
       unsubscribe();
+      closeUser();
+      clearTimeout(reconcileTimer);
       for (const sessionId of [...open.keys()]) drop(sessionId);
     };
   }, [auth, ready]);

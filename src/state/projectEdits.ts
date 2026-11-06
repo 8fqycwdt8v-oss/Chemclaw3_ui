@@ -4,7 +4,7 @@
  * refuses. Loaded with the menus that call it, not with the first paint.
  */
 
-import { createProject, updateProject } from '../api/projectWrites.ts';
+import { createProject, deleteProject, updateProject } from '../api/projectWrites.ts';
 import { patchSession, type Project, type ProjectColor } from '../api/projects.ts';
 import type { TokenGetter } from '../api/client.ts';
 import { useChatStore } from './chatStore.ts';
@@ -30,7 +30,12 @@ export async function addProject(
   if (!trimmed) return null;
   const res = await createProject(auth, { name: trimmed, color });
   if (!res.ok || !res.value) {
-    warn(`The project “${trimmed}” was not created. Try again in a moment.`);
+    // 409 is the per-person cap: waiting will not help, so the sentence says what will.
+    warn(
+      !res.ok && res.status === 409
+        ? 'You already have as many projects as the service allows. Delete one you no longer use.'
+        : `The project “${trimmed}” was not created. Try again in a moment.`,
+    );
     return null;
   }
   useProjects.setState((s) => ({ projects: [...s.projects, res.value as Project] }));
@@ -41,7 +46,7 @@ export async function addProject(
 export async function editProject(
   auth: TokenGetter,
   id: string,
-  patch: { name?: string; color?: ProjectColor; archived?: boolean },
+  patch: { name?: string; color?: ProjectColor; position?: number; archived?: boolean },
 ): Promise<void> {
   const before = useProjects.getState().projects;
   const apply = (list: readonly Project[]): Project[] =>
@@ -55,6 +60,29 @@ export async function editProject(
       useProjects.setState((s) => ({ projects: s.projects.map((p) => (p.id === id ? prior : p)) }));
     warn('The project was not changed. Try again in a moment.');
   }
+}
+
+/**
+ * Delete a project. Its conversations are unplaced, not deleted: they stay listed, under "No
+ * project". Shown at once, and put back if the service refuses.
+ */
+export async function removeProject(auth: TokenGetter, id: string): Promise<void> {
+  const before = useProjects.getState().projects;
+  useProjects.setState({ projects: before.filter((p) => p.id !== id) });
+  const res = await deleteProject(auth, id);
+  // A 404 says it is already gone, which is what was asked for.
+  if (res.ok || res.status === 404) {
+    useChatStore.setState((s) => {
+      const filed = Object.values(s.conversations).filter((c) => c.projectId === id);
+      if (filed.length === 0) return {};
+      const conversations = { ...s.conversations };
+      for (const c of filed) conversations[c.id] = { ...c, projectId: null };
+      return { conversations };
+    });
+    return;
+  }
+  useProjects.setState((s) => (s.projects.some((p) => p.id === id) ? {} : { projects: before }));
+  warn('The project was not deleted. Try again in a moment.');
 }
 
 /**
@@ -112,5 +140,12 @@ export async function renameConversation(
   });
   if (!conv.sessionId || conv.membership || !projectsEnabled(useProjects.getState())) return;
   const res = await patchSession(auth, conv.sessionId, { title: trimmed });
-  if (!res.ok) warn('The new name is kept in this browser only: the service did not take it.');
+  if (res.ok) return;
+  warn(
+    res.status === 403
+      ? 'Only the owner can rename a shared conversation. The new name is kept in this browser only.'
+      : res.status === 501
+        ? 'This service keeps no conversation list, so the new name is kept in this browser only.'
+        : 'The new name is kept in this browser only: the service did not take it.',
+  );
 }

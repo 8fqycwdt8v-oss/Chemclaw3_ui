@@ -17,6 +17,13 @@ describe('proxy route whitelist', () => {
       ['GET', '/api/readyz', '/readyz'],
       ['POST', '/api/sessions', '/sessions'],
       ['GET', '/api/sessions', '/sessions'],
+      ['PATCH', `/api/sessions/${SID}`, `/sessions/${SID}`],
+      ['GET', '/api/events', '/events'],
+      ['GET', '/api/activity', '/activity'],
+      ['GET', '/api/projects', '/projects'],
+      ['POST', '/api/projects', '/projects'],
+      ['PATCH', `/api/projects/${SID}`, `/projects/${SID}`],
+      ['DELETE', `/api/projects/${SID}`, `/projects/${SID}`],
       ['GET', `/api/sessions/${SID}/messages`, `/sessions/${SID}/messages`],
       ['POST', `/api/sessions/${SID}/messages`, `/sessions/${SID}/messages`],
       ['POST', `/api/sessions/${SID}/turn/stop`, `/sessions/${SID}/turn/stop`],
@@ -108,6 +115,9 @@ describe('proxy route whitelist', () => {
   it('marks exactly the streaming routes as SSE', () => {
     expect(resolveRoute('POST', `/api/sessions/${SID}/messages`)?.sse).toBe(true);
     expect(resolveRoute('GET', `/api/sessions/${SID}/events`)?.sse).toBe(true);
+    // The per-user stream is the same kind of thing: streamed, never buffered, in the stream pool.
+    expect(resolveRoute('GET', '/api/events')?.sse).toBe(true);
+    expect(resolveRoute('GET', '/api/activity')?.sse).toBe(false);
     // The reattach after `stream_lagged` is the same turn's events by another door.
     expect(resolveRoute('GET', `/api/sessions/${SID}/turn/stream`)?.sse).toBe(true);
     expect(resolveRoute('DELETE', `/api/sessions/${SID}/queue/42`)?.sse).toBe(false);
@@ -671,5 +681,113 @@ describe('proxy route whitelist', () => {
       // The cancel takes no query and is not affected.
       expect(resolveRoute('DELETE', JOB_PATH)).not.toBeNull();
     });
+  });
+});
+
+describe('the multi-project routes', () => {
+  const PID = 'c'.repeat(32);
+
+  it('forwards a project id only in the shape the service mints', () => {
+    for (const bad of [
+      '',
+      'C'.repeat(32),
+      'c'.repeat(31),
+      'c'.repeat(33),
+      '..',
+      '%2e%2e',
+      `${PID}/x`,
+    ]) {
+      expect(resolveRoute('PATCH', `/api/projects/${bad}`), bad).toBeNull();
+      expect(resolveRoute('DELETE', `/api/projects/${bad}`), bad).toBeNull();
+    }
+  });
+
+  it('refuses a method the route does not name', () => {
+    // Unknown methods stay refused: nothing here is a wildcard.
+    expect(resolveRoute('PUT', `/api/projects/${PID}`)).toBeNull();
+    expect(resolveRoute('POST', `/api/projects/${PID}`)).toBeNull();
+    expect(resolveRoute('GET', `/api/projects/${PID}`)).toBeNull();
+    expect(resolveRoute('PUT', '/api/projects')).toBeNull();
+    expect(resolveRoute('POST', '/api/activity')).toBeNull();
+    expect(resolveRoute('POST', '/api/events')).toBeNull();
+    expect(resolveRoute('DELETE', '/api/events')).toBeNull();
+    expect(resolveRoute('PUT', `/api/sessions/${SID}`)).toBeNull();
+    expect(resolveRoute('PATCH', '/api/sessions')).toBeNull();
+    expect(resolveRoute('PATCH', `/api/sessions/${SID}/messages`)).toBeNull();
+  });
+
+  it('admits PATCH /sessions/{id} only for a session id', () => {
+    expect(resolveRoute('PATCH', `/api/sessions/${'A'.repeat(32)}`)).toBeNull();
+    expect(resolveRoute('PATCH', '/api/sessions/shared')).toBeNull();
+    expect(resolveRoute('PATCH', '/api/sessions/..')).toBeNull();
+  });
+
+  it('validates ?since= as an ISO-8601 instant and nothing else', () => {
+    const at = (search: string) => resolveRoute('GET', '/api/activity', search);
+    expect(at('')).not.toBeNull();
+    expect(at('?since=2026-11-05T10:20:30Z')).not.toBeNull();
+    expect(at('?since=2026-11-05T10:20:30.123456%2B00:00')).not.toBeNull();
+    expect(at('?since=2026-11-05T10:20:30.5-05:00')).not.toBeNull();
+    for (const bad of [
+      '?since=yesterday',
+      '?since=1730802030000',
+      '?since=2026-11-05',
+      '?since=2026-11-05T10:20:30',
+      '?since=2026-11-05T10:20:30Z&since=2026-11-05T10:20:30Z',
+      '?since=2026-11-05T10:20:30Z&x=1',
+      '?other=1',
+      '?since=%E0%A4%A',
+    ]) {
+      expect(at(bad), bad).toBeNull();
+    }
+  });
+
+  it('validates the events cursor as <event>-<seq>, and forwards no other key', () => {
+    const at = (search: string) => resolveRoute('GET', '/api/events', search);
+    expect(at('')).not.toBeNull();
+    expect(at('?after=12-34')).not.toBeNull();
+    for (const bad of [
+      '?after=12',
+      '?after=a-b',
+      '?after=1-2-3',
+      '?after=',
+      '?x=1',
+      '?after=1-2&after=3-4',
+    ]) {
+      expect(at(bad), bad).toBeNull();
+    }
+  });
+
+  it('lists projects with include_archived only', () => {
+    const at = (search: string) => resolveRoute('GET', '/api/projects', search);
+    expect(at('?include_archived=true')).not.toBeNull();
+    expect(at('?include_archived=false')).not.toBeNull();
+    expect(at('?include_archived=1')).toBeNull();
+    expect(at('?owner=someone')).toBeNull();
+  });
+
+  it('pages sessions by cursor and by project, and refuses other keys', () => {
+    const at = (search: string) => resolveRoute('GET', '/api/sessions', search);
+    expect(at('')).not.toBeNull();
+    expect(at(`?project=${PID}`)).not.toBeNull();
+    expect(at('?after=MjAyNi0xMS0wNVQxMDoyMDozMCswMDowMHxhYWFh')).not.toBeNull();
+    expect(at(`?project=${PID}&after=abc_-`)).not.toBeNull();
+    for (const bad of [
+      '?project=../x',
+      '?project=ABC',
+      `?project=${PID}&project=${PID}`,
+      '?after=a%2Fb',
+      '?after=a b',
+      `?after=${'a'.repeat(201)}`,
+      '?owner=x',
+    ]) {
+      expect(at(bad), bad).toBeNull();
+    }
+  });
+
+  it('labels each route by its shape, so an id never becomes a series', () => {
+    expect(resolveRoute('PATCH', `/api/projects/${PID}`)?.template).toBe('/projects/{id}');
+    expect(resolveRoute('PATCH', `/api/sessions/${SID}`)?.template).toBe('/sessions/{id}');
+    expect(resolveRoute('GET', '/api/events')?.template).toBe('/events');
   });
 });

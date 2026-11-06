@@ -1,0 +1,310 @@
+/**
+ * The ONE per-user event stream (`GET /events`), held by the leader tab in place of the
+ * per-conversation streams (`useJobStreams`).
+ *
+ * It reads by cursor and claims nothing, so the model's own pickup of a job's result is untouched
+ * and a frame lost to a dead tab is read again on resume. Frames are at-least-once and are a
+ * notification: the state to render is `GET /activity`, which this re-reads whenever the stream may
+ * have missed something (a connection that could not resume, or a `stream_ready` naming a position
+ * other than the one asked for).
+ *
+ * A service without the route (404, 405, 501) answers `absent` once, remembered for the page's
+ * life, and the caller falls back to the per-conversation streams.
+ */
+
+import { CSRF_HEADER, CSRF_VALUE } from '../../shared/auth.ts';
+import {
+  sessionIdOf,
+  type AwaitingAnswerEvent,
+  type ChemclawEvent,
+  type ExhibitEvent,
+  type JobTerminalEvent,
+} from '../../shared/events.ts';
+import { config } from '../env.ts';
+import { retryAfterSeconds } from '../api/errors.ts';
+import type { AuthProvider } from '../auth/types.ts';
+import { MAX_BACKOFF_MS, backoff, sleep } from '../lib/backoff.ts';
+import { logger } from '../lib/logger.ts';
+import { readEventStream } from '../lib/sse.ts';
+import { ABSENT_STATUSES } from '../api/activity.ts';
+
+/**
+ * Consecutive connects that delivered nothing before the stream is reported as failing (about 30 s
+ * of backoff), so a rollout blip does not raise the indicator but a real outage does.
+ */
+export const USER_STREAM_FAILURES_BEFORE_REPORTING = 4;
+
+/** The label the stream's health carries in `jobStreamsFailing`, where a session id would be. */
+export const USER_STREAM_KEY = '*';
+
+/** How many frame keys are remembered; the service re-sends a short lookback, never more. */
+const DEDUPE_CAPACITY = 500;
+
+/**
+ * What identifies a frame the service may send twice: job frames by job and ending, a question by
+ * request and state, an artefact by id and revision. `null` for a frame that is not deduplicated.
+ */
+export function frameKey(event: ChemclawEvent): string | null {
+  switch (event.type) {
+    case 'job_started':
+    case 'job_completed':
+    case 'job_failed':
+      return `${event.type}:${event.job_id}:${event.session_id ?? ''}`;
+    case 'awaiting_answer':
+      return `awaiting:${event.request_id}:${event.state}`;
+    case 'exhibit':
+      return `exhibit:${event.exhibit_id}:${event.revision}`;
+    default:
+      return null;
+  }
+}
+
+/** A bounded memory of frame keys: `fresh(key)` is true the first time a key is seen. */
+export function createDeduper(capacity = DEDUPE_CAPACITY): { fresh: (key: string) => boolean } {
+  const seen = new Set<string>();
+  return {
+    fresh(key) {
+      if (seen.has(key)) return false;
+      seen.add(key);
+      if (seen.size > capacity) {
+        const oldest = seen.values().next().value;
+        if (oldest !== undefined) seen.delete(oldest);
+      }
+      return true;
+    },
+  };
+}
+
+/** What the stream hands the rest of the app, so it does not depend on the election's types. */
+export interface UserStreamSink {
+  job(event: JobTerminalEvent, sessionId: string): void;
+  awaiting(event: AwaitingAnswerEvent): void;
+  exhibit(sessionId: string, event: ExhibitEvent): void;
+  /** Something started or changed that the snapshot should be asked about. */
+  refresh(): void;
+  /** The stream is failing (or has recovered); drives the indicator. */
+  health(failing: boolean): void;
+  /** This tab was told it is over its share of streams (two cap refusals in a row). */
+  throttled(): void;
+}
+
+/** What a stream's life left behind, kept across its reconnects within one leader term. */
+export interface UserStreamMemory {
+  /** The SSE id of the last frame read: where a reconnect resumes. */
+  lastId: string | null;
+  deduper: ReturnType<typeof createDeduper>;
+}
+
+export const newUserStreamMemory = (): UserStreamMemory => ({
+  lastId: null,
+  deduper: createDeduper(),
+});
+
+let absent = false;
+
+/** Whether the service was found to have no user stream. */
+export const userStreamAbsent = (): boolean => absent;
+
+/** Forget that the route was missing (a sign-out, a test). */
+export function resetUserStreamProbe(): void {
+  absent = false;
+}
+
+/** What a 404 on the route does, for a test of the per-conversation fallback. */
+export function markUserStreamAbsent(): void {
+  absent = true;
+}
+
+/**
+ * Hold the stream until aborted. Resolves `'absent'` when the service has no such route, `'ended'`
+ * on abort or an unrecoverable sign-in. Reconnects with backoff, resuming from `memory.lastId`.
+ */
+export async function runUserStream(
+  auth: AuthProvider,
+  signal: AbortSignal,
+  memory: UserStreamMemory,
+  sink: UserStreamSink,
+): Promise<'absent' | 'ended'> {
+  let attempt = 0;
+  let consecutive429 = 0;
+  let reauthed = false;
+  let failures = 0;
+  let reporting = false;
+
+  const failed = (reason: string, status?: number): void => {
+    failures += 1;
+    logger.warn('userstream.connect_failed', {
+      reason,
+      ...(status ? { status } : {}),
+      attempt: failures,
+    });
+    if (failures >= USER_STREAM_FAILURES_BEFORE_REPORTING && !reporting) {
+      reporting = true;
+      sink.health(true);
+    }
+  };
+  const delivering = (): void => {
+    reauthed = false;
+    failures = 0;
+    if (reporting) {
+      reporting = false;
+      sink.health(false);
+    }
+  };
+
+  while (!signal.aborted) {
+    try {
+      const token = await auth.getAccessToken();
+      const sent = memory.lastId;
+      const res = await fetch(`${config.apiBase}/events`, {
+        signal,
+        cache: 'no-store',
+        headers: {
+          accept: 'text/event-stream',
+          [CSRF_HEADER]: CSRF_VALUE,
+          // A fetch stream does not resend this itself, as a native EventSource would.
+          ...(sent ? { 'last-event-id': sent } : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      if (ABSENT_STATUSES.has(res.status)) {
+        absent = true;
+        await res.body?.cancel().catch(() => undefined);
+        return 'absent';
+      }
+
+      if (res.status === 429) {
+        // As the per-conversation streams read it: a `Retry-After` is the limiter (honoured,
+        // counted as a failed connect); none is the stream cap, held elsewhere.
+        const header = res.headers.get('retry-after');
+        attempt += 1;
+        if (header?.trim()) {
+          const wait = retryAfterSeconds(header);
+          failed('rate_limited', 429);
+          if (failures >= USER_STREAM_FAILURES_BEFORE_REPORTING || wait === null) {
+            await backoff(attempt, signal);
+          } else {
+            await sleep(Math.min(wait * 1_000, MAX_BACKOFF_MS), signal);
+          }
+          continue;
+        }
+        consecutive429 += 1;
+        if (consecutive429 >= 2) sink.throttled();
+        failed('stream_cap', 429);
+        await backoff(Math.max(attempt, 6), signal);
+        continue;
+      }
+      consecutive429 = 0;
+
+      if (res.status === 401) {
+        let recovered = false;
+        if (!reauthed) {
+          try {
+            recovered = await auth.handleUnauthorized();
+          } catch {
+            recovered = false;
+          }
+        }
+        if (signal.aborted) return 'ended';
+        if (reauthed || !recovered) {
+          logger.warn('userstream.unauthorized', {});
+          sink.health(true);
+          return 'ended';
+        }
+        reauthed = true;
+        continue;
+      }
+
+      if (res.status === 422 && sent) {
+        // A cursor the service does not recognise (a different deployment): start from now and
+        // read the snapshot, rather than asking for it forever.
+        memory.lastId = null;
+        continue;
+      }
+
+      if (!res.ok || !res.body) {
+        attempt += 1;
+        failed('status', res.status);
+        await backoff(attempt, signal);
+        continue;
+      }
+
+      let sawFrame = false;
+      for await (const frame of readEventStream(res.body)) {
+        sawFrame = true;
+        attempt = 0;
+        delivering();
+        const event = frame.event;
+        if (event) {
+          try {
+            handle(event, sent, memory, sink);
+          } catch {
+            // One bad frame is not worth dropping the stream.
+          }
+        }
+        // The position after this frame. Set after it is handled, so a crash in the handler
+        // re-reads the frame on resume rather than skipping it.
+        if (frame.id) memory.lastId = frame.id;
+      }
+
+      if (signal.aborted) return 'ended';
+      attempt += 1;
+      if (!sawFrame) failed('closed');
+      await backoff(attempt, signal);
+    } catch {
+      if (signal.aborted) return 'ended';
+      attempt += 1;
+      failed('transport');
+      await backoff(attempt, signal);
+    }
+  }
+  return 'ended';
+}
+
+/** Route one frame. `sent` is the cursor this connection was opened with. */
+function handle(
+  event: ChemclawEvent,
+  sent: string | null,
+  memory: UserStreamMemory,
+  sink: UserStreamSink,
+): void {
+  if (event.type === 'stream_ready') {
+    // The position the service actually reads from. Anything but the one asked for (none asked, or
+    // a cursor it moved into range) means frames may have been missed: the snapshot is the truth.
+    if (event.cursor !== sent) sink.refresh();
+    memory.lastId = event.cursor;
+    return;
+  }
+  const key = frameKey(event);
+  if (key !== null && !memory.deduper.fresh(key)) return;
+
+  switch (event.type) {
+    case 'job_completed':
+    case 'job_failed': {
+      const sessionId = sessionIdOf(event);
+      // A service that predates `session_id` on the frame: the snapshot knows where it belongs.
+      if (sessionId) sink.job(event, sessionId);
+      else sink.refresh();
+      return;
+    }
+    case 'job_started':
+      // A run begun in another tab or on another device: the snapshot has its kind and step.
+      sink.refresh();
+      return;
+    case 'awaiting_answer':
+      sink.awaiting(event);
+      return;
+    case 'exhibit': {
+      const sessionId = sessionIdOf(event);
+      if (sessionId) sink.exhibit(sessionId, event);
+      return;
+    }
+    case 'error':
+      // The service says the stream is ending (`storage_unavailable`); the body closing next
+      // reconnects. Nothing to render.
+      return;
+    default:
+      return;
+  }
+}

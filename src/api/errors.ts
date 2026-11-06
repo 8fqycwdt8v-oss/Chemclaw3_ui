@@ -238,6 +238,11 @@ export function errorFromStatus(
    * default.
    */
   code?: string,
+  /**
+   * The response's `X-Budget-Scope` (`session` or `account`), which only a spent budget carries.
+   * Anything else reads as "not said".
+   */
+  budgetScope?: string | null,
 ): ApiError {
   const options = correlationId ? { correlationId } : undefined;
   // Only the reattach route answers 410, and only with this code. A 410 without it is not a
@@ -329,11 +334,12 @@ export function errorFromStatus(
           { ...options, retryAfterSeconds: retryAfterSeconds(retryAfter) ?? 0 },
         );
       }
+      const scope = budgetScope?.trim().toLowerCase();
       return new ApiError(
         'budget_exhausted',
         detail || 'The usage budget for this service is exhausted.',
         429,
-        options,
+        scope === 'session' || scope === 'account' ? { ...options, budgetScope: scope } : options,
       );
     }
     case 503:
@@ -381,7 +387,7 @@ export function errorFromEvent(event: {
   code: string;
   retryable: boolean;
   correlation_id: string;
-  scope?: 'session' | 'account' | undefined;
+  scope?: 'session' | 'account' | null | undefined;
 }): ApiError {
   const options = { retryable: event.retryable, correlationId: event.correlation_id };
   switch (event.code) {

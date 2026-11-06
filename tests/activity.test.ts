@@ -6,26 +6,86 @@ import {
   resetActivityProbe,
 } from '../src/api/activity.ts';
 
+/** A snapshot as the service shapes it: jobs sit inside their session, in two lists. */
+const snapshot = {
+  since: '2026-11-05T10:00:00Z',
+  generated_at: '2026-11-05T11:00:00Z',
+  sessions: [
+    {
+      session_id: 's1',
+      owned: true,
+      title: 'Ligand screen',
+      turn_running: true,
+      queued: [{ ticket: 3, enqueued_at: '2026-11-05T10:59:00Z', position: 1 }],
+      awaiting: 2,
+      jobs_running: [
+        {
+          job_id: 'j1',
+          kind: 'xtb optimisation',
+          plan_step: 'Optimise',
+          started_at: '2026-11-05T10:30:00Z',
+          state: 'running',
+        },
+      ],
+      jobs_finished: [
+        {
+          job_id: 'j2',
+          kind: 'dft',
+          started_at: '2026-11-05T09:00:00Z',
+          ended_at: '2026-11-05T10:45:00Z',
+          state: 'completed',
+        },
+      ],
+    },
+    { owned: true, turn_running: true },
+  ],
+};
+
 describe('readActivity', () => {
-  it('reads sessions and jobs, dropping rows with no id', () => {
+  it('flattens the sessions and their two job lists, dropping rows with no id', () => {
+    const activity = readActivity(snapshot);
+    expect(activity?.sessions).toEqual([
+      { sessionId: 's1', turnRunning: true, jobsRunning: 1, awaiting: 2, queued: 1 },
+    ]);
+    expect(activity?.jobs).toEqual([
+      {
+        jobId: 'j1',
+        sessionId: 's1',
+        kind: 'xtb optimisation',
+        planStep: 'Optimise',
+        startedAt: Date.parse('2026-11-05T10:30:00Z'),
+        running: true,
+      },
+      {
+        jobId: 'j2',
+        sessionId: 's1',
+        kind: 'dft',
+        planStep: null,
+        startedAt: Date.parse('2026-11-05T09:00:00Z'),
+        running: false,
+      },
+    ]);
+  });
+
+  it('says a run is open by the list it came in, not by a state word', () => {
     const activity = readActivity({
       sessions: [
-        { session_id: 's1', turn_running: true, jobs_running: 2, project_id: 'p1' },
-        { turn_running: true },
-      ],
-      jobs: [
-        { job_id: 'j1', session_id: 's1', kind: 'calc', state: 'running', started_at: 5 },
-        { job_id: 'j2', session_id: 's1', status: 'completed' },
-        { job_id: 'j3' },
+        {
+          session_id: 's1',
+          jobs_running: [{ job_id: 'a', state: 'some-new-word' }],
+          jobs_finished: [{ job_id: 'b', state: 'running' }],
+        },
       ],
     });
-    expect(activity?.sessions).toEqual([
-      { sessionId: 's1', turnRunning: true, jobsRunning: 2, projectId: 'p1' },
-    ]);
     expect(activity?.jobs.map((j) => [j.jobId, j.running])).toEqual([
-      ['j1', true],
-      ['j2', false],
+      ['a', true],
+      ['b', false],
     ]);
+  });
+
+  it('keeps the service’s clock for the next read', () => {
+    expect(readActivity(snapshot)?.generatedAt).toBe('2026-11-05T11:00:00Z');
+    expect(readActivity({ sessions: [] })?.generatedAt).toBeNull();
   });
 
   it('is null for a body that is not a snapshot, so a proxy page is not "nothing running"', () => {
@@ -35,7 +95,7 @@ describe('readActivity', () => {
   });
 
   it('defaults a snapshot that names nothing to empty lists', () => {
-    expect(readActivity({})).toEqual({ sessions: [], jobs: [] });
+    expect(readActivity({})).toEqual({ sessions: [], jobs: [], generatedAt: null });
   });
 });
 
@@ -45,7 +105,9 @@ describe('fetchActivity', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const respond = (status: number, body: unknown = {}) =>
-    vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
+    vi.fn((_url: string, _init?: RequestInit) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status })),
+    );
 
   it('is absent on a 404 and does not ask again within the recheck window', async () => {
     const fetchMock = respond(404);
@@ -73,8 +135,19 @@ describe('fetchActivity', () => {
   });
 
   it('returns the snapshot when the route exists', async () => {
-    vi.stubGlobal('fetch', respond(200, { sessions: [{ session_id: 's', turn_running: true }] }));
-    const result = await fetchActivity(auth, { since: 5 });
+    vi.stubGlobal('fetch', respond(200, snapshot));
+    const result = await fetchActivity(auth);
     expect(result.state).toBe('ok');
+  });
+
+  it('asks since the service’s own clock, as an ISO instant the BFF admits', async () => {
+    const fetchMock = respond(200, snapshot);
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchActivity(auth, { since: '2026-11-05T11:00:00.123456+00:00' });
+    expect(fetchMock.mock.calls[0]?.[0]).toMatch(
+      /\/activity\?since=2026-11-05T11%3A00%3A00\.123456%2B00%3A00$/,
+    );
+    await fetchActivity(auth);
+    expect(fetchMock.mock.calls[1]?.[0]).toMatch(/\/activity$/);
   });
 });

@@ -13,9 +13,21 @@ import { usePrefsStore } from '../src/state/prefsStore.ts';
 import { useToasts } from '../src/state/toasts.ts';
 import type { StreamLeader } from '../src/state/jobStreamLeader.ts';
 
+/** A snapshot with one running run in conversation `s1`, as the service shapes it. */
 const job = (extra: Record<string, unknown>) => ({
-  sessions: [],
-  jobs: [{ job_id: 'j1', session_id: 's1', state: 'running', ...extra }],
+  since: '2026-11-05T10:00:00Z',
+  generated_at: '2026-11-05T11:00:00Z',
+  sessions: [
+    {
+      session_id: 's1',
+      owned: true,
+      turn_running: false,
+      queued: [],
+      awaiting: 0,
+      jobs_finished: [],
+      jobs_running: [{ job_id: 'j1', kind: 'calc', state: 'running', ...extra }],
+    },
+  ],
 });
 
 beforeEach(() => {
@@ -94,7 +106,11 @@ describe('an ending found for a run that is long over', () => {
     useChatStore.getState().setSessionId(id, 's'.repeat(32));
     useChatStore
       .getState()
-      .pushJobFinished({ type: 'job_completed', job_id: 'old', summary: {} }, 's'.repeat(32), true);
+      .pushJobFinished(
+        { type: 'job_completed', job_id: 'old', session_id: '', summary: {} },
+        's'.repeat(32),
+        true,
+      );
     expect(useChatStore.getState().jobFeed[0]).toMatchObject({ seen: true });
   });
 });

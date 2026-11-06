@@ -59,23 +59,6 @@ export interface ClientRequest {
 }
 
 /**
- * Routes this client calls (or is ready to call) that the pinned contract does not have yet, as
- * `METHOD /template`. Each reads a 404 as "the service has no such route" and falls back, which is
- * why the BFF whitelist does not forward them either (`tests/pinnedContract.test.ts` refuses a
- * whitelisted route the contract lacks). The whitelist step that bumps the contract must delete
- * the entry: a test fails while a provisional route is in `server/routes.ts` or in the contract.
- */
-export const PROVISIONAL_ROUTES: ReadonlySet<string> = new Set([
-  'GET /activity',
-  'GET /projects',
-  'POST /projects',
-  'PATCH /projects/{}',
-  'PATCH /sessions/{}',
-  // Reserved: the per-user event stream is not requested by this client yet.
-  'GET /events',
-]);
-
-/**
  * The files that can build a request to the service: everything under `src/api/`, and any other
  * file under `src/` that names the service's base URL (which it must to reach the service at all,
  * as `tests/pathEncoding.test.ts` reads the tree). `src/lib/logger.ts` is deliberately out: it posts

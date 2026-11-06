@@ -27,6 +27,8 @@ export interface SseFrame {
    * can be logged.
    */
   type: string;
+  /** The frame's SSE `id:` (a cursor on the user stream), or `''` when it carried none. */
+  id: string;
 }
 
 /** The payload's own `type`, which is what the wire contract keys on — `value.event` is the
@@ -58,7 +60,7 @@ export async function* readEventStream(
       if (!value.data) {
         // A frame with an event name and no payload. Nothing in this contract sends one, but it
         // is a frame, and a caller counting arrivals must still see it.
-        yield { event: null, drop: 'empty', type: name };
+        yield { event: null, drop: 'empty', type: name, id: value.id ?? '' };
         continue;
       }
 
@@ -67,16 +69,17 @@ export async function* readEventStream(
         raw = JSON.parse(value.data);
       } catch {
         // Tolerate a single malformed frame rather than killing an otherwise good stream.
-        yield { event: null, drop: 'malformed', type: name };
+        yield { event: null, drop: 'malformed', type: name, id: value.id ?? '' };
         continue;
       }
 
       // Unknown event type: the backend's union is explicitly designed to grow, and an older
       // frontend must degrade rather than break — so it is a drop, not a failure.
       const event = normalizeEvent(raw, value.event);
+      const id = value.id ?? '';
       yield event
-        ? { event, raw, type: event.type }
-        : { event: null, drop: 'unknown', raw, type: frameName(raw, name) };
+        ? { event, raw, type: event.type, id }
+        : { event: null, drop: 'unknown', raw, type: frameName(raw, name), id };
     }
   } finally {
     // Cancelling the body closes the socket. For `streamTurn` this is what turns a client Stop

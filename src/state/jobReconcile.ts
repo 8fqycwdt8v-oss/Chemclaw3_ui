@@ -104,14 +104,24 @@ export function isTerminalJobStatus(status: string): boolean {
  * The ending the stream would have delivered, built through `normalizeEvent`; `null` while the run
  * is open.
  */
-export function terminalEventFrom(status: DurableJobStatus): JobTerminalEvent | null {
+export function terminalEventFrom(
+  status: DurableJobStatus,
+  /** The conversation the run was launched from, when the caller knows it. */
+  sessionId = '',
+): JobTerminalEvent | null {
   if (!TERMINAL_STATUSES.has(status.status)) return null;
   const event =
     status.status === 'completed'
-      ? normalizeEvent({ type: 'job_completed', job_id: status.job_id, summary: status.result })
+      ? normalizeEvent({
+          type: 'job_completed',
+          job_id: status.job_id,
+          session_id: sessionId,
+          summary: status.result,
+        })
       : normalizeEvent({
           type: 'job_failed',
           job_id: status.job_id,
+          session_id: sessionId,
           // The service's own cause when it has one; otherwise the state word, because
           // `cancelled` or `timed_out` is itself the reason and "" would say nothing.
           reason: status.summary || status.status,
@@ -142,7 +152,10 @@ export async function checkJob(
   try {
     // The launch's own session, so a report's `exhibit_id` survives the registry's read and the
     // reconciled card still offers Open report (`api.getJob`).
-    const event = terminalEventFrom(await getJob(job.jobId, getToken, job.sessionId));
+    const event = terminalEventFrom(
+      await getJob(job.jobId, getToken, job.sessionId),
+      job.sessionId,
+    );
     if (!event) return 'open';
     tab.publish({
       kind: 'job',

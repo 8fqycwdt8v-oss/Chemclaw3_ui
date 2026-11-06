@@ -24,6 +24,7 @@ describe('the event contract admits every member of its own union', () => {
     job_completed: { job_id: 'j1', summary: {} },
     job_failed: { job_id: 'j1', reason: 'no' },
     awaiting_answer: { request_id: 'await-1' },
+    stream_ready: { cursor: '12:34' },
     capability_degraded: { connectors: ['eln'] },
     tool_failed: { tool: 'find_notes', message: 'boom' },
     tool_result: { tool: 'find_notes', preview: 'x' },
@@ -129,10 +130,34 @@ const full: Array<[string, Record<string, unknown>]> = [
   // consumer "concatenates only the unattributed ones", so a dropped field here splices a
   // subagent's working notes into the answer.
   ['token', { text: 'hello', agent: 'subagent' }],
-  ['job_started', { job_id: 'j1', kind: 'qm', plan_step: 'run the conformer search' }],
+  // `session_id` on every frame the user stream sends: it is the only way a frame read there is
+  // filed under its conversation.
+  [
+    'job_started',
+    {
+      job_id: 'j1',
+      kind: 'qm',
+      plan_step: 'run the conformer search',
+      session_id: '0123456789abcdef0123456789abcdef',
+    },
+  ],
   ['tool_queued', { tool: 'predict_pka', job_id: 'q1', state: 'running', waiting: 3 }],
-  ['job_completed', { job_id: 'j1', summary: { converged: true } }],
-  ['job_failed', { job_id: 'j1', reason: 'the solver diverged' }],
+  [
+    'job_completed',
+    {
+      job_id: 'j1',
+      summary: { converged: true },
+      session_id: '0123456789abcdef0123456789abcdef',
+    },
+  ],
+  [
+    'job_failed',
+    {
+      job_id: 'j1',
+      reason: 'the solver diverged',
+      session_id: '0123456789abcdef0123456789abcdef',
+    },
+  ],
   // Both pushes' fields at once, which no single frame from the service carries: the open sends
   // `kind`/`asked_of`/`due_at`, the expiry sends `subject`/`reminders`. This fixture is a
   // field-survival check rather than a realistic frame, and splitting it into two would only test
@@ -147,8 +172,11 @@ const full: Array<[string, Record<string, unknown>]> = [
       asked_of: 'process-chemist',
       due_at: '2026-09-06T00:00:00Z',
       reminders: 2,
+      session_id: '0123456789abcdef0123456789abcdef',
     },
   ],
+  // The user stream's opening frame: where the connection reads from.
+  ['stream_ready', { cursor: '120-34' }],
   ['capability_degraded', { connectors: ['eln'] }],
   [
     'tool_failed',
@@ -199,6 +227,7 @@ const full: Array<[string, Record<string, unknown>]> = [
       author_kind: 'human',
       author: 'chemist@example.com',
       call_id: 'toolu_01',
+      session_id: '0123456789abcdef0123456789abcdef',
     },
   ],
   // Every field away from its fallback: `create` is the op an unknown value does NOT read as, and
@@ -237,7 +266,17 @@ const full: Array<[string, Record<string, unknown>]> = [
       verified_by: 'judge',
     },
   ],
-  ['error', { message: 'bad', code: 'loop_cap_reached', retryable: false, correlation_id: 'c1' }],
+  [
+    'error',
+    {
+      message: 'bad',
+      code: 'budget_exhausted',
+      retryable: false,
+      correlation_id: 'c1',
+      // Whose budget is spent; `null` for every other code.
+      scope: 'account',
+    },
+  ],
 ];
 
 describe('the event contract carries every field of every member', () => {

@@ -8,7 +8,11 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ActivityBoard } from '../src/components/ActivityBoard.tsx';
 import { boardModel, boardTotals, startOfDay } from '../src/state/activityBoard.ts';
-import { refreshActivity, useActivitySnapshot } from '../src/state/activitySync.ts';
+import {
+  refreshActivity,
+  resetActivitySync,
+  useActivitySnapshot,
+} from '../src/state/activitySync.ts';
 import { useKnownJobs } from '../src/state/knownJobs.ts';
 import { resetProjects, useProjects } from '../src/state/projects.ts';
 import { resetActivityProbe, type Activity } from '../src/api/activity.ts';
@@ -194,7 +198,13 @@ describe('the board model', () => {
     seed([conv('a', 'Elsewhere'), conv('b', 'With a run')]);
     const activity: Activity = {
       sessions: [
-        { sessionId: 'a'.padEnd(32, '0'), turnRunning: true, jobsRunning: 0, projectId: null },
+        {
+          sessionId: 'a'.padEnd(32, '0'),
+          turnRunning: true,
+          jobsRunning: 0,
+          awaiting: 0,
+          queued: 0,
+        },
       ],
       jobs: [
         {
@@ -206,6 +216,7 @@ describe('the board model', () => {
           running: true,
         },
       ],
+      generatedAt: null,
     };
     const running =
       boardModel(useChatStore.getState(), null, activity, now).cards[0]?.lanes.running ?? [];
@@ -221,10 +232,14 @@ describe('the board', () => {
     const stub = stubFetch(() =>
       state === 'absent'
         ? new Response('{"detail":"not found"}', { status: 404 })
-        : new Response(JSON.stringify({ sessions: [], jobs: [] }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          }),
+        : new Response(
+            JSON.stringify({
+              since: '2026-11-05T10:00:00Z',
+              generated_at: '2026-11-05T11:00:00Z',
+              sessions: [],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
     );
     return stub;
   };
@@ -319,6 +334,7 @@ describe('the board', () => {
 });
 
 describe('reading the snapshot', () => {
+  beforeEach(() => resetActivitySync());
   it('replaces the tracker’s runs only when the service gave one', async () => {
     useKnownJobs.setState({ jobs: { j0: { jobId: 'j0', sessionId: 's', startedAt: 1 } } });
     const absent = stubFetch(() => new Response('{}', { status: 404 }));
@@ -330,14 +346,34 @@ describe('reading the snapshot', () => {
       () =>
         new Response(
           JSON.stringify({
-            sessions: [],
-            jobs: [{ job_id: 'j1', session_id: 's', state: 'running', started_at: 5 }],
+            since: '2026-11-05T10:00:00Z',
+            generated_at: '2026-11-05T11:00:00Z',
+            sessions: [
+              {
+                session_id: 's',
+                owned: true,
+                turn_running: true,
+                queued: [],
+                awaiting: 0,
+                jobs_finished: [],
+                jobs_running: [
+                  {
+                    job_id: 'j1',
+                    kind: 'calc',
+                    state: 'running',
+                    started_at: '2026-11-05T10:30:00Z',
+                  },
+                ],
+              },
+            ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),
     );
     expect((await refreshActivity(() => Promise.resolve(null))).state).toBe('ok');
     expect(Object.keys(useKnownJobs.getState().jobs)).toEqual(['j1']);
+    // And the conversation it says has a turn running elsewhere reads as such.
+    expect(useKnownJobs.getState().sessions).toEqual({ s: { turnRunning: true, awaiting: 0 } });
     ok.restore();
   });
 });

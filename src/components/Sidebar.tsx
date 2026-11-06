@@ -54,7 +54,7 @@ import { announceStatus } from '../state/announce.ts';
 import { openSwitcher } from '../state/switcherEvents.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
 import { ProjectMonogram } from '@/components/chem/ProjectDot';
-import { useKnownJobsRevision } from '../state/knownJobs.ts';
+import { useKnownJobs, useKnownJobsRevision } from '../state/knownJobs.ts';
 import { relativeTime } from '../lib/format.ts';
 import { logger } from '../lib/logger.ts';
 import { leaveConversation } from './MembersPanel.tsx';
@@ -94,6 +94,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
  * how many were added.
  */
 function adoptSessions(remote: SessionSummary[]): number {
+  // Which of these a turn is running in right now (somewhere), before the first snapshot says.
+  useKnownJobs.getState().seedFromListing(remote);
   const state = useChatStore.getState();
   const known = new Set(
     Object.values(state.conversations)
@@ -127,8 +129,8 @@ function adoptSessions(remote: SessionSummary[]): number {
         lastViewedAt: Number.isNaN(touched) ? created : touched,
         // The backend has a transcript for this one, so the rehydrate effect should read it.
         sessionOrigin: 'server' as const,
-        // Where this person filed it, when the service says (the field is not in the pinned
-        // contract yet, so it is read off the summary rather than typed).
+        // Where this person filed it, when the service says: only a row that carries the key says
+        // anything (an older service's does not), and `null` is "no project".
         ...(projectIdOf(summary) ? { projectId: projectIdOf(summary) } : {}),
       };
       next[conversation.id] = conversation;
@@ -145,6 +147,8 @@ function adoptSessions(remote: SessionSummary[]): number {
  * marked, not duplicated.
  */
 export function adoptShared(remote: SharedSessionSummary[]): void {
+  useKnownJobs.getState().seedFromListing(remote);
+  applyPlacements(remote);
   const state = useChatStore.getState();
   const bySession = new Map(
     Object.values(state.conversations)
@@ -171,6 +175,8 @@ export function adoptShared(remote: SharedSessionSummary[]): void {
       lastViewedAt: at,
       sessionOrigin: 'server',
       membership,
+      // This person's own filing of it, which a member may hold for a conversation they do not own.
+      ...(projectIdOf(summary) ? { projectId: projectIdOf(summary) } : {}),
     });
   }
   if (additions.length === 0) return;
@@ -197,6 +203,10 @@ function useSharedSessions(): void {
     if (Array.isArray(data)) adoptShared(data);
   }, [data]);
 }
+
+/** How many projects have their own first page read (`GET /sessions?project=`), most pressing first. */
+const PROJECT_PREFETCH = 12;
+const projectPagesRead = new Set<string>();
 
 /**
  * Pull server-side sessions, paged by `X-Next-Cursor` (the service caps a listing at
@@ -235,6 +245,32 @@ function useServerSessions(): {
     // Placements are read only once the service has said it has projects, so a list that arrived
     // first is read again then.
   }, [pages, projectsOn]);
+
+  // A project's conversations older than the pages loaded are not in the plain listing, so each
+  // project's own first page is read once (a deleted or foreign project is a 404: nothing to add).
+  const projectList = useProjects((s) => s.projects);
+  const projectIds = useMemo(
+    () =>
+      projectList
+        .filter((p) => !p.archived)
+        .slice(0, PROJECT_PREFETCH)
+        .map((p) => p.id),
+    [projectList],
+  );
+  useEffect(() => {
+    if (!ready || !projectsOn) return;
+    for (const id of projectIds) {
+      if (projectPagesRead.has(id)) continue;
+      projectPagesRead.add(id);
+      api
+        .pageSessions(auth, undefined, id)
+        .then((page) => {
+          adoptSessions(page.sessions);
+          applyPlacements(page.sessions);
+        })
+        .catch(() => projectPagesRead.delete(id));
+    }
+  }, [auth, ready, projectsOn, projectIds]);
 
   // Note when the listing failed (missing route vs refused token look identical otherwise); clears
   // on the next success.

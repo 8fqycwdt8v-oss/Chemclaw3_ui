@@ -188,7 +188,7 @@ describe('what needs you, lifted out of its project', () => {
     resetProjectsProbe();
     restore?.();
     restore = stubFetch((url) =>
-      url.endsWith('/projects')
+      /\/projects(\?.*)?$/.test(url)
         ? new Response(JSON.stringify([{ id: 'p1', name: 'Suzuki coupling', color: 'teal' }]), {
             status: 200,
             headers: { 'content-type': 'application/json' },

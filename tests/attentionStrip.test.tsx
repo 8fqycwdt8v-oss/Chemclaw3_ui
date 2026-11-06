@@ -263,6 +263,8 @@ describe('the strip', () => {
     });
     // The empty lane reads as unknown, not as a checked zero.
     expect(within(group).getByText('–')).toBeTruthy();
+    expect(within(group).getByText('running: not known')).toBeTruthy();
+    expect(within(group).queryByText('0 running')).toBeNull();
   });
 
   it('follows the store: a lane empties when its conversation is read', () => {

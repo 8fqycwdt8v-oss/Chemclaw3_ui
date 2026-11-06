@@ -89,7 +89,11 @@ function Capsule({
   stale: boolean;
 }): React.JSX.Element {
   const words = WORDS[lane];
-  const label = `${count} ${count === 1 ? words.one : words.many}`;
+  // An empty lane of a stale strip is not "0": nothing has been able to check.
+  const label =
+    stale && count === 0
+      ? `${words.short}: not known`
+      : `${count} ${count === 1 ? words.one : words.many}`;
   const body = (
     <>
       <Glyph lane={lane} live={count > 0 && !stale} />

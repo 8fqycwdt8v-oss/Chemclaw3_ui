@@ -99,3 +99,48 @@ describe('a token flush', () => {
     expect(perWrite).toBeLessThan(15);
   });
 });
+
+describe('the keys a selector compares', () => {
+  it('change when a conversation’s state, open-run count, line or start changes, and not otherwise', () => {
+    const { live } = seed(2, 1);
+    const [id, message] = live[0] as [string, string];
+    useChatStore.getState().setTurn(id, {
+      conversationId: id,
+      messageId: message,
+      abort: new AbortController(),
+      stop: () => undefined,
+      abandon: () => undefined,
+      startedAt: 100,
+    });
+    const s0 = useChatStore.getState();
+    const thinking = statusKey(s0, id, true);
+    expect(JSON.parse(thinking)[0]).toBe('answering');
+
+    // The first token changes the line; the tokens after it change nothing the key carries.
+    useChatStore.getState().appendTokens(id, message, 'tokens');
+    const answering = statusKey(useChatStore.getState(), id, true);
+    expect(answering).not.toBe(thinking);
+    useChatStore.getState().appendTokens(id, message, ' and more');
+    expect(statusKey(useChatStore.getState(), id, true)).toBe(answering);
+
+    // An open run changes the count (and so the key) without changing the state.
+    useKnownJobs.setState((k) => ({
+      revision: k.revision + 1,
+      jobs: {
+        ...k.jobs,
+        [`j1\u0000${SESSION(0)}`]: { jobId: 'j1', sessionId: SESSION(0), startedAt: 5 },
+      },
+    }));
+    const withRun = JSON.parse(statusKey(useChatStore.getState(), id, true)) as unknown[];
+    expect(withRun[0]).toBe('answering');
+    expect(withRun[1]).toBe(1);
+
+    // The lane counts and the attention key follow the states.
+    expect(laneCountsKey(useChatStore.getState(), true)).toBe('0.1.0');
+    useChatStore.getState().setTurn(id, null);
+    useChatStore.getState().finishTurn(id, message, 'done');
+    // Still one conversation in the running lane: its open run. Nothing needs the person.
+    expect(laneCountsKey(useChatStore.getState(), true)).toBe('0.1.0');
+    expect(attentionKey(useChatStore.getState(), true)).toMatch(/^0\./);
+  });
+});

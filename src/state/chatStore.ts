@@ -1574,7 +1574,7 @@ export const useChatStore = create<ChatState>()(
       deleteConversation(id) {
         // Stop a turn belonging to the deleted conversation through `stop()` (server stop, then
         // abort), not `abort()`: a disconnect only detaches, so the turn would keep running.
-        get().turns[id]?.stop();
+        void get().turns[id]?.stop();
 
         // The entity index is keyed by conversation and goes with it.
         useEntityStore.getState().forget(id);

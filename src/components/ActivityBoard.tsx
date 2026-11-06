@@ -378,7 +378,7 @@ export function ActivityBoard(): React.JSX.Element {
               totals.needs > 0 && `${totals.needs} ${totals.needs === 1 ? 'needs' : 'need'} you`,
               totals.running > 0 && `${totals.running} running`,
               totals.fresh > 0 && `${totals.fresh} new`,
-            totals.finished > 0 && `${totals.finished} finished today`,
+              totals.finished > 0 && `${totals.finished} finished today`,
             ]
               .filter(Boolean)
               .join(' · ')}

@@ -26,6 +26,7 @@ import { ApprovalPrompt, QuestionPrompt } from './Prompts.tsx';
 import { prefill, prefillAndSend } from '../state/composerEvents.ts';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { useChatStore } from '../state/chatStore.ts';
+import { cancelHeldSend } from '../state/heldSends.ts';
 import { entitiesOf, messagesFor, useEntityStore } from '../chem/entities.ts';
 import { returnedFigures } from '../chem/provenance.ts';
 import { formatDuration } from '../state/turnActivity.ts';
@@ -485,8 +486,42 @@ const WINDOW_STEP = 60;
  * Takes an id, not a conversation: the conversation object is replaced every animation frame, so
  * subscribing to the two fields needed keeps that churn inside the transcript.
  */
+/**
+ * A question the turn cap has not let through yet, at the end of the transcript where it will land.
+ * It is not a message: it is not persisted as sent, cannot be selected or edited, and goes when
+ * Cancel puts its words back in the box (`heldSends.ts`).
+ */
+function PendingBubble({
+  conversationId,
+  text,
+}: {
+  conversationId: string;
+  text: string;
+}): React.JSX.Element {
+  return (
+    <div role="group" aria-label="Message waiting to be sent" className="flex flex-col items-end">
+      <div className="max-w-[min(85%,42rem)] rounded-2xl rounded-br-md border border-dashed border-border-strong bg-surface-sunken px-4 py-2.5 text-ink-muted select-none">
+        <p className="text-base whitespace-pre-wrap">{text}</p>
+      </div>
+      <p className="mt-1 flex items-center gap-1.5 text-2xs text-ink-muted">
+        Waiting for a free slot ·
+        <Button
+          variant="link"
+          size="xs"
+          className="tap-target h-auto p-0 text-2xs"
+          aria-label="Cancel this waiting message"
+          onClick={() => cancelHeldSend(conversationId)}
+        >
+          Cancel
+        </Button>
+      </p>
+    </div>
+  );
+}
+
 export function MessageList({ conversationId }: { conversationId: string }): React.JSX.Element {
   const all = useChatStore((s) => s.conversations[conversationId]?.messages);
+  const heldText = useChatStore((s) => s.heldSends[conversationId]?.text);
   const sessionId = useChatStore((s) => s.conversations[conversationId]?.sessionId ?? null);
   const contextLost = useChatStore((s) => s.conversations[conversationId]?.contextLost ?? false);
   const member = useChatStore((s) => Boolean(s.conversations[conversationId]?.membership));
@@ -525,6 +560,19 @@ export function MessageList({ conversationId }: { conversationId: string }): Rea
   const anchorRef = useRef<{ id: string; top: number } | null>(null);
 
   const [windowSize, setWindowSize] = useState(WINDOW_STEP);
+  // A region that scrolls has to be reachable by keyboard, so it takes a tab stop and a name only
+  // while it overflows (a short transcript has nothing to scroll and nothing to name).
+  const [scrollable, setScrollable] = useState(false);
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = (): void => setScrollable(el.scrollHeight > el.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (el.lastElementChild) observer.observe(el.lastElementChild);
+    measure();
+    return () => observer.disconnect();
+  }, []);
 
   const total = messages?.length ?? 0;
   // Sliced here rather than in the selector: a selector returning a fresh array would notify on
@@ -585,14 +633,24 @@ export function MessageList({ conversationId }: { conversationId: string }): Rea
   useLayoutEffect(() => {
     const el = scrollerRef.current;
     if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
-  }, [shown]);
+  }, [shown, heldText]);
 
   return (
     <div
       ref={scrollerRef}
       id="transcript"
-      tabIndex={-1}
-      className="flex-1 overflow-y-auto overscroll-contain scroll-pt-20 scroll-pb-28 px-4 py-6 focus-visible:outline-none"
+      // A scrolling region is the one place a non-interactive element belongs in the tab order: it
+      // is how a keyboard scrolls it (and what axe's scrollable-region-focusable asks for).
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={scrollable ? 0 : -1}
+      role={scrollable ? 'region' : undefined}
+      aria-label={scrollable ? 'Conversation transcript' : undefined}
+      className={cn(
+        'flex-1 overflow-y-auto overscroll-contain scroll-pt-20 scroll-pb-28 px-4 py-6',
+        scrollable
+          ? 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+          : 'focus-visible:outline-none',
+      )}
     >
       <h2 className="sr-only-live">Conversation</h2>
 
@@ -639,6 +697,9 @@ export function MessageList({ conversationId }: { conversationId: string }): Rea
             retryQuestion={retryQuestionOf(shown, i, shared, me)}
           />
         ))}
+        {heldText !== undefined && !selectedEntity && (
+          <PendingBubble conversationId={conversationId} text={heldText} />
+        )}
         <div ref={endRef} className="h-px" />
       </div>
     </div>

@@ -136,6 +136,24 @@ for (const theme of ['light', 'dark'] as const) {
       await scan(page);
     });
 
+    test('a transcript that scrolls is a named region a keyboard can reach', async ({ page }) => {
+      await seedConversations(page, [
+        {
+          id: 'c-long',
+          sessionId: newSessionId(),
+          title: 'Long one',
+          messages: Array.from({ length: 8 }, (_, i) => answered(`Question ${i}`)).flat(),
+        },
+      ]);
+      await page.setViewportSize({ width: 900, height: 420 });
+      await page.goto('/c/c-long');
+      await expectTheme(page, theme);
+      const transcript = page.getByRole('region', { name: 'Conversation transcript' });
+      await expect(transcript).toBeVisible();
+      await expect(transcript).toHaveAttribute('tabindex', '0');
+      await scan(page);
+    });
+
     test('a finished turn, with its trace expanded', async ({ page }) => {
       await page.goto('/');
       await page.getByPlaceholder(/Ask about a reaction/).fill('What is the pKa of acetic acid?');

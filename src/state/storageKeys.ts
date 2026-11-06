@@ -27,3 +27,15 @@ export function forgetKeysUnder(base: string): void {
 
 /** Remove every account's folded-groups entry, and the unscoped one an earlier build wrote. */
 export const forgetSidebarCollapsed = (): void => forgetKeysUnder(SIDEBAR_COLLAPSED_KEY);
+
+/**
+ * Whether the attention strip's touch hint has been shown to this account (`<base>.<oid>`). Stored
+ * per account so the next person on a shared device is told once as well.
+ */
+export const STRIP_HINT_KEY = 'chemclaw.strip.hint';
+
+export const stripHintKey = (account: string | null | undefined): string =>
+  `${STRIP_HINT_KEY}.${account || 'anon'}`;
+
+/** Remove every account's strip-hint flag. */
+export const forgetStripHint = (): void => forgetKeysUnder(STRIP_HINT_KEY);

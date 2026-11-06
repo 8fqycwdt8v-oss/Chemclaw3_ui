@@ -10,9 +10,10 @@
 
 import { TriangleAlert } from 'lucide-react';
 import { focusComposerAfterChoice } from '../state/menuFocus.ts';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
 import { laneCountsKey, type Lane } from '../state/conversationStatus.ts';
+import { stripHintKey } from '../state/storageKeys.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { altName, modKey } from '../hooks/useShortcuts.ts';
@@ -172,25 +173,61 @@ function Capsule({
   );
 }
 
+/** How long the touch hint stays up. */
+export const STRIP_HINT_MS = 8_000;
+
+/**
+ * Whether to show the touch hint now: once per account, on a coarse pointer, when a count is there
+ * to tap. A hover tooltip says what a count opens, and a finger cannot hover, so this says it
+ * once. The flag is written when the hint is shown, so a reload does not repeat it.
+ */
+function useTouchHint(anything: boolean): boolean {
+  const [shown, setShown] = useState(false);
+  const account = useChatStore((s) => s.viewer);
+  useEffect(() => {
+    if (!anything || !window.matchMedia?.('(pointer: coarse)').matches) return;
+    const key = stripHintKey(account);
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, '1');
+    } catch {
+      // Storage blocked: the hint is shown, and may be shown again.
+    }
+    setShown(true);
+    const timer = setTimeout(() => setShown(false), STRIP_HINT_MS);
+    return () => clearTimeout(timer);
+  }, [anything, account]);
+  return shown;
+}
+
 export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JSX.Element {
   const visible = useDocumentVisible();
   // The counts include runs the activity snapshot reports, which the chat store cannot signal.
   useKnownJobsRevision();
   const key = useChatStore((s) => laneCountsKey(s, visible));
   const [needs = 0, running = 0, fresh = 0] = key.split('.').map(Number);
+  const hint = useTouchHint(needs + running + fresh > 0);
   return (
     <div
       role="group"
       id="attention"
       tabIndex={-1}
       aria-label="What needs attention"
-      className="flex items-center gap-0.5"
+      className="relative flex items-center gap-0.5"
     >
       {/* Staleness is a mark and words, not a fade: faded text fails contrast. */}
       {stale && <StaleMark />}
       <Capsule lane="needs" count={needs} revision={key} stale={stale} />
       <Capsule lane="running" count={running} revision={key} stale={stale} />
       <Capsule lane="new" count={fresh} revision={key} stale={stale} />
+      {hint && (
+        <span
+          data-strip-hint=""
+          className="absolute top-full left-0 z-30 mt-1 rounded-md border border-border-subtle bg-surface-overlay px-2.5 py-1.5 text-xs whitespace-nowrap text-ink shadow-md"
+        >
+          Tap a count to see what needs you
+        </span>
+      )}
     </div>
   );
 }

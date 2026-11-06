@@ -22,8 +22,12 @@ import {
   applyPlacements,
   createInCurrentProject,
   flushPlacements,
+  PLACEMENT_RETRY_CAP_MS,
+  PLACEMENT_RETRY_START_MS,
   isKnownConversation,
+  keepFlushingPlacements,
   loadProjects,
+  placementRetryDelay,
   resetProjects,
   setPlacement,
   useProjects,
@@ -314,6 +318,98 @@ describe('filing a conversation', () => {
     expect(projectIdOf({ project_id: 'p1' })).toBe('p1');
     expect(projectIdOf({ project_id: 5 })).toBeNull();
     expect(projectIdOf({})).toBeNull();
+  });
+});
+
+describe('writing a filing again after the service did not answer', () => {
+  afterEach(() => vi.useRealTimers());
+  const unanswered = async (): Promise<ReturnType<typeof vi.fn>> => {
+    ready();
+    const id = seedConversation();
+    const fetchMock = respond(503);
+    vi.stubGlobal('fetch', fetchMock);
+    await moveToProject(auth, id, 'p1');
+    fetchMock.mockClear();
+    return fetchMock;
+  };
+
+  it('waits 30 s, then twice as long each time, to at most ten minutes, each spread by up to 20 %', () => {
+    const middle = (): number => 0.5;
+    const waits = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => placementRetryDelay(n, middle));
+    expect(waits.slice(0, 5)).toEqual([30_000, 60_000, 120_000, 240_000, 480_000]);
+    expect(waits.slice(5)).toEqual(Array(4).fill(PLACEMENT_RETRY_CAP_MS));
+    expect(placementRetryDelay(0, () => 0)).toBeCloseTo(PLACEMENT_RETRY_START_MS * 0.8);
+    expect(placementRetryDelay(0, () => 1)).toBeCloseTo(PLACEMENT_RETRY_START_MS * 1.2);
+    expect(placementRetryDelay(20, () => 1)).toBe(PLACEMENT_RETRY_CAP_MS);
+  });
+
+  it('retries at growing gaps while the service stays silent, and stops when it is stopped', async () => {
+    vi.useFakeTimers();
+    const fetchMock = await unanswered();
+    const stop = keepFlushingPlacements(auth, () => 0.5);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Gaps of 30 s, 60 s, 120 s: a second try only after the first gap, a third after another two minutes.
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    stop();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('stops asking once the filing is written, and starts the wait over when one lands', async () => {
+    vi.useFakeTimers();
+    ready();
+    const first = seedConversation();
+    const second = { ...newConversation(), sessionId: 'u'.repeat(32) };
+    useChatStore.setState((s) => ({
+      conversations: { ...s.conversations, [second.id]: second },
+      order: [...s.order, second.id],
+    }));
+    const fetchMock = respond(503);
+    vi.stubGlobal('fetch', fetchMock);
+    await moveToProject(auth, first, 'p1');
+    await moveToProject(auth, second.id, 'p1');
+    fetchMock.mockClear();
+
+    const stop = keepFlushingPlacements(auth, () => 0.5);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+
+    // The service answers for the first conversation only: progress, so the next wait is 30 s again.
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      Promise.resolve(
+        new Response('{}', { status: String(url).includes('s'.repeat(32)) ? 200 : 503 }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(useChatStore.getState().conversations[first]?.projectPending).toBeUndefined();
+    fetchMock.mockClear();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // All written: nothing more is asked.
+    fetchMock.mockImplementation(() => Promise.resolve(new Response('{}', { status: 200 })));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const settled = fetchMock.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(fetchMock.mock.calls.length).toBe(settled);
+    stop();
   });
 });
 

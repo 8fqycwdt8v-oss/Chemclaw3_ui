@@ -320,7 +320,8 @@ export async function runUserStream(
             }
           }
           if (errored && type === 'error') failed('stream_error');
-          if (frame.id) memory.lastId = frame.id;
+          // Only a cursor of the shape the service issues is ever sent back as `last-event-id`.
+          if (parseFrameId(frame.id)) memory.lastId = frame.id;
         }
       } finally {
         clearTimeout(readyTimer);
@@ -357,7 +358,7 @@ function handle(
     // The position the service actually reads from. Anything but the one asked for (none asked, or
     // a cursor it moved into range) means frames may have been missed: the snapshot is the truth.
     if (event.cursor !== sent) sink.refresh();
-    memory.lastId = event.cursor;
+    memory.lastId = parseFrameId(event.cursor) ? event.cursor : null;
     return;
   }
   const key = frameKey(event, frameId);

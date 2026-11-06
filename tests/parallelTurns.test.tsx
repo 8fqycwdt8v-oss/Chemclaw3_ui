@@ -154,6 +154,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   for (const turn of Object.values(useChatStore.getState().turns)) turn.abort.abort();
   restore?.();
@@ -273,6 +274,7 @@ describe('the per-user turn cap', () => {
   });
 
   it('takes a 429 for the cap out of the transcript, holds it, and sends it after Retry-After', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const svc = service({ capAfter: 0 });
     restore = svc.stub.restore;
     const id = useChatStore.getState().createConversation();
@@ -290,11 +292,13 @@ describe('the per-user turn cap', () => {
     expect(useChatStore.getState().banners[id]).toBeUndefined();
 
     svc.lift();
-    await vi.waitFor(() => expect(svc.asked).toHaveLength(2), { timeout: 6_000 });
+    // The wait is the larger of Retry-After and the first backoff step (one to two seconds).
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(svc.asked).toHaveLength(2);
     expect(messagesOf(id).filter((m) => m.role === 'user')).toHaveLength(1);
     svc.finish(sessionOf(id), 'finally');
     await vi.waitFor(() => expect(assistantOf(id).status).toBe('done'));
-  }, 15_000);
+  });
 
   it('hands a cancelled message back to the box', async () => {
     const svc = service({ capAfter: 0 });

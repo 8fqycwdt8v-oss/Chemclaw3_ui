@@ -41,6 +41,8 @@ export interface Core {
   openStreams: number;
   /** Hold every answer this long (ms). */
   delayMs: number;
+  /** Requests received whose held answer has not been sent yet. */
+  pending: number;
   /** Keep a turn stream (`POST …/messages`) going until the browser hangs up, as a long run does. */
   holdTurns: boolean;
   close: () => Promise<void>;
@@ -54,6 +56,7 @@ async function startCore(idp: () => FixtureOidc): Promise<Core> {
     refused: new Set<string>(),
     openStreams: 0,
     delayMs: 0,
+    pending: 0,
     holdTurns: false,
     close: () => Promise.resolve(),
   };
@@ -115,8 +118,13 @@ async function startCore(idp: () => FixtureOidc): Promise<Core> {
           JSON.stringify(path === '/sessions' && req.method === 'POST' ? { session_id: SID } : []),
         );
       };
-      if (core.delayMs > 0) setTimeout(answer, core.delayMs);
-      else answer();
+      if (core.delayMs > 0) {
+        core.pending += 1;
+        setTimeout(() => {
+          core.pending -= 1;
+          answer();
+        }, core.delayMs);
+      } else answer();
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

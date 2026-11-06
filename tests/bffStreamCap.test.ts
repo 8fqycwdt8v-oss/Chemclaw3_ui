@@ -117,6 +117,7 @@ describe('the per-session cap on the user stream', () => {
 
     // A request given up on before the service has answered it: its slot still comes back.
     stack.core.delayMs = 300;
+    const arrived = stack.core.seen.length;
     try {
       for (let i = 0; i < CAP * 2; i += 1) {
         const controller = new AbortController();
@@ -124,7 +125,8 @@ describe('the per-session cap on the user stream', () => {
           headers: { cookie, accept: 'text/event-stream', ...CSRF },
           signal: controller.signal,
         }).catch(() => undefined);
-        await new Promise((r) => setTimeout(r, 30));
+        // Given up on once the service has received it and is holding its answer.
+        await vi.waitFor(() => expect(stack.core.seen.length).toBe(arrived + i + 1));
         controller.abort();
         await pending;
       }
@@ -133,7 +135,7 @@ describe('the per-session cap on the user stream', () => {
     }
     // The stand-in service counts a stream it opens after its client is gone and never hears it
     // close; what is asserted is the BFF's count, through the next admission.
-    await new Promise((r) => setTimeout(r, 400));
+    await vi.waitFor(() => expect(stack.core.pending).toBe(0));
     stack.core.openStreams = 0;
     const after = await open(cookie);
     expect(after.res.status).toBe(200);

@@ -515,6 +515,8 @@ const auth: AuthProvider = {
 // counts the streams' own requests.
 vi.mock('../src/state/activitySync.ts', () => ({
   refreshActivity: () => Promise.resolve({ state: 'absent' }),
+  setActivityShare: () => undefined,
+  adoptSharedActivity: () => undefined,
 }));
 
 vi.mock('../src/auth/AuthContext.tsx', () => ({

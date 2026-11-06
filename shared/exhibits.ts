@@ -498,7 +498,8 @@ const exhibitListOut = v.object({
   enabled: v.fallback(v.boolean(), false),
   /**
    * Whether the agent may create `html` artefacts here (`agent_html_artefacts_enabled`); absent
-   * reads as off. Existing ones still view.
+   * reads as off. Read for completeness and gates nothing: this UI never creates an `html`
+   * artefact, and existing ones stay viewable whatever it says (the service's rule).
    */
   html_enabled: v.fallback(v.boolean(), false),
   exhibits: rowsOf(exhibitHeader),

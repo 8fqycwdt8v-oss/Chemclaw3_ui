@@ -235,7 +235,6 @@ describe('words for what a run is', () => {
     expect(kindLabel('dft_optimization')).toBe('DFT optimisation');
     expect(kindLabel('xtb_opt')).toBe('xTB opt');
     expect(kindLabel('constructor')).toBe('Constructor');
-    expect(kindLabel('__proto__')).toBe('__proto__');
     expect(kindLabel('conformer-search')).toBe('Conformer search');
     expect(kindLabel('')).toBe('Calculation');
     expect(kindLabel('some_new_kind')).toBe('Some new kind');

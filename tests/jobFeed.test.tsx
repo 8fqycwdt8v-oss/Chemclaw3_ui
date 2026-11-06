@@ -8,7 +8,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { JobFeed } from '../src/components/JobFeed.tsx';
@@ -173,6 +173,53 @@ describe('JobFeed', () => {
     });
     renderFeed();
     expect(screen.getByText('report-9')).toBeTruthy();
+  });
+
+  it('folds several results into one line, opens on demand, and says how many', () => {
+    push(completion('calc-1'));
+    push(completion('calc-2'));
+    push(completion('calc-3'));
+    renderFeed();
+    const toggle = screen.getByRole('button', { name: '3 finished · Show' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    // Folded: no card, no per-card controls, and nothing for a screen reader to re-read.
+    expect(screen.queryByText('calc-1')).toBeNull();
+    expect(
+      screen.getByRole('region', { name: 'Finished background jobs' }).getAttribute('aria-live'),
+    ).toBe('off');
+
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole('button', { name: '3 finished · Hide' }).getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(screen.getByText('calc-1')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /^Dismiss job/ })).toHaveLength(3);
+  });
+
+  it('opens a single unseen result, and folds once it has been seen', () => {
+    push(completion('calc-1'));
+    renderFeed();
+    expect(screen.getByText('calc-1')).toBeTruthy();
+
+    act(() => {
+      useChatStore.setState((s) => ({ jobFeed: s.jobFeed.map((j) => ({ ...j, seen: true })) }));
+    });
+    expect(screen.queryByText('calc-1')).toBeNull();
+    expect(screen.getByRole('button', { name: '1 finished · Show' })).toBeTruthy();
+  });
+
+  it('clears everything at once and brings it all back with one Undo', () => {
+    push(completion('calc-1'));
+    push(failure('calc-2'));
+    renderFeed();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(useChatStore.getState().jobFeed.every((j) => j.dismissed)).toBe(true);
+    expect(screen.queryByRole('button', { name: /finished ·/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo dismiss' }));
+    expect(useChatStore.getState().jobFeed.some((j) => j.dismissed)).toBe(false);
+    expect(screen.getByRole('button', { name: '2 finished · Show' })).toBeTruthy();
   });
 
   it('dismissing a card removes it from the screen', () => {

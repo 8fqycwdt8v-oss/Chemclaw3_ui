@@ -15,10 +15,9 @@
 
 import { keys, queryClient } from '../api/queryClient.ts';
 import type { ExhibitDraftEvent, ExhibitEvent, ToolFailedEvent } from '../../shared/events.ts';
-import type { ExhibitHeader, ExhibitListOut } from '../../shared/exhibits.ts';
 import { useExhibitPane } from './exhibitPane.ts';
 import { useChatStore } from './chatStore.ts';
-import { dropEdit, hasUnsavedEdit, useExhibitEdits } from './exhibitEdits.ts';
+import { hasUnsavedEdit, useExhibitEdits } from './exhibitEdits.ts';
 import {
   applyDraft,
   discardUnsettled,
@@ -74,7 +73,7 @@ function onScreen(sessionId: string): string | null {
 export function exhibitArrived(sessionId: string, event: ExhibitEvent): void {
   if (event.op === 'deleted') {
     // Not something a turn does; a service that said so is read as the delete it names.
-    exhibitDeleted(sessionId, event.exhibit_id);
+    exhibitPushed(sessionId, event.exhibit_id);
     return;
   }
   const refreshed = refetch(sessionId, event.exhibit_id || undefined);
@@ -94,32 +93,12 @@ export function exhibitArrived(sessionId: string, event: ExhibitEvent): void {
 }
 
 export function exhibitPushed(sessionId: string, deleted?: string): void {
-  if (deleted) exhibitDeleted(sessionId, deleted);
-  else void refetch(sessionId);
-}
-
-/**
- * An artefact was removed, here or in another tab: forget what is held for it — the focus, the
- * chips naming it, an unsaved edit of it and every cached read — then refetch the lists. The pane
- * falls back to the first artefact left.
- */
-export function exhibitDeleted(sessionId: string, exhibitId: string): void {
-  useExhibitPane.getState().forgetExhibit(sessionId, exhibitId);
-  dropEdit(sessionId, exhibitId);
-  const [root] = keys.exhibits(sessionId);
-  queryClient.removeQueries({
-    predicate: ({ queryKey: key }) =>
-      key[0] === root && key[1] === sessionId && key[2] === exhibitId,
-  });
-  // Out of the cached lists at once, so the pane's fallback never lands on it while the refetch
-  // is on its way.
-  queryClient.setQueryData<ExhibitListOut>(keys.exhibits(sessionId), (list) =>
-    list ? { ...list, exhibits: list.exhibits.filter((x) => x.exhibit_id !== exhibitId) } : list,
-  );
-  queryClient.setQueriesData<ExhibitHeader[]>({ queryKey: keys.myExhibits }, (rows) =>
-    Array.isArray(rows) ? rows.filter((x) => x.exhibit_id !== exhibitId) : rows,
-  );
-  void refetch(sessionId);
+  if (!deleted) {
+    void refetch(sessionId);
+    return;
+  }
+  // A delete is rare, and its cleanup is a chunk of its own (`exhibitDeleted.ts`).
+  void import('./exhibitDeleted.ts').then((module) => module.exhibitDeleted(sessionId, deleted));
 }
 
 /**

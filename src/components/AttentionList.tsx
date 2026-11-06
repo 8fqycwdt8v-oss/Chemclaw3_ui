@@ -21,6 +21,7 @@ import { announceStatus } from '../state/announce.ts';
 import { useConversationStatus } from '../hooks/useConversationStatus.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { LiveLine } from './LiveLine.tsx';
+import { RunProgress } from './RunProgress.tsx';
 import { StatusGlyph, STATE_LABEL } from './chem/StatusGlyph.tsx';
 import {
   DropdownMenuItem,
@@ -69,6 +70,7 @@ function Entry({
           <LiveLine status={status} fallback="" />
         </span>
         {headline && <span className="block max-w-64 truncate text-xs">{headline}</span>}
+        {status.state === 'calculating' && <RunProgress />}
       </span>
       <span className="sr-only-live">{STATE_LABEL[status.state]}</span>
     </DropdownMenuItem>

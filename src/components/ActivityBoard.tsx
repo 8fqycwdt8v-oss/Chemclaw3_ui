@@ -25,7 +25,8 @@ import {
 import { activityAt } from '../state/turns.ts';
 import { STATE_LABEL, StatusGlyph } from './chem/StatusGlyph.tsx';
 import { ProjectMonogram } from './chem/ProjectDot.tsx';
-import { LiveLine } from './LiveLine.tsx';
+import { LiveLine, OVERRUN_ANSWER_MS, stillRunning } from './LiveLine.tsx';
+import { RunProgress } from './RunProgress.tsx';
 import { formatElapsed, kindLabel, relativeTime } from '../lib/format.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
 import { useNow } from '../lib/ticker.ts';
@@ -64,14 +65,20 @@ const LANE_SHOWN = 5;
 
 function RunLine({ run }: { run: BoardItem['runs'][number] }): React.JSX.Element {
   const now = useNow();
+  const age = run.startedAt === null ? null : now - run.startedAt;
   return (
-    <span className="block truncate text-2xs text-ink-subtle">
-      {/* The kind as a person reads it; the run's id is on its own page, not in the way here. */}
-      {[kindLabel(run.kind), run.planStep].filter(Boolean).join(' · ')}
-      {run.startedAt !== null && (
-        <span aria-hidden>{` · ${formatElapsed(now - run.startedAt)}`}</span>
-      )}
-    </span>
+    <>
+      <span className="block truncate text-2xs text-ink-subtle">
+        {/* The kind as a person reads it; the run's id is on its own page, not in the way here. */}
+        {[kindLabel(run.kind), run.planStep].filter(Boolean).join(' · ')}
+        {age !== null && (
+          <span aria-hidden>
+            {` · ${age >= OVERRUN_ANSWER_MS ? stillRunning(age) : formatElapsed(age)}`}
+          </span>
+        )}
+      </span>
+      <RunProgress />
+    </>
   );
 }
 

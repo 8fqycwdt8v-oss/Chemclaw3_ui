@@ -1,7 +1,7 @@
 {
   "repository": "8fqycwdt8v-oss/Chemclaw3",
   "path": "schema/api/openapi.json",
-  "commit": "19cac99e069cbca59e3d9694af90f31ae17c2022",
+  "commit": "dcbd8c39d8ae0d32cae68ab895ac13a709df3db4",
   "contract_version": "2.2.0",
   "sha256": "d79c6a966f8c2840a0c65228162b71dcb0d44ae3715623ed777e6a76a1a94726"
 }

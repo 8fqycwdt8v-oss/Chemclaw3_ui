@@ -1195,74 +1195,73 @@ function mergeWithStored(name: string, next: PersistedState): PersistedState {
  * (`flushChatPersistence`), not on every store change.
  */
 export function persistedSlice(state: ChatState): PersistedState {
-    // Keep only the newest conversations, and never persist a message still marked
-    // 'streaming' — there is no resume endpoint, so on reload it would hang forever.
-    const order = state.order.slice(0, MAX_CONVERSATIONS);
-    const conversations: Record<string, Conversation> = {};
-    for (const id of order) {
-      const conversation = state.conversations[id];
-      if (!conversation) continue;
-      conversations[id] = {
-        ...conversation,
-        messages: conversation.messages
-          // Never persist a watched turn: it would come back as an interrupted turn of this
-          // browser's own.
-          .filter((m) => !(m.role === 'assistant' && m.watched))
-          .slice(-MAX_PERSISTED_MESSAGES)
-          .map((m) =>
-            m.role === 'assistant' && m.status === 'streaming'
-              ? {
-                  ...m,
-                  status: 'aborted' as const,
-                  // Tells the next boot to look for this turn's answer on the server. See
-                  // `AssistantMessage.interruptedByReload`.
-                  interruptedByReload: true,
-                  error: {
-                    kind: 'stream' as ApiErrorKind,
-                    message: 'Interrupted by a page reload.',
-                  },
-                }
-              : m,
-          )
-          .map(withoutDuplicateAnswer),
-      };
-    }
-
-    // The job feed is dropped with its conversation and aged out.
-    const cutoff = Date.now() - JOB_FEED_MAX_AGE_MS;
-    const jobFeed = state.jobFeed.filter(
-      (j) =>
-        j.receivedAt > cutoff && (j.conversationId === null || conversations[j.conversationId]),
-    );
-
-    // `sessionId` is persisted; a dead one is recreated on 404. Drafts are kept only for
-    // conversations that survived the trim.
-    const drafts: Record<string, string> = {};
-    for (const [id, text] of Object.entries(state.drafts)) {
-      if (text && conversations[id]) drafts[id] = text;
-    }
-    // A message still waiting for a slot is not sent by the next boot, but its words come back
-    // in the box rather than vanishing with the page. What was typed after it stays too, under it.
-    for (const [id, held] of Object.entries(state.heldSends)) {
-      if (!conversations[id]) continue;
-      const typed = drafts[id];
-      drafts[id] = mergeReturned(held.text, typed);
-    }
-
-    return {
-      conversations,
-      order,
-      activeId: state.activeId,
-      drafts,
-      jobFeed,
-      // Aged out like the job feed; never dropped for being unread (the claim cannot be
-      // repeated).
-      digests: state.digests.filter((d) => d.receivedAt > cutoff),
-      // Aged on the countdown's freshness (`checkInFreshAt`): a week-old countdown is wrong,
-      // not just old.
-      checkIns: state.checkIns.filter((c) => checkInFreshAt(c) > cutoff),
-      notifyOnJobComplete: state.notifyOnJobComplete,
+  // Keep only the newest conversations, and never persist a message still marked
+  // 'streaming' — there is no resume endpoint, so on reload it would hang forever.
+  const order = state.order.slice(0, MAX_CONVERSATIONS);
+  const conversations: Record<string, Conversation> = {};
+  for (const id of order) {
+    const conversation = state.conversations[id];
+    if (!conversation) continue;
+    conversations[id] = {
+      ...conversation,
+      messages: conversation.messages
+        // Never persist a watched turn: it would come back as an interrupted turn of this
+        // browser's own.
+        .filter((m) => !(m.role === 'assistant' && m.watched))
+        .slice(-MAX_PERSISTED_MESSAGES)
+        .map((m) =>
+          m.role === 'assistant' && m.status === 'streaming'
+            ? {
+                ...m,
+                status: 'aborted' as const,
+                // Tells the next boot to look for this turn's answer on the server. See
+                // `AssistantMessage.interruptedByReload`.
+                interruptedByReload: true,
+                error: {
+                  kind: 'stream' as ApiErrorKind,
+                  message: 'Interrupted by a page reload.',
+                },
+              }
+            : m,
+        )
+        .map(withoutDuplicateAnswer),
     };
+  }
+
+  // The job feed is dropped with its conversation and aged out.
+  const cutoff = Date.now() - JOB_FEED_MAX_AGE_MS;
+  const jobFeed = state.jobFeed.filter(
+    (j) => j.receivedAt > cutoff && (j.conversationId === null || conversations[j.conversationId]),
+  );
+
+  // `sessionId` is persisted; a dead one is recreated on 404. Drafts are kept only for
+  // conversations that survived the trim.
+  const drafts: Record<string, string> = {};
+  for (const [id, text] of Object.entries(state.drafts)) {
+    if (text && conversations[id]) drafts[id] = text;
+  }
+  // A message still waiting for a slot is not sent by the next boot, but its words come back
+  // in the box rather than vanishing with the page. What was typed after it stays too, under it.
+  for (const [id, held] of Object.entries(state.heldSends)) {
+    if (!conversations[id]) continue;
+    const typed = drafts[id];
+    drafts[id] = mergeReturned(held.text, typed);
+  }
+
+  return {
+    conversations,
+    order,
+    activeId: state.activeId,
+    drafts,
+    jobFeed,
+    // Aged out like the job feed; never dropped for being unread (the claim cannot be
+    // repeated).
+    digests: state.digests.filter((d) => d.receivedAt > cutoff),
+    // Aged on the countdown's freshness (`checkInFreshAt`): a week-old countdown is wrong,
+    // not just old.
+    checkIns: state.checkIns.filter((c) => checkInFreshAt(c) > cutoff),
+    notifyOnJobComplete: state.notifyOnJobComplete,
+  };
 }
 
 function writeChatStorageNow(name: string, value: StorageValue<PersistedState>): void {
@@ -1340,7 +1339,8 @@ function adoptViewedFrom(raw: string): void {
       let conversations: Record<string, Conversation> | null = null;
       for (const [id, theirs] of Object.entries(stored.conversations)) {
         const ours = Object.hasOwn(s.conversations, id) ? s.conversations[id] : undefined;
-        const at = typeof theirs?.lastViewedAt === 'number' ? Math.min(theirs.lastViewedAt, now) : 0;
+        const at =
+          typeof theirs?.lastViewedAt === 'number' ? Math.min(theirs.lastViewedAt, now) : 0;
         if (ours && at > (ours.lastViewedAt ?? 0)) {
           conversations ??= { ...s.conversations };
           conversations[id] = { ...ours, lastViewedAt: at };

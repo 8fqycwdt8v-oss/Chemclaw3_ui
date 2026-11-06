@@ -76,7 +76,7 @@ function Glyph({ lane, live }: { lane: Lane; live: boolean }): React.JSX.Element
       </svg>
     );
   }
-  return <span className="size-2 rounded-full bg-brand" />;
+  return <span data-dot="" className="size-2 rounded-full bg-brand" />;
 }
 
 function Capsule({
@@ -109,7 +109,7 @@ function Capsule({
   const look = cn(
     'inline-flex h-7 items-center gap-1 rounded-full border px-2 text-xs font-medium',
     count === 0
-      ? 'border-transparent text-ink-subtle'
+      ? 'border-transparent text-ink-subtle [&_svg]:text-ink-subtle [&_[data-dot]]:bg-ink-subtle'
       : lane === 'needs'
         ? 'border-warn/40 bg-warn-soft text-warn-ink'
         : lane === 'new'
@@ -167,6 +167,8 @@ export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JS
   return (
     <div
       role="group"
+      id="attention"
+      tabIndex={-1}
       aria-label="What needs attention"
       title={stale ? STALE : undefined}
       className="flex items-center gap-0.5"

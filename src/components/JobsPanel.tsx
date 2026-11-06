@@ -315,7 +315,7 @@ export function JobsPanel(): React.JSX.Element {
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
         <div>
-          <h2 className="mb-1 text-lg font-semibold tracking-tight">Durable runs</h2>
+          <h2 className="mb-1 text-lg font-semibold tracking-tight">Calculations</h2>
           <p className="text-sm text-ink-muted">
             Every calculation, campaign and report this service has run — with the reason each was
             launched, which is what makes an old one findable.

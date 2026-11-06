@@ -748,8 +748,10 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     // of the transcript and waits for a free slot (`heldSends.ts`), keeping its place in line.
     if (apiError.kind === 'actor_turn_cap') {
       useChatStore.getState().discardExchange(conversationId, messageId, beforeExchange);
+      // Said once per hold: a retry of the same message that is turned away again adds nothing.
+      const alreadyHeld = Object.hasOwn(useChatStore.getState().heldSends, conversationId);
       holdSend(opts, apiError.retryAfterSeconds);
-      announceProgress(conversationId, 'Waiting for a free slot.');
+      if (!alreadyHeld) announceProgress(conversationId, 'Waiting for a free slot.');
       log.info('turn.held_for_cap', { retryAfterSeconds: apiError.retryAfterSeconds });
       return;
     }

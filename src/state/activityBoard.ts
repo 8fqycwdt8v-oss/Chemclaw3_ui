@@ -10,12 +10,7 @@
 import type { Activity, ActivityJob } from '../api/activity.ts';
 import type { Project, ProjectColor } from '../api/projects.ts';
 import type { ChatState } from './chatStore.ts';
-import {
-  IDLE,
-  laneOf,
-  statusOf,
-  type ConversationStatus,
-} from './conversationStatus.ts';
+import { IDLE, laneOf, statusOf, type ConversationStatus } from './conversationStatus.ts';
 import { firstLine, summaryLine } from './notifyEvents.ts';
 import { planPosition } from './turnActivity.ts';
 import { activityAt } from './turns.ts';
@@ -122,7 +117,7 @@ export function boardModel(
     const conv = s.conversations[id];
     if (!conv) continue;
     // The board is not a conversation, so nothing here counts as already looked at.
-    const status = (statusOf(s, id, false) ?? IDLE);
+    const status = statusOf(s, id, false) ?? IDLE;
     const last = newestAssistant(conv);
     const runs = (conv.sessionId ? (live.get(conv.sessionId) ?? []) : []).map((j) => ({
       jobId: j.jobId,

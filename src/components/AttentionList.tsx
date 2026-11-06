@@ -10,11 +10,7 @@ import { markConversationChosen } from '../state/menuFocus.ts';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useChatStore } from '../state/chatStore.ts';
-import {
-  idsInLane,
-  statusOf,
-  type Lane,
-} from '../state/conversationStatus.ts';
+import { idsInLane, statusOf, type Lane } from '../state/conversationStatus.ts';
 import { resultHeadline } from '../state/notifyEvents.ts';
 import { relativeTime } from '../lib/format.ts';
 import { announceStatus } from '../state/announce.ts';

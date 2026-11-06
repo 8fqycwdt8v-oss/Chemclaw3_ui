@@ -815,7 +815,7 @@ const MORE_VIEWS: { to: string; label: string; icon: React.ReactNode }[] = [
   { to: '/review', label: 'Review queue', icon: <FileCheck2 /> },
   { to: '/protocols', label: 'Experiment protocols', icon: <FlaskConical /> },
   { to: '/artefacts', label: 'My artefacts', icon: <Shapes /> },
-  { to: '/jobs', label: 'Durable runs', icon: <Server /> },
+  { to: '/jobs', label: 'Calculations', icon: <Server /> },
   { to: '/watches', label: 'Watches', icon: <Eye /> },
   { to: '/skills', label: 'Skills', icon: <BookOpen /> },
 ];
@@ -1000,7 +1000,11 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
     onNavigate?.();
     // Move focus to the transcript and announce what opened.
     document.getElementById('transcript')?.focus({ preventScroll: true });
-    announceStatus(`Opened ${title}. ${count} message${count === 1 ? '' : 's'}.`);
+    announceStatus(
+      count === 0
+        ? `Opened ${title}.`
+        : `Opened ${title}. ${count} message${count === 1 ? '' : 's'}.`,
+    );
   };
 
   return (

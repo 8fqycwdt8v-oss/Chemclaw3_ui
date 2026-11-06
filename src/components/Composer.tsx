@@ -762,7 +762,7 @@ export function Composer({ conversationId }: { conversationId: string }): React.
               e.preventDefault();
               submit();
             }}
-            placeholder="Ask about a reaction, a property, or what to run next…"
+            placeholder="Ask about a reaction or a property…"
             className={cn(
               'max-h-50 min-h-6 flex-1 resize-none bg-transparent outline-none placeholder:text-ink-subtle',
               // >=16px on small screens, or iOS zooms the whole page in on focus.

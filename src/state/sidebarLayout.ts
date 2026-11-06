@@ -98,7 +98,7 @@ export function sidebarLayout(
   for (const id of s.order) {
     const conv = s.conversations[id];
     if (!conv) continue;
-    const status = (statusOf(s, id, viewing) ?? IDLE);
+    const status = statusOf(s, id, viewing) ?? IDLE;
     const lane = laneOf(status.state);
     states.set(id, { lane, running: lane === 'running' || status.runningJobs > 0 });
     if (lane === 'running') working += 1;

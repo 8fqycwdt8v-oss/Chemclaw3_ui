@@ -2,7 +2,9 @@
  * App-level keyboard shortcuts. Rules:
  * - Every binding has a modifier and is suppressed inside text controls, except one that opts in
  *   (`inText`): a command chord that cannot insert a character and is read with the platform's own
- *   modifier only, so it works from the composer after pressing Enter.
+ *   modifier only, so it works from the composer after pressing Enter. Alt chords are the second
+ *   kind (`inText: 'not-mac'`): Option+arrows are text navigation on macOS (by word or paragraph,
+ *   extending the selection with Shift) and nothing in a text field elsewhere.
  * - No browser binding a chemist relies on is shadowed (Ctrl/Cmd+F stays find-in-page).
  * - Escape is not bound; Radix owns it for sheets, dialogs and menus.
  * - `?` opens the sheet listing them all.
@@ -19,8 +21,12 @@ export interface Shortcut {
   shift?: boolean;
   /** Option on macOS. A binding that does not ask for Alt does not fire with it held. */
   alt?: boolean;
-  /** Fires inside a text control too. Only with `mod`, and only with the platform's own modifier. */
-  inText?: boolean;
+  /**
+   * Fires inside a text control too. `true`: only with `mod`, and only with the platform's own
+   * modifier. `'not-mac'`: an Alt chord, off macOS only (never inside a `<select>`, where Alt+Down
+   * opens the list).
+   */
+  inText?: boolean | 'not-mac';
   /** What the sheet calls it. */
   label: string;
   run: () => void;
@@ -38,11 +44,14 @@ function inTextEntry(target: EventTarget | null): boolean {
 export const modKey = (): string =>
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
+/** The Alt key as the platform writes it. */
+export const altName = (): string => (modKey() === '⌘' ? '⌥' : 'Alt');
+
 /** Render one binding the way the sheet shows it. */
 export const describeShortcut = (s: Shortcut): string =>
   [
     s.mod ? modKey() : '',
-    s.alt ? (modKey() === '⌘' ? '⌥' : 'Alt') : '',
+    s.alt ? altName() : '',
     s.shift ? 'Shift' : '',
     KEY_NAMES[s.key] ?? s.key.toUpperCase(),
   ]
@@ -81,7 +90,11 @@ export function useShortcuts(shortcuts: Shortcut[]): void {
         if (typing) {
           // Ctrl+K in a macOS text field is "kill to end of line", so there only Cmd counts.
           const own = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-          if (!shortcut.inText || !shortcut.mod || !own) continue;
+          const allowed =
+            shortcut.inText === 'not-mac'
+              ? !isMac() && !(e.target instanceof HTMLSelectElement)
+              : shortcut.inText && shortcut.mod && own;
+          if (!allowed) continue;
         }
         e.preventDefault();
         shortcut.run();

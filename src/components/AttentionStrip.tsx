@@ -3,7 +3,9 @@
  * new result, as three capsules (a glyph and a number each; colour is never the only carrier). A
  * capsule with something in it opens the list of those conversations. The lanes are those of
  * `conversationStatus.ts`, the same as the sidebar's strip, the tab title and the board. Alt+Shift+↓
- * jumps to the next that needs the person without opening anything.
+ * jumps to the next that needs the person without opening anything. From `sm` up each capsule says
+ * its words as well; while the service is unreachable the counts are marked as possibly stale and
+ * an empty lane reads "–", not a zero nobody has checked.
  */
 
 import { lazy, Suspense } from 'react';
@@ -11,6 +13,7 @@ import { useChatStore } from '../state/chatStore.ts';
 import { laneCountsKey, type Lane } from '../state/conversationStatus.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
+import { altName, modKey } from '../hooks/useShortcuts.ts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,12 +22,31 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
+/** What the strip says while the service does not answer: the counts are this browser's last knowledge. */
+const STALE = 'Can’t reach the service — counts may be out of date.';
+
 const AttentionList = lazy(() => import('./AttentionList.tsx'));
 
-const WORDS: Record<Lane, { one: string; many: string; hint: string }> = {
-  needs: { one: 'needs you', many: 'need you', hint: 'Alt+Shift+↓ goes to the next' },
-  running: { one: 'running', many: 'running', hint: 'Answers and calculations in flight' },
-  new: { one: 'new result', many: 'new results', hint: 'Finished, not yet looked at' },
+/** `one` / `many` name the count for assistive tech; `short` is what the capsule shows from `sm` up. */
+const WORDS: Record<Lane, { one: string; many: string; short: string; hint: string }> = {
+  needs: {
+    one: 'needs you',
+    many: 'need you',
+    short: 'need you',
+    hint: `${modKey()} + ${altName()} + ↓ goes to the next`,
+  },
+  running: {
+    one: 'running',
+    many: 'running',
+    short: 'running',
+    hint: 'Answers and calculations in flight',
+  },
+  new: {
+    one: 'new result',
+    many: 'new results',
+    short: 'new',
+    hint: 'Finished, not yet looked at',
+  },
 };
 
 function Glyph({ lane, live }: { lane: Lane; live: boolean }): React.JSX.Element {
@@ -59,17 +81,22 @@ function Capsule({
   lane,
   count,
   revision,
+  stale,
 }: {
   lane: Lane;
   count: number;
   revision: string;
+  stale: boolean;
 }): React.JSX.Element {
   const words = WORDS[lane];
   const label = `${count} ${count === 1 ? words.one : words.many}`;
   const body = (
     <>
-      <Glyph lane={lane} live={count > 0} />
-      <span className="tabular-nums">{count}</span>
+      <Glyph lane={lane} live={count > 0 && !stale} />
+      <span className="tabular-nums">{stale && count === 0 ? '–' : count}</span>
+      <span className="hidden sm:inline">
+        {lane === 'needs' && count === 1 ? words.one : words.short}
+      </span>
     </>
   );
   const look = cn(
@@ -120,17 +147,23 @@ function Capsule({
   );
 }
 
-export function AttentionStrip(): React.JSX.Element {
+export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JSX.Element {
   const visible = useDocumentVisible();
   // The counts include runs the activity snapshot reports, which the chat store cannot signal.
   useKnownJobsRevision();
   const key = useChatStore((s) => laneCountsKey(s, visible));
   const [needs = 0, running = 0, fresh = 0] = key.split('.').map(Number);
   return (
-    <div role="group" aria-label="What needs attention" className="flex items-center gap-0.5">
-      <Capsule lane="needs" count={needs} revision={key} />
-      <Capsule lane="running" count={running} revision={key} />
-      <Capsule lane="new" count={fresh} revision={key} />
+    <div
+      role="group"
+      aria-label="What needs attention"
+      title={stale ? STALE : undefined}
+      className={cn('flex items-center gap-0.5', stale && 'opacity-60')}
+    >
+      {stale && <span className="sr-only-live">{STALE}</span>}
+      <Capsule lane="needs" count={needs} revision={key} stale={stale} />
+      <Capsule lane="running" count={running} revision={key} stale={stale} />
+      <Capsule lane="new" count={fresh} revision={key} stale={stale} />
     </div>
   );
 }

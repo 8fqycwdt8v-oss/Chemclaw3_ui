@@ -23,7 +23,6 @@ import { ShortcutSheet } from './components/ShortcutSheet.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { MessageList } from './components/MessageList.tsx';
-import { JobFeed } from './components/JobFeed.tsx';
 import { Composer } from './components/Composer.tsx';
 import { RightColumn } from './components/exhibits/RightColumn.tsx';
 // The transcript→messages mapping lives in its own module, tested against real payloads.
@@ -36,6 +35,9 @@ import { flushPlacements, pendingPlacementKey } from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
 
 const Toasts = lazy(() => import('./components/Toasts.tsx').then((m) => ({ default: m.Toasts })));
+const JobFeed = lazy(() =>
+  import('./components/JobFeed.tsx').then((m) => ({ default: m.JobFeed })),
+);
 
 const loadQuickSwitcher = () => import('./components/QuickSwitcher.tsx');
 const QuickSwitcher = lazy(() => loadQuickSwitcher().then((m) => ({ default: m.QuickSwitcher })));
@@ -391,6 +393,10 @@ export function AppShell({
   );
   useShortcuts(shortcuts);
   const toasting = useToasts((s) => s.items.length > 0);
+  // The finished-jobs band loads when there is a result to show, and then stays (its undo lives in it).
+  const anyFinished = useChatStore((s) => s.jobFeed.some((j) => !j.dismissed));
+  const [feedLoaded, setFeedLoaded] = useState(false);
+  if (anyFinished && !feedLoaded) setFeedLoaded(true);
   // The sidebar's search field opens the switcher too.
   useEffect(
     () =>
@@ -459,7 +465,11 @@ export function AppShell({
                   {/* Keyed so switching conversations resets the window, the scroll pin and the
                       scroll position together, rather than three effects racing to do it. */}
                   <MessageList key={conversationId} conversationId={conversationId} />
-                  <JobFeed />
+                  {feedLoaded && (
+                    <Suspense fallback={null}>
+                      <JobFeed />
+                    </Suspense>
+                  )}
                   <Composer conversationId={conversationId} />
                 </>
               ))}

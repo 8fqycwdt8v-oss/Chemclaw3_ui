@@ -5,10 +5,14 @@
  * conversation and link back (`useJobStreams` watches several sessions). A separate band rather
  * than chat messages, since these are not part of the persisted transcript. Dismissal sets a flag
  * rather than deleting: the feed persists and this is the only copy.
+ *
+ * It does not crowd the conversation: one unseen result opens as a card, anything else (several, or
+ * results already seen) sits behind a one-line "3 finished · Show". The person's own choice holds
+ * until everything has been seen, when it folds again. Nothing here is a live region.
  */
 
 import { useShallow } from 'zustand/react/shallow';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Undo2, X } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { outcomeOf } from '../../shared/events.ts';
@@ -36,22 +40,32 @@ export function JobFeed(): React.JSX.Element | null {
   const titles = useChatStore(useShallow(jobFeedTitles));
   const dismiss = useChatStore((s) => s.dismissJobItem);
   const restore = useChatStore((s) => s.restoreJobItem);
-  const [undoable, setUndoable] = useState<{ jobId: string; sessionId: string } | null>(null);
+  /** What the last dismissal took, so one press brings all of it back. */
+  const [undoable, setUndoable] = useState<{ jobId: string; sessionId: string }[]>([]);
+  /** The person's own choice to show or fold the cards; `null` leaves it to what is unseen. */
+  const [shown, setShown] = useState<boolean | null>(null);
+  const listId = useId();
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => () => void (undoTimer.current && clearTimeout(undoTimer.current)), []);
 
   const visible = jobFeed.filter((j) => !j.dismissed).sort((a, b) => b.receivedAt - a.receivedAt);
+  const unseen = visible.filter((j) => !j.seen).length;
+  // Folded again once everything has been seen, whatever was chosen before.
+  useEffect(() => {
+    if (unseen === 0) setShown(null);
+  }, [unseen]);
+  const open = shown ?? (visible.length === 1 && unseen === 1);
 
-  const onDismiss = (jobId: string, sessionId: string): void => {
-    dismiss(jobId, sessionId);
-    setUndoable({ jobId, sessionId });
+  const onDismiss = (items: { jobId: string; sessionId: string }[]): void => {
+    for (const item of items) dismiss(item.jobId, item.sessionId);
+    setUndoable(items);
     if (undoTimer.current) clearTimeout(undoTimer.current);
-    undoTimer.current = setTimeout(() => setUndoable(null), 8000);
+    undoTimer.current = setTimeout(() => setUndoable([]), 8000);
   };
 
-  if (visible.length === 0 && !undoable) return null;
+  if (visible.length === 0 && undoable.length === 0) return null;
 
   return (
     <section
@@ -66,23 +80,47 @@ export function JobFeed(): React.JSX.Element | null {
           <h2 className="text-2xs font-medium tracking-wide text-ink-subtle uppercase">
             Finished in the background
           </h2>
-          {undoable && (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                restore(undoable.jobId, undoable.sessionId);
-                setUndoable(null);
-              }}
-            >
-              <Undo2 />
-              Undo dismiss
-            </Button>
-          )}
+          <div className="flex items-center gap-1">
+            {undoable.length > 0 && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  for (const item of undoable) restore(item.jobId, item.sessionId);
+                  setUndoable([]);
+                }}
+              >
+                <Undo2 />
+                Undo dismiss
+              </Button>
+            )}
+            {visible.length > 0 && (
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-expanded={open}
+                aria-controls={listId}
+                onClick={() => setShown(!open)}
+              >
+                {`${visible.length} finished · ${open ? 'Hide' : 'Show'}`}
+              </Button>
+            )}
+            {visible.length > 1 && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  onDismiss(visible.map((j) => ({ jobId: j.event.job_id, sessionId: j.sessionId })))
+                }
+              >
+                Clear all
+              </Button>
+            )}
+          </div>
         </div>
 
-        {visible.length > 0 && (
-          <ul className="flex flex-wrap gap-2">
+        {open && visible.length > 0 && (
+          <ul id={listId} className="flex flex-wrap gap-2">
             {visible.map((item) => {
               const elsewhere = item.conversationId && item.conversationId !== activeId;
               const title = item.conversationId ? titles[item.conversationId] : undefined;
@@ -103,7 +141,9 @@ export function JobFeed(): React.JSX.Element | null {
                       <Button
                         variant="ghost"
                         size="icon-xs"
-                        onClick={() => onDismiss(item.event.job_id, item.sessionId)}
+                        onClick={() =>
+                          onDismiss([{ jobId: item.event.job_id, sessionId: item.sessionId }])
+                        }
                         aria-label={`Dismiss job ${item.event.job_id}`}
                         className="tap-target absolute top-1.5 right-1.5"
                       >
@@ -142,7 +182,7 @@ export function JobFeed(): React.JSX.Element | null {
                       <Button
                         variant="link"
                         size="xs"
-                        className="h-auto p-0 text-2xs"
+                        className="tap-target h-auto p-0 text-2xs"
                         onClick={() => void navigate(`/c/${item.conversationId}`)}
                       >
                         from “{title}”

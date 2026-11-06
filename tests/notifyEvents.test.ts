@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bodyOf,
+  closeAllNotifications,
   deliver,
   eventForJob,
   eventForTurn,
@@ -15,7 +16,12 @@ import {
   summaryLine,
   type NotifyEvent,
 } from '../src/state/notifyEvents.ts';
-import { newConversation, useChatStore, type JobFeedItem } from '../src/state/chatStore.ts';
+import {
+  forgetLocalHistory,
+  newConversation,
+  useChatStore,
+  type JobFeedItem,
+} from '../src/state/chatStore.ts';
 import { resetProjects, useProjects } from '../src/state/projects.ts';
 import { useToasts } from '../src/state/toasts.ts';
 import { usePrefsStore } from '../src/state/prefsStore.ts';
@@ -108,6 +114,8 @@ beforeEach(() => {
   setLeaderCheck(() => true);
 });
 afterEach(() => {
+  usePrefsStore.setState({ notifyDetails: false });
+  localStorage.clear();
   delete (globalThis as Record<string, unknown>).Notification;
   window.matchMedia = narrow;
   hide(false);
@@ -386,5 +394,34 @@ describe('where it is shown', () => {
     expect(navigate).toHaveBeenCalledWith('/c/c1');
     expect(shown[0]?.closed).toBe(true);
     focus.mockRestore();
+  });
+});
+
+describe('what leaves with the account', () => {
+  it('keeps the details choice per account, and forgets every account’s at sign-out', () => {
+    usePrefsStore.getState().loadNotifyDetails('oid-a');
+    usePrefsStore.getState().setNotifyDetails(true);
+    expect(localStorage.getItem('chemclaw3.notify-details.oid-a')).toBe('on');
+
+    usePrefsStore.getState().loadNotifyDetails('oid-b');
+    expect(usePrefsStore.getState().notifyDetails).toBe(false);
+
+    usePrefsStore.getState().loadNotifyDetails('oid-a');
+    expect(usePrefsStore.getState().notifyDetails).toBe(true);
+
+    forgetLocalHistory();
+    expect(usePrefsStore.getState().notifyDetails).toBe(false);
+    expect(localStorage.getItem('chemclaw3.notify-details.oid-a')).toBeNull();
+  });
+
+  it('closes the notifications it posted when the history is forgotten', () => {
+    hide(true);
+    deliver(event({ tag: 'n1' }));
+    deliver(event({ tag: 'n2' }));
+    expect(shown.map((n) => n.closed)).toEqual([false, false]);
+
+    closeAllNotifications();
+    // The fake closes the last record; every posted handle was asked.
+    expect(shown.at(-1)?.closed).toBe(true);
   });
 });

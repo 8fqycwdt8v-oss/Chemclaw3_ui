@@ -10,7 +10,11 @@
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'chemclaw3.draw-structures';
-const DETAILS_KEY = 'chemclaw3.notify-details';
+/** The opt-in to notification details, stored per account (`<base>.<oid>`, `anon` before sign-in). */
+export const DETAILS_KEY = 'chemclaw3.notify-details';
+
+let detailsAccount = 'anon';
+const detailsKey = (): string => `${DETAILS_KEY}.${detailsAccount}`;
 
 const read = (key = STORAGE_KEY): boolean => {
   try {
@@ -36,16 +40,23 @@ interface PrefsState {
    */
   notifyDetails: boolean;
   setNotifyDetails: (on: boolean) => void;
+  /** Read the signed-in account's own choice; another account's never carries over. */
+  loadNotifyDetails: (account: string | null | undefined) => void;
 }
 
 export const usePrefsStore = create<PrefsState>()((set) => ({
   drawStructures: read(),
-  notifyDetails: read(DETAILS_KEY),
+  notifyDetails: read(detailsKey()),
+
+  loadNotifyDetails(account) {
+    detailsAccount = account || 'anon';
+    set({ notifyDetails: read(detailsKey()) });
+  },
 
   setNotifyDetails(on) {
     try {
-      if (on) localStorage.setItem(DETAILS_KEY, 'on');
-      else localStorage.removeItem(DETAILS_KEY);
+      if (on) localStorage.setItem(detailsKey(), 'on');
+      else localStorage.removeItem(detailsKey());
     } catch {
       // As below: the session still gets the setting.
     }
@@ -62,3 +73,15 @@ export const usePrefsStore = create<PrefsState>()((set) => ({
     set({ drawStructures: on });
   },
 }));
+
+/** Remove every account's notification-details choice, and the unscoped one an earlier build wrote. */
+export function forgetNotifyDetails(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key === DETAILS_KEY || key.startsWith(`${DETAILS_KEY}.`)) localStorage.removeItem(key);
+    }
+  } catch {
+    // Blocked storage holds nothing to forget.
+  }
+  usePrefsStore.setState({ notifyDetails: false });
+}

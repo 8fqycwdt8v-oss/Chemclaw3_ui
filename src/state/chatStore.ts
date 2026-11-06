@@ -707,7 +707,8 @@ export interface ChatState {
   createConversation: (projectId?: string | null) => string;
   selectConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
-  clearAll: () => void;
+  /** `stopped`: the caller already stopped every turn on the server and waited for it. */
+  clearAll: (opts?: { stopped?: boolean }) => void;
   setSessionId: (conversationId: string, sessionId: string, contextLost?: boolean) => void;
   hydrateTranscript: (conversationId: string, messages: ChatMessage[]) => void;
   /**
@@ -1256,6 +1257,25 @@ const chatStorage: PersistStorage<PersistedState> = {
   },
 };
 
+/**
+ * Stop every running turn on the server and wait for the answers, at most `capMs` in all: a stop
+ * needs the session, so it has to go before the session ends.
+ */
+export async function stopAllTurns(capMs = 2_000): Promise<void> {
+  const stops = Object.values(useChatStore.getState().turns).map((turn) =>
+    Promise.resolve(turn.stop()).catch(() => undefined),
+  );
+  if (stops.length === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(stops),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, capMs);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 const historyResets = new Set<() => void>();
 
 /** Run `reset` whenever the browser's history is forgotten (a sign-out, "Reset app"). */
@@ -1268,8 +1288,8 @@ export function resetWithHistory(reset: () => void): void {
  * live in `localStorage`, which sign-out must empty itself. `clearAll` first (it
  * writes through persist), then remove the key. Also used by "Reset app".
  */
-export function forgetLocalHistory(): void {
-  useChatStore.getState().clearAll();
+export function forgetLocalHistory(opts?: { stopped?: boolean }): void {
+  useChatStore.getState().clearAll(opts);
   // Everything else this browser keeps about the account that is not in this store (the project
   // list, the read of the activity snapshot, which projects' conversations were paged in, which
   // groups were folded). Registered by the modules that own it, so this file imports none of them.
@@ -1415,9 +1435,9 @@ export const useChatStore = create<ChatState>()(
         });
       },
 
-      clearAll() {
+      clearAll(opts) {
         // Reset leaves nothing running: stop every in-flight turn on the server first.
-        for (const turn of Object.values(get().turns)) turn.stop();
+        if (!opts?.stopped) for (const turn of Object.values(get().turns)) void turn.stop();
         // Same reason as `deleteConversation`: every conversation these indexes describe is about
         // to stop existing.
         useEntityStore.getState().clear();

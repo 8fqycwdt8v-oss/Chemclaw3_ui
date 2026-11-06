@@ -185,13 +185,18 @@ describe('a service with the user stream', () => {
 });
 
 describe('a service without the user stream', () => {
-  it('falls back to one stream per conversation, after asking for the user stream once', async () => {
-    serve(() => new Response('{"detail":"Not Found"}', { status: 404 }));
-    const { unmount } = renderHook(() => useJobStreams());
-    await vi.waitFor(() =>
-      expect(requested.filter((r) => /^\/sessions\/[0-9a-f]{32}\/events$/.test(r))).toHaveLength(3),
-    );
-    expect(requested.filter((r) => r === '/events')).toHaveLength(1);
-    unmount();
-  });
+  it.each([404, 405, 501])(
+    'falls back to one stream per conversation when the user stream answers %i, after asking once',
+    async (code) => {
+      serve(() => new Response('{"detail":"no"}', { status: code }));
+      const { unmount } = renderHook(() => useJobStreams());
+      await vi.waitFor(() =>
+        expect(requested.filter((r) => /^\/sessions\/[0-9a-f]{32}\/events$/.test(r))).toHaveLength(
+          3,
+        ),
+      );
+      expect(requested.filter((r) => r === '/events')).toHaveLength(1);
+      unmount();
+    },
+  );
 });

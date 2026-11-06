@@ -10,7 +10,9 @@ import type { TokenGetter } from '../api/client.ts';
 import { useChatStore } from './chatStore.ts';
 import {
   isKnownConversation,
+  isNotDurable,
   isRefusal,
+  markProjectsUnavailable,
   projectsEnabled,
   setPlacement,
   useProjects,
@@ -29,6 +31,10 @@ export async function addProject(
   const trimmed = name.trim();
   if (!trimmed) return null;
   const res = await createProject(auth, { name: trimmed, color });
+  if (!res.ok && isNotDurable(res.status)) {
+    markProjectsUnavailable();
+    return null;
+  }
   if (!res.ok || !res.value) {
     // 409 is the per-person cap: waiting will not help, so the sentence says what will.
     warn(
@@ -53,6 +59,10 @@ export async function editProject(
     list.map((p) => (p.id === id ? { ...p, ...patch } : p));
   useProjects.setState({ projects: apply(before) });
   const res = await updateProject(auth, id, patch);
+  if (!res.ok && isNotDurable(res.status)) {
+    markProjectsUnavailable();
+    return;
+  }
   if (!res.ok) {
     // Only this project's fields go back: another edit may have landed in the meantime.
     const prior = before.find((p) => p.id === id);
@@ -70,6 +80,10 @@ export async function removeProject(auth: TokenGetter, id: string): Promise<void
   const before = useProjects.getState().projects;
   useProjects.setState({ projects: before.filter((p) => p.id !== id) });
   const res = await deleteProject(auth, id);
+  if (!res.ok && isNotDurable(res.status)) {
+    markProjectsUnavailable();
+    return;
+  }
   // A 404 says it is already gone, which is what was asked for.
   if (res.ok || res.status === 404) {
     useChatStore.setState((s) => {
@@ -105,6 +119,11 @@ export async function moveToProject(
   const now = useChatStore.getState().conversations[conversationId];
   // Superseded by a later move: that one owns the outcome.
   if (!now || (now.projectId ?? null) !== projectId) return;
+  if (!res.ok && isNotDurable(res.status)) {
+    setPlacement(conversationId, previous, previousPending);
+    markProjectsUnavailable();
+    return;
+  }
   if (res.ok) setPlacement(conversationId, projectId, false);
   else if (isRefusal(res.status)) {
     setPlacement(conversationId, previous, previousPending);
@@ -141,6 +160,8 @@ export async function renameConversation(
   if (!conv.sessionId || conv.membership || !projectsEnabled(useProjects.getState())) return;
   const res = await patchSession(auth, conv.sessionId, { title: trimmed });
   if (res.ok) return;
+  // A service that keeps no durable record has no folders either: they would vanish with it.
+  if (isNotDurable(res.status)) markProjectsUnavailable();
   warn(
     res.status === 403
       ? 'Only the owner can rename a shared conversation. The new name is kept in this browser only.'

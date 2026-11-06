@@ -127,10 +127,13 @@ export const ABSENT_STATUSES: ReadonlySet<number> = new Set([404, 405, 501]);
 export const ABSENT_RECHECK_MS = 5 * 60 * 1000;
 
 let absentUntil = 0;
+/** What the remembered absence was: a service that said it keeps nothing durable. */
+let absentNonDurable = false;
 
 /** Forget that the route was missing (a sign-out, a test, a deployment that just changed). */
 export function resetActivityProbe(): void {
   absentUntil = 0;
+  absentNonDurable = false;
 }
 
 /**
@@ -142,7 +145,9 @@ export async function fetchActivity(
   options: { since?: string | null; signal?: AbortSignal; now?: number } = {},
 ): Promise<ActivityResult> {
   const now = options.now ?? Date.now();
-  if (now < absentUntil) return { state: 'absent' };
+  if (now < absentUntil) {
+    return absentNonDurable ? { state: 'absent', nonDurable: true } : { state: 'absent' };
+  }
   try {
     const token = await tokenFrom(auth);
     const query = options.since ? `?since=${encodeURIComponent(options.since)}` : '';
@@ -157,6 +162,7 @@ export async function fetchActivity(
     });
     if (ABSENT_STATUSES.has(res.status)) {
       absentUntil = now + ABSENT_RECHECK_MS;
+      absentNonDurable = false;
       return { state: 'absent' };
     }
     if (!res.ok) return { state: 'failed' };
@@ -164,15 +170,18 @@ export async function fetchActivity(
     // A service that keeps no durable record has nothing to report from, whatever it lists.
     if ((body as { durable?: unknown } | null)?.durable === false) {
       absentUntil = now + ABSENT_RECHECK_MS;
+      absentNonDurable = true;
       return { state: 'absent', nonDurable: true };
     }
     const activity = readActivity(body);
     if (!activity) {
       // A 200 that is not a snapshot (a proxy's page, an older shape): the route is not usable.
       absentUntil = now + ABSENT_RECHECK_MS;
+      absentNonDurable = false;
       return { state: 'absent' };
     }
     absentUntil = 0;
+    absentNonDurable = false;
     return { state: 'ok', activity };
   } catch {
     return { state: 'failed' };

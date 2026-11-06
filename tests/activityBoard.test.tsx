@@ -285,9 +285,24 @@ describe('the board', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText(/All quiet/)).toBeTruthy();
+    // Without the account's snapshot, quiet is only what this browser knows.
+    expect(screen.getByText(/All quiet in this browser/)).toBeTruthy();
+    expect(screen.queryByText(/Nothing is running or waiting on you/)).toBeNull();
     // A way to start, not a second statement of the same emptiness: no card, no section.
     expect(screen.queryByRole('region')).toBeNull();
     expect(screen.getByRole('button', { name: /New conversation/ })).toBeTruthy();
+    restore();
+  });
+
+  it('claims nothing is running only when the account’s snapshot says so', async () => {
+    const { restore } = serve('ok');
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Nothing is running or waiting on you/)).toBeTruthy();
+    expect(screen.queryByText(/in this browser/)).toBeNull();
     restore();
   });
 

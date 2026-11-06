@@ -48,7 +48,7 @@ import { useAuth } from '../auth/AuthContext.tsx';
 import { keys, useApiInfiniteQuery, useApiQuery } from '../api/queryClient.ts';
 import { sharedSessionsQuery } from '../api/queries.ts';
 import type { AuthProvider } from '../auth/types.ts';
-import { useChatStore, newConversation } from '../state/chatStore.ts';
+import { resetWithHistory, useChatStore, newConversation } from '../state/chatStore.ts';
 import type { Conversation } from '../state/types.ts';
 import { announceStatus } from '../state/announce.ts';
 import { openSwitcher } from '../state/switcherEvents.ts';
@@ -90,12 +90,41 @@ import { projectIdOf } from '../api/projects.ts';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 /**
+ * The service's title for a conversation it lists and this browser already holds (it was renamed
+ * on another device, or named by the service after the first answer). A title the person set here
+ * stays: it is theirs until the service takes it. Only a conversation that came from the service
+ * is read; one made here is titled by its first question.
+ */
+export function takeServerTitles(
+  remote: readonly { session_id: string; title?: string | null }[],
+): void {
+  const titles = new Map<string, string>();
+  for (const row of remote) {
+    const title = row.title?.trim();
+    if (title) titles.set(row.session_id, title);
+  }
+  if (titles.size === 0) return;
+  useChatStore.setState((s) => {
+    let conversations: typeof s.conversations | null = null;
+    for (const c of Object.values(s.conversations)) {
+      const title = c.sessionId ? titles.get(c.sessionId) : undefined;
+      if (!title || c.sessionOrigin !== 'server' || c.customTitle || c.title === title) continue;
+      // `updatedAt` stays: it is the cross-tab merge's clock for content, and this is not an edit.
+      conversations ??= { ...s.conversations };
+      conversations[c.id] = { ...c, title };
+    }
+    return conversations ? { conversations } : {};
+  });
+}
+
+/**
  * Fold one page of the service's sessions into the local list (first read and "Load more"). Returns
  * how many were added.
  */
 function adoptSessions(remote: SessionSummary[]): number {
   // Which of these a turn is running in right now (somewhere), before the first snapshot says.
   useKnownJobs.getState().seedFromListing(remote);
+  takeServerTitles(remote);
   const state = useChatStore.getState();
   const known = new Set(
     Object.values(state.conversations)
@@ -148,6 +177,7 @@ function adoptSessions(remote: SessionSummary[]): number {
  */
 export function adoptShared(remote: SharedSessionSummary[]): void {
   useKnownJobs.getState().seedFromListing(remote);
+  takeServerTitles(remote);
   applyPlacements(remote);
   const state = useChatStore.getState();
   const bySession = new Map(
@@ -207,6 +237,7 @@ function useSharedSessions(): void {
 /** How many projects have their own first page read (`GET /sessions?project=`), most pressing first. */
 const PROJECT_PREFETCH = 12;
 const projectPagesRead = new Set<string>();
+resetWithHistory(() => projectPagesRead.clear());
 
 /**
  * Pull server-side sessions, paged by `X-Next-Cursor` (the service caps a listing at

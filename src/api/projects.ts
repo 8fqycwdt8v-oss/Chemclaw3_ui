@@ -87,6 +87,11 @@ export function resetProjectsProbe(): void {
   absentUntil = 0;
 }
 
+/** Remember that projects cannot be kept here, so the listing is not asked again for a while. */
+export function markProjectsAbsent(now: number = Date.now()): void {
+  absentUntil = now + PROJECTS_RECHECK_MS;
+}
+
 export async function request(
   auth: TokenGetter,
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE',

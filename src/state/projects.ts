@@ -9,9 +9,15 @@
  */
 
 import { create } from 'zustand';
-import { fetchProjects, patchSession, projectIdOf, type Project } from '../api/projects.ts';
+import {
+  fetchProjects,
+  markProjectsAbsent,
+  patchSession,
+  projectIdOf,
+  type Project,
+} from '../api/projects.ts';
 import type { TokenGetter } from '../api/client.ts';
-import { useChatStore } from './chatStore.ts';
+import { resetWithHistory, useChatStore } from './chatStore.ts';
 import type { Conversation } from './types.ts';
 
 type Status = 'unknown' | 'ready' | 'absent' | 'failed';
@@ -52,6 +58,21 @@ export function resetProjects(): void {
   loading = null;
   useProjects.setState({ status: 'unknown', projects: [], creating: null });
 }
+resetWithHistory(resetProjects);
+
+/**
+ * The service answered, but keeps no durable record to hold projects in (a write was refused with
+ * 501, or the activity snapshot said so): a folder kept only in this process's memory would be
+ * gone at its next restart. The projects UI goes away and stays away until the next page load.
+ */
+export function markProjectsUnavailable(): void {
+  loading = null;
+  markProjectsAbsent();
+  useProjects.setState({ status: 'absent', projects: [], creating: null });
+}
+
+/** Whether a write was refused because the service has nothing durable to write to. */
+export const isNotDurable = (status: number): boolean => status === 501;
 
 export const warn = (text: string): void =>
   useChatStore.getState().setBanner({ kind: 'warn', text });

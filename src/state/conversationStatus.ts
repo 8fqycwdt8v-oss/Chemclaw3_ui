@@ -24,6 +24,7 @@ export type ConversationState =
   | 'in_line'
   | 'calculating'
   | 'unread'
+  | 'stopped'
   | 'interrupted'
   | 'idle';
 
@@ -82,8 +83,10 @@ interface Scan {
   asksQuestion: boolean;
   /** ... or puts a plan to them for a decision. */
   asksApproval: boolean;
-  /** Time of the newest failed-run row in any transcript. */
+  /** Time of the newest failed-run row in any transcript (the person's own stop is not one). */
   lastJobFailureAt: number;
+  /** Time of the newest run the person stopped. */
+  lastStoppedAt: number;
 }
 
 const scans = new WeakMap<readonly ChatMessage[], Scan>();
@@ -95,6 +98,7 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
   const open = new Map<string, KnownJob>();
   const ended = new Map<string, number>();
   let lastJobFailureAt = 0;
+  let lastStoppedAt = 0;
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const entry of message.trace) {
@@ -105,7 +109,8 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
       if (entry.kind === 'job_failed' && entry.jobFailure?.jobId) {
         ended.set(entry.jobFailure.jobId, entry.at);
         open.delete(entry.jobFailure.jobId);
-        lastJobFailureAt = Math.max(lastJobFailureAt, entry.at);
+        if (entry.jobFailure.cancelled) lastStoppedAt = Math.max(lastStoppedAt, entry.at);
+        else lastJobFailureAt = Math.max(lastJobFailureAt, entry.at);
       }
       // A pending question is listed with the runs but is not a calculation.
       if (
@@ -132,6 +137,7 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
     asksQuestion,
     asksApproval,
     lastJobFailureAt,
+    lastStoppedAt,
   };
   scans.set(messages, scan);
   return scan;
@@ -158,8 +164,28 @@ const newFeed = (conv: Conversation, feed: readonly JobFeedItem[]): JobFeedItem[
   const viewed = viewedAt(conv);
   return feed.filter(
     (item) =>
-      item.conversationId === conv.id && !item.dismissed && !item.seen && item.receivedAt > viewed,
+      item.conversationId === conv.id &&
+      !item.dismissed &&
+      !item.seen &&
+      item.receivedAt > viewed &&
+      endingOf(item) !== 'cancelled',
   );
+};
+
+/** The newest run the person stopped here since it was last looked at, or 0. */
+const stoppedSince = (conv: Conversation, feed: readonly JobFeedItem[], scanned: number): number => {
+  const viewed = viewedAt(conv);
+  let at = scanned > viewed ? scanned : 0;
+  for (const item of feed) {
+    if (
+      item.conversationId === conv.id &&
+      !item.dismissed &&
+      item.receivedAt > viewed &&
+      endingOf(item) === 'cancelled'
+    )
+      at = Math.max(at, item.receivedAt);
+  }
+  return at;
 };
 
 /**
@@ -306,6 +332,11 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
     }
   }
 
+  if (!ctx.viewing) {
+    const stoppedAt = stoppedSince(conv, ctx.jobFeed, scan.lastStoppedAt);
+    if (stoppedAt > 0) return result('stopped', 'Calculation stopped', stoppedAt);
+  }
+
   if (last?.interruptedByReload && !ctx.turn) {
     return result('interrupted', 'A reload cut it off — open to recover', last.endedAt ?? null);
   }
@@ -324,6 +355,10 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
  * | `needs`   | needs_you, failed, interrupted          | conversations        | "need you"            |
  * | `running` | answering, in_line, calculating         | conversations        | "running"             |
  * | `new`     | unread                                  | conversations        | "new" / "new results" |
+ * | (none)    | stopped, idle                           | not counted          | "Calculation stopped" |
+ *
+ * `stopped` is a run the person ended themselves: it has its own line and glyph, is quiet (no
+ * lane, no count, no notification) and clears once the conversation is looked at.
  *
  * Read from here: the top bar's capsules, the sidebar's strip and group counts and the Activity
  * link's badge (the `running` count), the switcher's `is:` filters, the board's sections, the tab

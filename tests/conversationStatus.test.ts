@@ -7,6 +7,8 @@ import { useChatStore, type JobFeedItem } from '../src/state/chatStore.ts';
 import {
   attentionCount,
   conversationStatus,
+  laneOf,
+  needsAttention,
   newestEventAt,
   parseStatusKey,
   statusKey,
@@ -249,6 +251,48 @@ describe('the states', () => {
       state: 'unread',
       line: 'Calculation finished',
     });
+  });
+
+  it('reads a run the person stopped as stopped, never as a new result or a failure', () => {
+    const base = {
+      lastViewedAt: NOW - 20_000,
+      messages: [
+        { id: 'u1', role: 'user' as const, text: 'q', at: NOW - 200_000 },
+        assistant({ endedAt: NOW - 150_000 }),
+      ],
+    };
+    const cancelled = feedItem({
+      event: { type: 'job_failed', job_id: 'j1', reason: '', outcome: 'cancelled' },
+    });
+    for (const seen of [true, false]) {
+      expect(
+        conversationStatus(conversation(base), ctx({ jobFeed: [{ ...cancelled, seen }] })),
+      ).toMatchObject({ state: 'stopped', line: 'Calculation stopped' });
+    }
+    expect(laneOf('stopped')).toBeNull();
+    expect(needsAttention('stopped')).toBe(false);
+    expect(
+      conversationStatus(conversation(base), ctx({ jobFeed: [cancelled], viewing: true })).state,
+    ).toBe('idle');
+
+    // The same ending read from a transcript row.
+    const row: TraceEntry = {
+      id: 'f',
+      at: NOW - 1_000,
+      kind: 'job_failed',
+      jobFailure: { jobId: 'j1', reason: '', cancelled: true },
+    };
+    const fromTrace = conversation({
+      ...base,
+      messages: [{ id: 'u1', role: 'user' as const, text: 'q', at: 1 }, assistant({ endedAt: NOW - 150_000, trace: [row] })],
+    });
+    expect(conversationStatus(fromTrace, ctx()).state).toBe('stopped');
+    const failedRow = { ...row, jobFailure: { jobId: 'j1', reason: 'boom' } };
+    const failedConv = conversation({
+      ...base,
+      messages: [{ id: 'u1', role: 'user' as const, text: 'q', at: 1 }, assistant({ endedAt: NOW - 150_000, trace: [failedRow] })],
+    });
+    expect(conversationStatus(failedConv, ctx()).state).toBe('failed');
   });
 
   it('is nothing new while the person is looking at it', () => {

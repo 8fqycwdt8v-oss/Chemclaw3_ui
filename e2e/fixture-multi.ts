@@ -306,11 +306,13 @@ function openUserStream(req: IncomingMessage, res: ServerResponse): void {
   userStreamResumes.push(sent);
   if (userStreamRefusals > 0) {
     userStreamRefusals -= 1;
+    // The stream cap: no `Retry-After` (that is the request limiter's word), and a header that
+    // says which refusal this is.
     return json(
       res,
       429,
       { detail: 'too many concurrent event streams; close one and retry' },
-      { 'retry-after': '1' },
+      { 'x-chemclaw-stream-cap': '1' },
     );
   }
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });

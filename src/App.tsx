@@ -393,8 +393,11 @@ export function AppShell({
   );
   useShortcuts(shortcuts);
   const toasting = useToasts((s) => s.items.length > 0);
-  // The finished-jobs band loads when there is a result to show, and then stays (its undo lives in it).
-  const anyFinished = useChatStore((s) => s.jobFeed.some((j) => !j.dismissed));
+  // The finished-jobs band loads when the conversation on screen has a result to show, and then stays
+  // (its undo lives in it). Its place is held while the chunk arrives, so nothing moves.
+  const anyFinished = useChatStore((s) =>
+    s.jobFeed.some((j) => !j.dismissed && s.screenId !== null && j.conversationId === s.screenId),
+  );
   const [feedLoaded, setFeedLoaded] = useState(false);
   if (anyFinished && !feedLoaded) setFeedLoaded(true);
   // The sidebar's search field opens the switcher too.
@@ -465,12 +468,13 @@ export function AppShell({
                   {/* Keyed so switching conversations resets the window, the scroll pin and the
                       scroll position together, rather than three effects racing to do it. */}
                   <MessageList key={conversationId} conversationId={conversationId} />
+                  <Composer conversationId={conversationId} />
+                  {/* Below the composer, so it never stands above a decision in the transcript. */}
                   {feedLoaded && (
-                    <Suspense fallback={null}>
+                    <Suspense fallback={<div aria-hidden className="h-9 shrink-0" />}>
                       <JobFeed />
                     </Suspense>
                   )}
-                  <Composer conversationId={conversationId} />
                 </>
               ))}
           </main>

@@ -651,8 +651,11 @@ export async function handleMulti(
     json(res, 200, activitySnapshot());
     return true;
   }
-  if (on(req, 'userEvents') && path === '/events' && method === 'GET') {
-    openUserStream(req, res);
+  if (path === '/events' && method === 'GET') {
+    // A service of the previous contract has no user stream: its `/events` is a 404, and the page
+    // listens per conversation instead.
+    if (on(req, 'userEvents')) openUserStream(req, res);
+    else json(res, 404, { detail: 'Not Found' });
     return true;
   }
   if (on(req, 'projects') && path === '/projects') {

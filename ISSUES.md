@@ -36,6 +36,9 @@ the per-conversation streams. What is not built:
 - A tab that does not lead the streams learns of a run started elsewhere from its own snapshot read
   (25 s while in front), not from the leader's stream: the leader relays endings, questions and
   artefacts, not starts.
+- The service's refusal of a `GET /events` past the per-user stream cap carries `Retry-After: 1`, which
+  the stream reads as the request limiter (it backs off and is counted as a failed connect), so a
+  tab is never told by it that it is over its share; the per-conversation fallback still is.
 - A hidden leader tab shows the OS notification for a run's ending while another visible tab shows
   the toast: tabs do not tell each other which one is in front.
 - The contract is pinned to a commit on core's `feat/multi-project-activity` branch

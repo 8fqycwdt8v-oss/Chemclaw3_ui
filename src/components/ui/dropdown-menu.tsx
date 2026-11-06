@@ -4,7 +4,7 @@
  */
 
 import { DropdownMenu as M } from 'radix-ui';
-import { ChevronRight } from 'lucide-react';
+import { Check, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /**
@@ -97,14 +97,16 @@ export function DropdownMenuRadioItem({
     <M.RadioItem
       className={cn(
         'relative flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 pl-7 text-sm outline-none select-none',
-        'focus:bg-surface-sunken',
+        'focus:bg-surface-sunken data-[state=checked]:font-medium',
         className,
       )}
       {...props}
     >
+      {/* A tick, not a dot: the indicator wrapper is an inline element, which gives a block no
+          size, so the dot that was here never drew. The state is also `aria-checked`. */}
       <span className="absolute left-2 flex size-3.5 items-center justify-center">
         <M.ItemIndicator>
-          <span className="size-1.5 rounded-full bg-brand" />
+          <Check aria-hidden className="size-3.5 text-ink" />
         </M.ItemIndicator>
       </span>
       {children}

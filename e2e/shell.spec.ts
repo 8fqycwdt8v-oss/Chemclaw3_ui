@@ -16,6 +16,18 @@ test('the theme choice survives a reload', async ({ page, isMobile }) => {
   await page.reload();
   // The boot script runs before the stylesheet, so this is also the no-flash assertion.
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  // The menu says which one is chosen: a tick that is actually drawn, not only the state.
+  await page
+    .getByRole('button', { name: isMobile ? /Account and build details/ : /^Theme:/ })
+    .click();
+  const chosen = page.getByRole('menuitemradio', { name: 'Dark' });
+  await expect(chosen).toHaveAttribute('aria-checked', 'true');
+  const tick = await chosen.locator('.lucide-check').boundingBox();
+  expect(tick?.width ?? 0).toBeGreaterThan(8);
+  await expect(
+    page.getByRole('menuitemradio', { name: 'Light' }).locator('.lucide-check'),
+  ).toHaveCount(0);
 });
 
 for (const width of [390, 320]) {

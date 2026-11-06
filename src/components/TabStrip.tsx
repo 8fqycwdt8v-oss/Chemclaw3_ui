@@ -5,10 +5,8 @@
  * stay the way in on a phone.
  */
 
-import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { X } from 'lucide-react';
-import { useAuth } from '../auth/AuthContext.tsx';
 import { useChatStore } from '../state/chatStore.ts';
 import { afterClosing, useTabs } from '../state/tabs.ts';
 import { useConversationStatus } from '../hooks/useConversationStatus.ts';
@@ -61,33 +59,9 @@ function Tab({
 
 export function TabStrip({ activeId }: { activeId: string | undefined }): React.JSX.Element | null {
   const navigate = useNavigate();
-  // Until sign-in settles the store holds the anonymous slot; tabs opened then would be filed under
-  // it and lost when the account's own list loads.
-  const { settled } = useAuth();
-  const viewer = useChatStore((s) => s.viewer);
   const ids = useTabs((s) => s.ids);
-  const account = useTabs((s) => s.account);
   // Which of the listed conversations still exist, as one string so a token flush renders nothing.
   const present = useChatStore((s) => ids.filter((id) => s.conversations[id]).join(','));
-
-  // Load the account's own list, and again if the account changes under the page.
-  useEffect(() => {
-    if (settled && account !== (viewer ?? null)) useTabs.getState().load(viewer ?? null);
-  }, [settled, viewer, account]);
-
-  // Visiting a conversation opens it as a tab.
-  useEffect(() => {
-    if (settled && account === (viewer ?? null) && activeId) {
-      if (useChatStore.getState().conversations[activeId]) useTabs.getState().open(activeId);
-    }
-  }, [settled, viewer, activeId, account]);
-
-  // A deleted conversation leaves the list.
-  useEffect(() => {
-    if (!settled) return;
-    useTabs.getState().prune((id) => Boolean(useChatStore.getState().conversations[id]));
-  }, [settled, present]);
-
   const shown = present ? present.split(',') : [];
   if (shown.length < 2) return null;
 

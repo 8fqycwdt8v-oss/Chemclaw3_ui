@@ -15,7 +15,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router';
 import { api, type PlanStatus } from '../src/api/client.ts';
 import { queryClient } from '../src/api/queryClient.ts';
-import { ApprovalPrompt, planDecisionLock } from '../src/components/Prompts.tsx';
+import { ApprovalPrompt, planDecisionLock } from '../src/components/ApprovalPrompt.tsx';
 import { senderOf } from '../src/components/MessageList.tsx';
 import { MembersPanel } from '../src/components/MembersPanelBody.tsx';
 import { SidebarBody, adoptShared } from '../src/components/Sidebar.tsx';

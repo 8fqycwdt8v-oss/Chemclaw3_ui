@@ -17,7 +17,7 @@ import { useNavigate } from 'react-router';
 import { ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
-import { PlanApprovalPrompt } from './Prompts.tsx';
+import { PlanApprovalPrompt } from './ApprovalPrompt.tsx';
 import type { BoardItem } from '../state/activityBoard.ts';
 
 /** The row's button, for an item that waits on a plan; nothing for any other. */

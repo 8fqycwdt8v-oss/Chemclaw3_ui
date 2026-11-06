@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { TabStrip } from '../src/components/TabStrip.tsx';
+import { useTabSync } from '../src/state/tabSync.ts';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { afterClosing, MAX_TABS, useTabs, withTab, withoutTab } from '../src/state/tabs.ts';
 import { openTabsKey } from '../src/state/storageKeys.ts';
@@ -47,10 +48,16 @@ describe('tab list rules', () => {
 
 const Where = (): React.JSX.Element => <p data-testid="where">{useLocation().pathname}</p>;
 
+/** What the shell does: keep the list in step with the page, draw the strip once there are two. */
+const Shell = ({ active }: { active: string }): React.JSX.Element => {
+  const count = useTabSync(active);
+  return count >= 2 ? <TabStrip activeId={active} /> : <></>;
+};
+
 const show = (active: string): void => {
   render(
     <MemoryRouter initialEntries={[`/c/${active}`]}>
-      <TabStrip activeId={active} />
+      <Shell active={active} />
       <Routes>
         <Route path="*" element={<Where />} />
       </Routes>

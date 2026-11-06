@@ -17,7 +17,12 @@ import { MemoryRouter } from 'react-router';
 import type { Digest } from '../src/api/client.ts';
 
 vi.mock('../src/auth/AuthContext.tsx', () => {
-  const value = { auth: { getAccessToken: async () => null, mode: 'dev' }, ready: true };
+  const value = {
+    auth: { getAccessToken: async () => null, mode: 'dev', account: null },
+    ready: true,
+    refresh: () => undefined,
+    failure: null,
+  };
   return { useAuth: () => value, useIsReviewer: () => true };
 });
 
@@ -106,13 +111,16 @@ describe('Reset app', () => {
         new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }),
       )) as typeof fetch;
     try {
-      const { SidebarBody } = await import('../src/components/Sidebar.tsx');
+      // Reached from the account menu in the top bar.
+      const { TopBar } = await import('../src/components/TopBar.tsx');
       render(
         <MemoryRouter>
-          <SidebarBody />
+          <TopBar />
         </MemoryRouter>,
       );
-      fireEvent.click(await screen.findByRole('button', { name: 'Reset app' }));
+      const account = await screen.findByRole('button', { name: /Account and build details/ });
+      fireEvent.pointerDown(account, { button: 0, ctrlKey: false });
+      fireEvent.click(await screen.findByRole('menuitem', { name: /Reset app/ }));
       fireEvent.click(await screen.findByRole('button', { name: 'Reset everything' }));
     } finally {
       globalThis.fetch = original;

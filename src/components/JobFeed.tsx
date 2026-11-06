@@ -54,8 +54,9 @@ export function JobFeed(): React.JSX.Element | null {
   return (
     <section
       aria-label="Finished background jobs"
-      role="status"
-      aria-live="polite"
+      // Not a live region: the announcer says an ending once, and a region that re-read whole
+      // cards on every change would say it again.
+      aria-live="off"
       className="border-t border-border-subtle bg-surface-sunken px-4 py-3"
     >
       <div className="mx-auto w-full max-w-prose">
@@ -121,7 +122,13 @@ export function JobFeed(): React.JSX.Element | null {
                     />
                   )}
 
-                  <p className="mt-2 flex flex-wrap items-center gap-x-2 text-2xs text-ink-subtle">
+                  <p
+                    className={cn(
+                      'mt-2 flex flex-wrap items-center gap-x-2 text-2xs',
+                      // On the tinted card the quiet grey falls short of 4.5:1 in the dark theme.
+                      item.event.type === 'job_failed' ? 'text-danger-ink' : 'text-ink-subtle',
+                    )}
+                  >
                     {/* "Seen", not "finished": the backend sends no completion time, and a job may
                         have completed long before the stream delivered it. */}
                     <span>seen {relativeTime(item.receivedAt)}</span>

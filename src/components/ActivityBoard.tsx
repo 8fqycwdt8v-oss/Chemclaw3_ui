@@ -1,15 +1,17 @@
 /**
- * The activity board (`/activity`): what is running, waiting on you, finished today or failed,
- * one card per project. Built from this browser's own conversations and runs, and from the
- * account-wide snapshot when the service has one (then it also shows work in other tabs and on
+ * The activity board (`/activity`), laid out as triage: what needs you across every project, what
+ * finished while you were away, then a card per project (the most pressing first) with what is
+ * running and what finished today. Built from this browser's own conversations and runs, and from
+ * the account-wide snapshot when the service has one (then it also shows work in other tabs and on
  * other devices); it says which of the two it is showing. Every item is a link to its conversation.
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router';
-import { Activity, CircleCheck, CircleHelp, Loader, TriangleAlert } from 'lucide-react';
+import { Link, useNavigate } from 'react-router';
+import { Activity, CircleCheck, CircleHelp, Loader, Plus } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { useChatStore } from '../state/chatStore.ts';
+import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { projectsEnabled, useProjects } from '../state/projects.ts';
 import { refreshActivity, useActivitySnapshot } from '../state/activitySync.ts';
 import {
@@ -17,12 +19,15 @@ import {
   boardTotals,
   type BoardCard,
   type BoardItem,
-  type Lane,
+  type BoardModel,
+  type CardLane,
 } from '../state/activityBoard.ts';
+import { activityAt } from '../state/turns.ts';
 import { STATE_LABEL, StatusGlyph } from './chem/StatusGlyph.tsx';
-import { ProjectDot } from './chem/ProjectDot.tsx';
+import { ProjectMonogram } from './chem/ProjectDot.tsx';
 import { LiveLine } from './LiveLine.tsx';
-import { formatElapsed } from '../lib/format.ts';
+import { formatElapsed, kindLabel, relativeTime } from '../lib/format.ts';
+import { modKey } from '../hooks/useShortcuts.ts';
 import { useNow } from '../lib/ticker.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { Badge } from '@/components/ui/badge';
@@ -33,41 +38,24 @@ import { cn } from '@/lib/utils';
 /** How often the account-wide snapshot is read while the board is open and in front. */
 export const BOARD_POLL_MS = 20_000;
 
-/** Lanes in the order a person acts on them; each says its state in words and in an icon. */
+/** The two lanes a project card holds; each says its state in words and in an icon. */
 const LANES: {
-  lane: Lane;
+  lane: CardLane;
   title: string;
   icon: React.ReactNode;
   edge: string;
-  empty: string;
 }[] = [
-  {
-    lane: 'needs',
-    title: 'Needs you',
-    icon: <CircleHelp className="text-warn" />,
-    edge: 'border-l-warn',
-    empty: '',
-  },
   {
     lane: 'running',
     title: 'Running',
     icon: <Loader className="text-brand" />,
     edge: 'border-l-brand',
-    empty: '',
   },
   {
     lane: 'finished',
     title: 'Finished today',
     icon: <CircleCheck className="text-ok" />,
     edge: 'border-l-ok',
-    empty: '',
-  },
-  {
-    lane: 'failed',
-    title: 'Failed',
-    icon: <TriangleAlert className="text-danger" />,
-    edge: 'border-l-danger',
-    empty: '',
   },
 ];
 
@@ -78,13 +66,26 @@ function RunLine({ run }: { run: BoardItem['runs'][number] }): React.JSX.Element
   const now = useNow();
   return (
     <span className="block truncate text-2xs text-ink-subtle">
-      {[run.kind || 'Calculation', run.planStep].filter(Boolean).join(' · ')}
-      {run.startedAt > 0 && <span aria-hidden>{` · ${formatElapsed(now - run.startedAt)}`}</span>}
+      {/* The kind as a person reads it; the run's id is on its own page, not in the way here. */}
+      {[kindLabel(run.kind), run.planStep].filter(Boolean).join(' · ')}
+      {run.startedAt !== null && (
+        <span aria-hidden>{` · ${formatElapsed(now - run.startedAt)}`}</span>
+      )}
     </span>
   );
 }
 
-function ItemRow({ item }: { item: BoardItem }): React.JSX.Element {
+function ItemRow({
+  item,
+  showProject = false,
+  showWhen = false,
+}: {
+  item: BoardItem;
+  /** Name the project: for rows lifted out of their project's card. */
+  showProject?: boolean;
+  /** Say when it ended, for the "while you were away" strip. */
+  showWhen?: boolean;
+}): React.JSX.Element {
   return (
     <li>
       <Link
@@ -98,15 +99,34 @@ function ItemRow({ item }: { item: BoardItem }): React.JSX.Element {
           className="mt-0.5"
         />
         <span className="min-w-0 flex-1">
-          <span
-            className={cn('block truncate text-sm', item.unread ? 'font-semibold' : 'font-medium')}
-          >
-            {item.title}
-            <span className="sr-only-live">{` ${STATE_LABEL[item.status.state]}`}</span>
+          <span className="flex items-center gap-1.5">
+            <span
+              className={cn(
+                'truncate text-sm',
+                item.unread || item.lane === 'needs' ? 'font-semibold' : 'font-medium',
+              )}
+            >
+              {item.title}
+            </span>
+            {showProject && item.project && (
+              <>
+                <ProjectMonogram name={item.project.name} color={item.project.color} />
+                <span aria-hidden className="hidden truncate text-2xs text-ink-muted sm:inline">
+                  {item.project.name}
+                </span>
+              </>
+            )}
+            <span className="sr-only-live">
+              {` ${STATE_LABEL[item.status.state]}${showProject && item.project ? ` ${item.project.name}.` : ''}`}
+            </span>
           </span>
           {item.elsewhere ? (
             <span className="block truncate text-xs text-ink-muted">
               Answering in another tab or device
+            </span>
+          ) : showWhen && item.status.since !== null ? (
+            <span className="block truncate text-xs text-ink-muted">
+              {`${item.status.line} · ${relativeTime(item.status.since)}`}
             </span>
           ) : (
             <LiveLine
@@ -121,10 +141,16 @@ function ItemRow({ item }: { item: BoardItem }): React.JSX.Element {
           {item.runs.map((run) => (
             <RunLine key={run.jobId} run={run} />
           ))}
+          {/* What came out, as plain text: a bordered chip here read as a button that did nothing. */}
           {item.summary && (
-            <Badge tone={item.unread ? 'brand' : 'neutral'} className="mt-1 max-w-full truncate">
-              <span className="truncate">{item.summary}</span>
-            </Badge>
+            <span
+              className={cn(
+                'mt-0.5 block truncate text-xs',
+                item.unread ? 'font-medium text-ink' : 'text-ink-muted',
+              )}
+            >
+              {item.summary}
+            </span>
           )}
         </span>
       </Link>
@@ -174,13 +200,111 @@ function ProjectCard({ card }: { card: BoardCard }): React.JSX.Element {
       className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface-raised p-3 shadow-xs"
     >
       <h3 className="flex items-center gap-2 px-1 text-sm font-semibold">
-        {card.project && <ProjectDot color={card.project.color} />}
-        <span className="truncate">{card.name}</span>
+        {card.project && <ProjectMonogram name={card.project.name} color={card.project.color} />}
+        <span className="min-w-0 truncate">{card.name}</span>
       </h3>
       {LANES.map((lane) => (
         <LaneList key={lane.lane} lane={lane} items={card.lanes[lane.lane]} />
       ))}
     </section>
+  );
+}
+
+/** The two sections that span the page: what needs the person, and what finished unseen. */
+function Strip({
+  title,
+  icon,
+  tone,
+  items,
+  showWhen,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  tone: string;
+  items: BoardItem[];
+  showWhen: boolean;
+}): React.JSX.Element | null {
+  const [all, setAll] = useState(false);
+  if (items.length === 0) return null;
+  const shown = all ? items : items.slice(0, 6);
+  return (
+    <section aria-label={title} className={cn('mb-4 rounded-xl border p-3', tone)}>
+      <h3 className="flex items-center gap-2 px-1 text-sm font-semibold">
+        <span aria-hidden className="[&_svg]:size-4">
+          {icon}
+        </span>
+        {title}
+        <Badge tone="neutral" className="px-1 py-0 text-2xs">
+          {items.length}
+        </Badge>
+      </h3>
+      <ul className="mt-1 grid grid-cols-1 gap-x-4 lg:grid-cols-2">
+        {shown.map((item) => (
+          <ItemRow key={item.id} item={item} showProject showWhen={showWhen} />
+        ))}
+      </ul>
+      {items.length > 6 && (
+        <Button variant="ghost" size="xs" className="ml-1" onClick={() => setAll((v) => !v)}>
+          {all ? 'Show fewer' : `Show ${items.length - 6} more`}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/** Nothing running or waiting: the way back into recent work, and the way to jump to any of it. */
+function EmptyBoard(): React.JSX.Element {
+  const navigate = useNavigate();
+  // The conversations last worked in, as a primitive-keyed list read once per mount.
+  const recent = useChatStore((s) =>
+    s.order
+      .map((id) => s.conversations[id])
+      .filter((c): c is NonNullable<typeof c> => c !== undefined && c.messages.length > 0)
+      .sort((a, b) => activityAt(b) - activityAt(a))
+      .slice(0, 5)
+      .map((c) => `${c.id}\u0000${c.title}`)
+      .join('\u0001'),
+  );
+  const rows = recent
+    ? recent.split('\u0001').map((r) => r.split('\u0000') as [string, string])
+    : [];
+  return (
+    <div className="rounded-xl border border-dashed border-border-strong p-6">
+      <p className="text-sm font-medium">All quiet. Nothing is running or waiting on you.</p>
+      {rows.length > 0 && (
+        <>
+          <h3 className="mt-4 text-2xs font-semibold tracking-wide text-ink-muted uppercase">
+            Pick up where you left off
+          </h3>
+          <ul className="mt-1">
+            {rows.map(([id, title]) => (
+              <li key={id}>
+                <Link
+                  to={`/c/${id}`}
+                  className="focus-ring block truncate rounded-lg px-2 py-1.5 text-sm hover:bg-surface-sunken"
+                >
+                  {title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button
+          size="sm"
+          onClick={() => void navigate(`/c/${useChatStore.getState().createConversation()}`)}
+        >
+          <Plus />
+          New conversation
+        </Button>
+        <span className="text-xs text-ink-muted">
+          or press{' '}
+          <kbd className="rounded border border-border-subtle px-1 font-sans">{modKey()} K</kbd> to
+          jump to any conversation
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -192,11 +316,13 @@ export function ActivityBoard(): React.JSX.Element {
   const snapshot = useActivitySnapshot((s) => s.result);
   const activity = snapshot?.state === 'ok' ? snapshot.activity : null;
   // The cards as one string, so a token flush that changes nothing here renders nothing.
+  // The runs the snapshot reports are counted by the status model, which the chat store cannot signal.
+  useKnownJobsRevision();
   const key = useChatStore((s) =>
     JSON.stringify(boardModel(s, enabled ? projects : null, activity, Date.now())),
   );
-  const cards = useMemo(() => JSON.parse(key) as BoardCard[], [key]);
-  const totals = boardTotals(cards);
+  const model = useMemo(() => JSON.parse(key) as BoardModel, [key]);
+  const totals = boardTotals(model);
   const [asked, setAsked] = useState(false);
 
   // Read the account-wide snapshot now and gently while the board is open and in front.
@@ -226,40 +352,54 @@ export function ActivityBoard(): React.JSX.Element {
           ? 'The service did not answer, so this shows only what this browser knows.'
           : 'This browser only: work started in another tab or on another device is not shown.'
         : '';
-  const empty = cards.length === 0;
+  const empty = model.cards.length === 0 && model.needs.length === 0 && model.away.length === 0;
 
   return (
     <div className="mx-auto w-full max-w-wide px-4 py-8">
       <h2 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
         <Activity aria-hidden className="size-6" /> Activity
       </h2>
-      <p className="mb-1 text-sm text-ink-muted" aria-live="off">
-        {empty
-          ? 'Nothing is running or waiting.'
-          : [
-              totals.needs > 0 && `${totals.needs} need${totals.needs === 1 ? 's' : ''} you`,
-              totals.running > 0 && `${totals.running} running`,
-              totals.finished > 0 && `${totals.finished} finished today`,
-              totals.failed > 0 && `${totals.failed} failed`,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-      </p>
+      {!empty && (
+        <p className="mb-1 text-sm text-ink-muted" aria-live="off">
+          {[
+            totals.needs > 0 && `${totals.needs} ${totals.needs === 1 ? 'needs' : 'need'} you`,
+            totals.running > 0 && `${totals.running} running`,
+            totals.finished > 0 && `${totals.finished} finished today`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
       <p className="mb-6 text-xs text-ink-subtle">
         {asked || snapshot ? source : <Loading size="xs">Checking your other devices…</Loading>}
       </p>
 
       {empty ? (
-        <div className="rounded-xl border border-dashed border-border-strong p-8 text-center">
-          <p className="text-sm font-medium">Nothing running.</p>
-          <p className="mt-1 text-sm text-ink-muted">Start something and it shows up here.</p>
-        </div>
+        <EmptyBoard />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {cards.map((card) => (
-            <ProjectCard key={card.key} card={card} />
-          ))}
-        </div>
+        <>
+          <Strip
+            title="Needs you"
+            icon={<CircleHelp className="text-warn" />}
+            tone="border-warn/40 bg-warn-soft/40"
+            items={model.needs}
+            showWhen={false}
+          />
+          <Strip
+            title="Finished while you were away"
+            icon={<CircleCheck className="text-ok" />}
+            tone="border-border-subtle bg-surface-raised"
+            items={model.away}
+            showWhen
+          />
+          {model.cards.length > 0 && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {model.cards.map((card) => (
+                <ProjectCard key={card.key} card={card} />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

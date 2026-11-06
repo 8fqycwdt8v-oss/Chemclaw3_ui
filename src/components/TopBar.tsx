@@ -5,12 +5,14 @@
  * `reset` and `reauth` actions.
  */
 
-import { useEffect, useState } from 'react';
-import { Menu, RefreshCw, Search, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
+import { Bell, Menu, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import { config } from '../env.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { keys, useApiQuery } from '../api/queryClient.ts';
-import { useChatStore } from '../state/chatStore.ts';
+import { forgetLocalHistory, useChatStore } from '../state/chatStore.ts';
+import { usePrefsStore } from '../state/prefsStore.ts';
+import { useThemeStore, type ThemeChoice } from '../state/themeStore.ts';
 import { useOffline } from '../hooks/useOffline.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
 import { resetSession } from '../state/sendMessage.ts';
@@ -18,21 +20,47 @@ import { SidebarBody } from './Sidebar.tsx';
 import { EntityRailTrigger } from './EntityRail.tsx';
 import { ExhibitPaneTrigger } from './exhibits/RightColumn.tsx';
 import { MembersTrigger } from './MembersPanel.tsx';
+import { AttentionStrip } from './AttentionStrip.tsx';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
 import { StatusDot, type Status } from '@/components/chem/StatusDot';
 import { ThemeToggle } from '@/components/chem/ThemeToggle';
 import { DrawStructuresToggle } from '@/components/chem/DrawStructuresToggle';
+import { ConfirmDialog } from '@/components/chem/ConfirmDialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+/** Below Tailwind's `sm` breakpoint. */
+const PHONE = '(max-width: 639px)';
+
+/**
+ * Whether the viewport is phone-sized. For what must not exist at all on a wider screen: a menu
+ * item hidden with CSS is still reached by the arrow keys, which would stop on nothing.
+ */
+function useIsPhone(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      if (typeof window.matchMedia !== 'function') return () => undefined;
+      const query = window.matchMedia(PHONE);
+      query.addEventListener('change', notify);
+      return () => query.removeEventListener('change', notify);
+    },
+    () => typeof window.matchMedia === 'function' && window.matchMedia(PHONE).matches,
+    () => false,
+  );
+}
+
+const NotificationsPanel = lazy(() => import('./NotificationsPanel.tsx'));
 
 type Health = 'checking' | 'ok' | 'down';
 
@@ -64,6 +92,12 @@ export function TopBar({
 }): React.JSX.Element {
   const { auth, refresh, failure } = useAuth();
   const [drawer, setDrawer] = useState(false);
+  const [notices, setNotices] = useState(false);
+  const phone = useIsPhone();
+  const draw = usePrefsStore((s) => s.drawStructures);
+  const setDraw = usePrefsStore((s) => s.setDrawStructures);
+  const theme = useThemeStore((s) => s.choice);
+  const setTheme = useThemeStore((s) => s.setChoice);
   const activeId = useChatStore((s) => s.activeId);
   // The conversation on screen's own banner first, then the account's. A background turn's failure
   // is another conversation's banner and never shows here.
@@ -109,8 +143,9 @@ export function TopBar({
           </SheetContent>
         </Sheet>
 
-        {/* The app's only h1. */}
-        <h1 className="text-sm font-semibold tracking-tight">Chemclaw</h1>
+        {/* The app's only h1. On a very narrow bar the name gives way to what changes: the
+            attention strip and the controls. */}
+        <h1 className="text-sm font-semibold tracking-tight max-[420px]:sr-only">Chemclaw</h1>
 
         <Tooltip>
           <TooltipTrigger asChild>
@@ -156,7 +191,10 @@ export function TopBar({
           </Badge>
         )}
 
-        <div className="ml-auto flex items-center gap-1">
+        {/* Always there, on a phone too: what needs the person, is running, or is new. */}
+        <AttentionStrip />
+
+        <div className="ml-auto flex min-w-0 items-center gap-1">
           {onOpenSwitcher && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -178,8 +216,11 @@ export function TopBar({
           {conversationId && <EntityRailTrigger conversationId={conversationId} />}
           {/* Who else is in this conversation — a fact about the conversation, so not in the account menu. */}
           {conversationId && <MembersTrigger conversationId={conversationId} />}
-          <DrawStructuresToggle />
-          <ThemeToggle />
+          {/* On a phone these two live in the account menu, where the room is. */}
+          <span className="hidden items-center gap-1 sm:flex">
+            <DrawStructuresToggle />
+            <ThemeToggle />
+          </span>
 
           {auth.mode === 'bff' && !account && (
             <Button
@@ -200,12 +241,19 @@ export function TopBar({
                 variant="ghost"
                 size="xs"
                 aria-label={`${account?.name ?? config.appVersion} — Account and build details`}
-                className="max-w-32 truncate"
+                className="max-w-32 min-w-0 truncate max-sm:size-8 max-sm:px-0"
               >
-                {account?.name ?? config.appVersion}
+                {/* The name is in the menu; below `sm` the bar has room for an icon only. */}
+                <UserRound aria-hidden className="hidden max-sm:block" />
+                <span className="max-sm:hidden">{account?.name ?? config.appVersion}</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {phone && account && (
+                <DropdownMenuLabel className="font-normal text-ink">
+                  {account.name}
+                </DropdownMenuLabel>
+              )}
               <DropdownMenuLabel>Build {config.appVersion}</DropdownMenuLabel>
               {auth.mode === 'dev' && (
                 <DropdownMenuLabel className="max-w-56 text-2xs font-normal whitespace-normal text-ink-muted">
@@ -232,8 +280,50 @@ export function TopBar({
                   </DropdownMenuItem>
                 </>
               )}
+              <DropdownMenuSeparator />
+              {/* Phone only: the bar has no room for these two. */}
+              {phone && (
+                <>
+                  <DropdownMenuRadioGroup
+                    value={theme}
+                    onValueChange={(value) => setTheme(value as ThemeChoice)}
+                  >
+                    <DropdownMenuLabel>Theme</DropdownMenuLabel>
+                    <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="system">System</DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuItem onSelect={() => setDraw(!draw)}>
+                    {draw ? 'Stop drawing structures in answers' : 'Draw structures in answers'}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem onSelect={() => setNotices(true)}>
+                <Bell />
+                Notifications
+              </DropdownMenuItem>
+              <ConfirmDialog
+                trigger={
+                  <DropdownMenuItem tone="danger" onSelect={(e) => e.preventDefault()}>
+                    Reset app…
+                  </DropdownMenuItem>
+                }
+                title="Reset the app?"
+                description="This clears every conversation stored in this browser and starts fresh. Notices held only in this browser — saved-query findings, check-ins and job completions — are discarded too. Close any other ChemClaw tab first: one left open keeps its copy and writes it back. Server-side sessions are not deleted, but this device will no longer have a link to them."
+                confirmLabel="Reset everything"
+                variant="destructive"
+                // `forgetLocalHistory`, not `clearAll()` alone, or the stored notices would be
+                // folded back to disk. This tab only: another open tab may write its copy back.
+                onConfirm={forgetLocalHistory}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
+          {notices && (
+            <Suspense fallback={null}>
+              <NotificationsPanel open={notices} onOpenChange={setNotices} />
+            </Suspense>
+          )}
         </div>
       </div>
 

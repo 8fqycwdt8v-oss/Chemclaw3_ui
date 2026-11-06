@@ -1,0 +1,30 @@
+/**
+ * One icon per outcome, for the toast stack and the notification history: tone alone would say only
+ * good, careful or bad, and a failed answer is not a failed calculation.
+ */
+
+import { CircleCheck, CircleHelp, CircleX, FlaskConical, OctagonAlert } from 'lucide-react';
+import type { ToastKind, ToastTone } from '../state/toasts.ts';
+
+export const KIND_ICON: Record<ToastKind, React.ReactNode> = {
+  answer: <CircleCheck className="text-ok" />,
+  needs_you: <CircleHelp className="text-warn" />,
+  answer_failed: <CircleX className="text-danger" />,
+  job_completed: <FlaskConical className="text-ok" />,
+  job_failed: <OctagonAlert className="text-danger" />,
+};
+
+/** What the icon says in words, for assistive tech and the history list. */
+export const KIND_WORD: Record<ToastKind, string> = {
+  answer: 'Answer ready',
+  needs_you: 'Needs you',
+  answer_failed: 'Answer failed',
+  job_completed: 'Calculation finished',
+  job_failed: 'Calculation failed',
+};
+
+export const EDGE: Record<ToastTone, string> = {
+  ok: 'border-l-ok',
+  warn: 'border-l-warn',
+  danger: 'border-l-danger',
+};

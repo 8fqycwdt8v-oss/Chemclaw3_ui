@@ -105,7 +105,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('the board model', () => {
-  it('puts each conversation in one lane of its project’s card', () => {
+  it('puts each conversation in one place: needs you across projects, or a lane of its card', () => {
     seed(
       [
         conv('a', 'Asks', { projectId: 'p1', messages: asking() }),
@@ -128,27 +128,55 @@ describe('the board model', () => {
       ],
       { r: live('r') },
     );
-    const cards = boardModel(useChatStore.getState(), projects, null, now);
-    expect(cards.map((c) => c.name)).toEqual(['Suzuki', 'Buchwald', 'No project']);
-    const ids = (card: number, lane: 'needs' | 'running' | 'finished' | 'failed') =>
-      cards[card]?.lanes[lane].map((i) => i.id);
-    expect(ids(0, 'needs')).toEqual(['a']);
-    expect(ids(0, 'running')).toEqual(['r']);
-    expect(ids(1, 'failed')).toEqual(['f']);
-    expect(ids(2, 'finished')).toEqual(['d']);
-    expect(cards[2]?.lanes.finished[0]).toMatchObject({
-      unread: true,
-      summary: 'The yield is 82 %.',
-    });
-    expect(boardTotals(cards)).toEqual({ needs: 1, running: 1, finished: 1, failed: 1 });
+    const model = boardModel(useChatStore.getState(), projects, null, now);
+    // What needs the person is one list across every project, a failure counted with it.
+    expect(model.needs.map((i) => [i.id, i.project?.name])).toEqual([
+      ['a', 'Suzuki'],
+      ['f', 'Buchwald'],
+    ]);
+    // Cards hold only what is running and what finished already seen, so a project whose only
+    // item is a failure has no card of its own: the strip above lists it.
+    expect(model.cards.map((c) => c.name)).toEqual(['Suzuki']);
+    const cards = model.cards;
+    expect(cards[0]?.lanes.running.map((i) => i.id)).toEqual(['r']);
+    expect(model.away.map((i) => i.id)).toEqual(['d']);
+    expect(model.away[0]).toMatchObject({ unread: true, summary: 'The yield is 82 %.' });
+    expect(boardTotals(model)).toEqual({ needs: 2, running: 1, finished: 1 });
     expect(startOfDay(now)).toBeLessThanOrEqual(now);
   });
 
   it('is one card for everything while the service has no projects', () => {
     seed([conv('a', 'Asks', { messages: asking() })]);
-    expect(boardModel(useChatStore.getState(), null, null, now).map((c) => c.name)).toEqual([
-      'All conversations',
+    const model = boardModel(useChatStore.getState(), null, null, now);
+    expect(model.needs.map((i) => i.id)).toEqual(['a']);
+  });
+
+  it('orders the project cards by urgency, not by the service’s order', () => {
+    seed(
+      [
+        conv('q', 'Question', { projectId: 'p2', messages: asking() }),
+        conv('r', 'Running', { projectId: 'p1' }),
+        conv('r2', 'Running too', { projectId: 'p2' }),
+      ],
+      { r: live('r'), r2: live('r2') },
+    );
+    const model = boardModel(useChatStore.getState(), projects, null, now);
+    // Buchwald (p2) has a question waiting, so it leads although Suzuki is listed first.
+    expect(model.cards.map((c) => c.name)).toEqual(['Buchwald', 'Suzuki']);
+  });
+
+  it('counts an interrupted answer and a failure with what needs you, as the sidebar does', () => {
+    seed([
+      conv('i', 'Cut off', {
+        lastViewedAt: now - 60_000,
+        messages: [
+          { id: 'u', role: 'user', text: 'q', at: now - 10_000 },
+          assistant({ status: 'aborted', interruptedByReload: true }),
+        ],
+      }),
     ]);
+    const model = boardModel(useChatStore.getState(), null, null, now);
+    expect(model.needs.map((i) => [i.id, i.status.state])).toEqual([['i', 'interrupted']]);
   });
 
   it('shows unread results before ones already seen', () => {
@@ -156,8 +184,10 @@ describe('the board model', () => {
       conv('seen', 'Seen'),
       conv('new', 'New', { lastViewedAt: now - 60_000, lastActivityAt: now - 5_000 }),
     ]);
-    const lane = boardModel(useChatStore.getState(), null, null, now)[0]?.lanes.finished ?? [];
-    expect(lane.map((i) => i.id)).toEqual(['new', 'seen']);
+    const model = boardModel(useChatStore.getState(), null, null, now);
+    // Unread results are the "while you were away" strip; the card keeps what was already seen.
+    expect(model.away.map((i) => i.id)).toEqual(['new']);
+    expect(model.cards[0]?.lanes.finished.map((i) => i.id)).toEqual(['seen']);
   });
 
   it('adds a turn running in another tab, and the runs the snapshot lists, from the snapshot', () => {
@@ -178,7 +208,7 @@ describe('the board model', () => {
       ],
     };
     const running =
-      boardModel(useChatStore.getState(), null, activity, now)[0]?.lanes.running ?? [];
+      boardModel(useChatStore.getState(), null, activity, now).cards[0]?.lanes.running ?? [];
     expect(running.map((i) => [i.id, i.elsewhere, i.runs.length])).toEqual([
       ['a', true, 0],
       ['b', false, 1],
@@ -211,9 +241,12 @@ describe('the board', () => {
     expect(asks.getAttribute('href')).toBe('/c/a');
     expect(screen.getByRole('link', { name: /^Running one/ }).getAttribute('href')).toBe('/c/r');
     expect(await screen.findByText(/This browser only/)).toBeTruthy();
+    const needs = screen.getByRole('region', { name: 'Needs you' });
+    expect(within(needs).getByRole('link', { name: /^Asks/ })).toBeTruthy();
     const card = screen.getByRole('region', { name: 'All conversations' });
-    expect(within(card).getByRole('heading', { name: /Needs you/ })).toBeTruthy();
     expect(within(card).getByRole('heading', { name: /Running/ })).toBeTruthy();
+    // A row appears once: the card does not repeat what the strip above it lists.
+    expect(within(card).queryByRole('link', { name: /^Asks/ })).toBeNull();
     restore();
   });
 
@@ -236,15 +269,44 @@ describe('the board', () => {
         <ActivityBoard />
       </MemoryRouter>,
     );
-    expect(await screen.findByText('Nothing running.')).toBeTruthy();
-    expect(screen.getByText('Start something and it shows up here.')).toBeTruthy();
+    expect(await screen.findByText(/All quiet/)).toBeTruthy();
+    // One message, a way to start, and the jump key; nothing says "nothing" twice.
+    expect(screen.getAllByText(/Nothing/)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /New conversation/ })).toBeTruthy();
+    restore();
+  });
+
+  it('offers recent work when everything is quiet', async () => {
+    const { restore } = serve('absent');
+    seed([
+      conv('a', 'Pka of acetic acid', {
+        messages: [
+          { id: 'u', role: 'user', text: 'q', at: now - 9e8 },
+          assistant({ endedAt: now - 8e8 }),
+        ],
+      }),
+    ]);
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    // Finished long ago: nothing to triage, and the conversation is one click away.
+    expect(await screen.findByText(/All quiet/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Pka of acetic acid/ })).toBeTruthy();
     restore();
   });
 
   it('shows one card per project when the service has them', async () => {
     const { restore } = serve('absent');
     useProjects.setState({ status: 'ready', projects });
-    seed([conv('a', 'Asks', { projectId: 'p1', messages: asking() })]);
+    seed(
+      [
+        conv('a', 'Asks', { projectId: 'p1', messages: asking() }),
+        conv('r', 'Running', { projectId: 'p1' }),
+      ],
+      { r: live('r') },
+    );
     render(
       <MemoryRouter>
         <ActivityBoard />

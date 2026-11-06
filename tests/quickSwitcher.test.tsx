@@ -148,7 +148,7 @@ describe('the quick switcher', () => {
 
   it('filters by state words', () => {
     const { input } = open();
-    fireEvent.change(input, { target: { value: 'needs' } });
+    fireEvent.change(input, { target: { value: 'is:needs' } });
     // A state word replaces text matching: no new-conversation or action rows beside the results.
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
       expect.stringContaining('Beta'),

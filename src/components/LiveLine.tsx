@@ -10,10 +10,19 @@ import type { ConversationStatus } from '../state/conversationStatus.ts';
 /** States whose line carries a clock that moves every second. */
 const COUNTING = new Set(['answering', 'in_line', 'calculating']);
 
+/**
+ * An answer can legitimately take the service's whole wall clock (ten minutes); past that the
+ * person is told it is still going rather than shown a count that reads like a hang.
+ */
+export const OVERRUN_ANSWER_MS = 10 * 60 * 1000;
+
 /** The part of the line that is a duration or a time, for `now`; empty when it has none. */
 export function liveSuffix(status: ConversationStatus, now: number): string {
   if (status.since === null) return '';
   if (status.state === 'calculating') return `longest ${formatElapsed(now - status.since)}`;
+  if (status.state === 'answering' && now - status.since >= OVERRUN_ANSWER_MS) {
+    return `still running ${Math.floor((now - status.since) / 60_000)} min`;
+  }
   if (COUNTING.has(status.state)) return formatElapsed(now - status.since);
   return relativeTime(status.since);
 }

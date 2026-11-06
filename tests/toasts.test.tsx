@@ -8,9 +8,10 @@ import { TOAST_MS, Toasts } from '../src/components/Toasts.tsx';
 import { useToasts, type Toast } from '../src/state/toasts.ts';
 import { setNavigator } from '../src/lib/navigateRef.ts';
 
-const toast = (id: string, over: Partial<Toast> = {}): Toast => ({
+const toast = (id: string, over: Partial<Toast> = {}): Omit<Toast, 'at'> => ({
   id,
   tone: 'ok',
+  kind: 'answer',
   title: `Answer ready ${id}`,
   body: 'Suzuki · Ligand screen: Yield 82 %',
   conversationId: 'c1',
@@ -19,7 +20,7 @@ const toast = (id: string, over: Partial<Toast> = {}): Toast => ({
 
 beforeEach(() => {
   vi.useFakeTimers();
-  useToasts.setState({ items: [] });
+  useToasts.setState({ items: [], history: [] });
 });
 afterEach(() => {
   cleanup();
@@ -36,18 +37,42 @@ describe('the toast stack', () => {
     expect(region.querySelector('[role="status"],[role="alert"],[aria-live]')).toBeNull();
   });
 
-  it('shows three at most and opens the conversation from "Open"', () => {
+  it('opens the conversation from "Open" on a notice', () => {
+    const navigate = vi.fn();
+    setNavigator(navigate);
+    render(<Toasts />);
+    act(() => {
+      for (const id of ['a', 'b']) useToasts.getState().push(toast(id, { conversationId: id }));
+    });
+    expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[1] as HTMLElement);
+    expect(navigate).toHaveBeenCalledWith('/c/b');
+    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['a']);
+  });
+
+  it('keeps three at most, and shows a burst as one card that opens the board', () => {
     const navigate = vi.fn();
     setNavigator(navigate);
     render(<Toasts />);
     act(() => {
       for (const id of ['a', 'b', 'c', 'd'])
         useToasts.getState().push(toast(id, { conversationId: id }));
+      useToasts.getState().push(toast('e', { kind: 'needs_you', tone: 'warn' }));
     });
-    expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(3);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[2] as HTMLElement);
-    expect(navigate).toHaveBeenCalledWith('/c/d');
-    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['b', 'c']);
+    expect(useToasts.getState().items).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+    expect(screen.getByText('2 finished, 1 needs you')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open board' }));
+    expect(navigate).toHaveBeenCalledWith('/activity');
+    expect(useToasts.getState().items).toEqual([]);
+    // Nothing that disappeared is lost: all five are in the history.
+    expect(useToasts.getState().history).toHaveLength(5);
+  });
+
+  it('does not stack a notice another surface already shows, but keeps it in the history', () => {
+    act(() => useToasts.getState().push(toast('q'), { quiet: true }));
+    expect(useToasts.getState().items).toEqual([]);
+    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['q']);
   });
 
   it('hides itself after a while', () => {

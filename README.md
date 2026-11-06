@@ -37,11 +37,27 @@ Operators: building, configuring, deploying, verifying and troubleshooting are i
   artifact, `/calc-artifacts/content`): a job's stored by-products, downloaded from its result.
   The name mapping is in `CLAUDE.md`, "Names: product vs code".
 - **Citations** resolve to notes with provenance and validity window.
+- **Several conversations at once**: up to four answers run in parallel (a fifth waits for a slot
+  and can be cancelled), each conversation keeps its own composer, and a sidebar strip, a top-bar
+  count and the **Activity** board (`/activity`) say which conversations need you, are running or
+  hold a new result. A calculation you stopped is shown as stopped, not as a result.
+- **Projects** group conversations in the sidebar when the service supports them; a conversation
+  can be moved by menu or by dragging.
+- **Quick switcher** (`Ctrl/⌘ K`): jump to a conversation or start one, filter with `is:needs`,
+  `is:running`, `is:new` and `@project`. `?` lists every shortcut.
+- **Notifications** are private by default: an operating-system notification says only that
+  something happened ("Chemclaw", "Answer ready"), never what it was about. "Show details in
+  notifications" in the notifications panel is an opt-in, stored per account, that adds the
+  project, title and first line.
 - **`/review`** lists plans awaiting a decision and held-open questions across conversations;
   **`/jobs`** is the durable run registry. A plan decision posts to
   `POST /sessions/{id}/plan/decision`, bound to the hash of the plan shown.
 - **Shared conversations**: an owner adds members; each message runs as its sender, only a plan's
   author can decide it, and members follow each other's turns live.
+- **What stays in this browser** (`localStorage`, per account): conversations and their drafts, the
+  finished-run feed, the notices list, the details opt-in, which sidebar groups are folded and a
+  hint that the service has projects. Signing out or "Reset" removes all of it, in every tab of
+  the browser. No token is ever stored (see below).
 - **Entra SSO through a token handler** (`AUTH_MODE=bff`): the BFF does the auth-code + PKCE
   exchange and refreshes tokens; the browser has an `HttpOnly; SameSite=Strict` cookie and nothing
   else (`docs/operations.md`, "Token custody").

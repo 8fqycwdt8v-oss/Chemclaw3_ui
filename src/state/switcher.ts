@@ -186,7 +186,7 @@ export interface SwitcherContext {
   currentProject: Project | null;
 }
 
-/** The root list: new conversation first (so Mod+K, Enter is the old shortcut), results, actions. */
+/** The root list: new conversation first (so Mod+K, Enter starts one), results, actions. */
 export function rootItems(s: ChatState, text: string, ctx: SwitcherContext): Item[] {
   const query = parseQuery(text);
   const items: Item[] = [];
@@ -198,7 +198,7 @@ export function rootItems(s: ChatState, text: string, ctx: SwitcherContext): Ite
       ? `New conversation in ${ctx.currentProject.name}`
       : 'New conversation',
   };
-  // First when nothing is typed, so Mod+K then Enter is the old shortcut; once words are typed
+  // First when nothing is typed, so Mod+K then Enter starts one; once words are typed
   // the best match leads and a new conversation stays one step down.
   if (!filtered && !typed) items.push(fresh);
   for (const hit of rankConversations(s, query, ctx.projects, ctx.viewing)) {

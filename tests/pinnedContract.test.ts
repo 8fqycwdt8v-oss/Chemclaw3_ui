@@ -1,8 +1,8 @@
 /**
  * What the pinned core contract (`contracts/core-openapi.json`) says, held against this UI.
  *
- * The wire types are generated from that document, so most of what a hand-mirror's test used to
- * check is true by construction. What is left is what generation cannot see:
+ * The wire types are generated from that document, so most of what a hand-written mirror would
+ * need checked is true by construction. What is left is what generation cannot see:
  *
  *  1. **The BFF whitelist and the requests this client makes against the routes the document
  *     declares.** A whitelist entry with no route is a dead button; a request the whitelist

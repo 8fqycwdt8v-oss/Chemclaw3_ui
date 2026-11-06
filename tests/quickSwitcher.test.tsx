@@ -156,7 +156,7 @@ describe('the quick switcher', () => {
     expect(screen.getByTestId('where').textContent).toBe('/c/start');
   });
 
-  it('starts a new conversation on Enter, as the old Mod+K did, and closes', () => {
+  it('starts a new conversation on Enter, and closes', () => {
     const { input, onOpenChange } = open();
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(screen.getByTestId('where').textContent).toMatch(/^\/c\/(?!start)/);

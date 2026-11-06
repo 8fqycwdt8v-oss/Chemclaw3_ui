@@ -208,8 +208,18 @@ later release is Jenkins re-pointing the Deployment by digest
 - **The backend caps live event streams** — `CHEMCLAW_SERVICE_MAX_EVENT_STREAMS_TOTAL` per backend
   process (default 200) and `CHEMCLAW_SERVICE_MAX_EVENT_STREAMS_PER_USER` (default 5) — and answers
   429 over either, which the SPA backs off from. The UI's own stream pool
-  (`MAX_UPSTREAM_STREAM_SOCKETS`, 1024) is sized for 200 chemists × 4 streams, so at that load the
-  backend's per-process cap binds first: scale the backend, not only the UI.
+  (`MAX_UPSTREAM_STREAM_SOCKETS`, 1024) is sized for 200 chemists × 5 streams, so at that load the
+  backend's per-process cap (200 per process, 5 per person) binds first: scale the backend, not only
+  the UI.
+- **UI compile-time constants that mirror the backend.** They are fixed in the build; if an operator
+  changes the backend setting, rebuild the UI.
+
+  | UI constant                        | Value | Must match the backend's                         |
+  | ---------------------------------- | ----- | ------------------------------------------------ |
+  | `MAX_PARALLEL_TURNS`               | 4     | `service_max_concurrent_turns_per_actor`         |
+  | `SERVICE_STREAM_CAP`               | 5     | `service_max_event_streams_per_user`             |
+  | `MAX_JOB_STREAMS` (fallback total) | 3     | a UI choice below the cap, not a backend setting |
+
 - **Which streams a person holds.** `GET /events` is the one per-user stream (every conversation's
   job starts and endings, open questions and artefact writes, read by cursor, claiming nothing); the
   BFF treats it like the per-conversation stream (`sse: true` in `server/routes.ts`: the stream pool,
@@ -217,8 +227,9 @@ later release is Jenkins re-pointing the Deployment by digest
   others read what it relays), and each turn followed after a reload holds one more, at most four:
   five slots, one person. Two browsers or devices open at once are two `/events` streams; four
   followed turns on top is six and the sixth is refused with 429, which the SPA backs off from. A
-  backend that answers `/events` with 404 (an older one) makes the SPA hold up to three streams per
-  conversation instead (`eventStreamBudget`), so the pool is sized for either. The stream is
+  backend that answers `/events` with 404, 405 or 501 (an older one) makes the SPA hold per-conversation
+  streams instead: `MAX_JOB_STREAMS` = 3 is a total across all conversations, fewer while turns are
+  followed (`eventStreamBudget`), so the pool is sized for either. The stream is
   at-least-once and a notification: the SPA reads `GET /activity` on connect, after any gap and
   every 25 s while a tab is in front (6 s for a while after a send), which is where a turn running
   in another tab or on another device shows.
@@ -478,7 +489,10 @@ browsers differ on `Secure` over http; the startup log warns.
 3. Every `/api/*` request: refuse if it is cross-site (below); find the session by its cookie; take
    the bearer (renewing first if less than `TOKEN_REFRESH_SKEW_SECONDS` is left); drop the browser's
    own `Authorization`, `Cookie` and `X-Chemclaw-*`; send the request with `Authorization: Bearer`.
-   The turn stream and job stream go through the same path, so SSE keeps its pool and heartbeat.
+   Header forwarding is a deny-list: everything else the browser sent goes upstream, so a header
+   the service should never see from a browser must be added to the list in `server/proxy.ts`.
+   The turn stream, the per-user event stream (`GET /events`) and the per-conversation job streams go
+   through the same path, so SSE keeps its pool and heartbeat.
 4. **Renewal is one refresh per session at a time**: every request that finds the token about to
    expire waits for the same call, so a burst costs the provider one request. A refusal
    (`invalid_grant`, `interaction_required`, …) ends the session (401 `session_expired`, cookie
@@ -564,14 +578,17 @@ every request still running under the session — an open job stream included �
 the service is destroyed with it; a request not yet answered gets 401 `session_expired` (and the session cookie is cleared). A turn
 stream counts as use of the session — it is touched while the stream runs — so a long answer is
 not idled out under the person waiting for it. The page's own background reads do not: `GET /events`,
-`GET /activity` and a conversation's `GET …/events` neither touch the session nor keep it touched, so
-an open tab that nobody is using idles out like a closed one (`Route.background` in
-`server/routes.ts`). Sessions are capped in number (`SESSION_MAX_SESSIONS`) but not per account
+`GET /activity` and a conversation's `GET …/events` neither touch the session nor keep it touched
+(`Route.background` in `server/routes.ts`), and neither do the timer-driven reads of a run
+(`GET /jobs/{id}`) or a shared conversation's line (`GET …/queue`), which the page marks with
+`x-chemclaw-poll: 1` (`Route.pollable`, honoured on those two routes only; a person's own read of
+the same route still touches). An open tab that nobody is using idles out like a closed one. Sessions are capped in number (`SESSION_MAX_SESSIONS`) but not per account
 (`ISSUES.md` Issue 27).
 
-**The user stream is capped per session.** The BFF holds at most six `GET /events` streams per
-signed-in session (`MAX_EVENT_STREAMS_PER_SESSION`) and answers the seventh 429 with the header
-`X-Chemclaw-Stream-Cap: 1` and no `Retry-After` (that is the request limiter's word, which a client
+**Event streams are capped per account.** The BFF holds at most six event streams (`GET /events` and
+a conversation's `GET …/events` together) per account, across its sessions
+(`MAX_EVENT_STREAMS_PER_SESSION`, a constant, not configuration; `AUTH_MODE=bff` only), and answers
+the seventh 429 with the header `X-Chemclaw-Stream-Cap: 1` and no `Retry-After` (that is the request limiter's word, which a client
 waits on); the slot comes back when the response closes, however it ends.
 
 ### Network

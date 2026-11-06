@@ -24,6 +24,7 @@ import { backoff } from '../lib/backoff.ts';
 import { nudgeActivity, refreshActivity } from './activitySync.ts';
 import { useKnownJobs } from './knownJobs.ts';
 import { linePlace } from './turnActivity.ts';
+import { mergeReturned } from './draftMerge.ts';
 import { endedError, endingOfTurn } from './transcript.ts';
 import type { UnansweredEnding } from './transcript.ts';
 
@@ -459,13 +460,13 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
   };
 
   /**
-   * Put the question and its `@artefact` chips back in the composer, only if both are empty
-   * (anything typed since is newer).
+   * Put the question and its `@artefact` chips back in the composer, above anything typed since.
+   * A deleted conversation has no box to return to.
    */
   const restoreDraft = (): void => {
-    if (!useChatStore.getState().drafts[conversationId]) {
-      useChatStore.getState().setDraft(conversationId, opts.text);
-    }
+    const state = useChatStore.getState();
+    if (!Object.hasOwn(state.conversations, conversationId)) return;
+    state.setDraft(conversationId, mergeReturned(opts.text, state.drafts[conversationId]));
     if (opts.exhibitRefs?.length) {
       useExhibitPane.getState().restoreRefs(conversationId, opts.exhibitRefs);
     }

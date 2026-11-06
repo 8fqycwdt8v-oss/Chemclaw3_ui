@@ -1,6 +1,6 @@
 /** Conversations kept open as tabs: the list rules, and the strip that shows them. */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { TabStrip } from '../src/components/TabStrip.tsx';
@@ -9,6 +9,8 @@ import { afterClosing, MAX_TABS, useTabs, withTab, withoutTab } from '../src/sta
 import { openTabsKey } from '../src/state/storageKeys.ts';
 import { useKnownJobs } from '../src/state/knownJobs.ts';
 import type { Conversation } from '../src/state/types.ts';
+
+vi.mock('../src/auth/AuthContext.tsx', () => ({ useAuth: () => ({ settled: true }) }));
 
 const now = Date.now();
 const conv = (id: string): Conversation => ({

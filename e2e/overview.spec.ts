@@ -64,6 +64,9 @@ test('the overview lists conversations, filters them and keeps the page still', 
   await expect(list.getByText('Base screen plan')).toBeVisible();
   await expect(list.getByText('Amide coupling step 4')).toBeHidden();
   await chips.getByRole('button', { name: /^All/ }).click();
+  // Let the chips' colour transition finish before axe reads them (see e2e/a11y.spec.ts).
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(400);
 
   const scan = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
@@ -121,6 +124,12 @@ test('open conversations sit in a strip and close one by one', async ({ page, is
   test.skip(isMobile, 'the strip is for windows from medium up');
   await seed(page);
   await page.goto('/c/c-one');
+  // The visit is kept once sign-in has settled; a second load must not cut that short.
+  await page.waitForFunction(() =>
+    Object.entries(localStorage).some(
+      ([k, v]) => k.startsWith('chemclaw.tabs.') && v.includes('c-one'),
+    ),
+  );
   await page.goto('/c/c-two');
   const nav = page.getByRole('navigation', { name: 'Open conversations' });
   await expect(nav.getByRole('link')).toHaveCount(2);

@@ -54,6 +54,9 @@ const TONE: Record<NotifyKind, ToastTone> = {
   job_ended: 'warn',
 };
 
+/** The width from which the sidebar is a column rather than a drawer (Tailwind's `lg`). */
+export const SIDEBAR_COLUMN_QUERY = '(min-width: 1024px)';
+
 /** The first line worth showing of some text, cut at `max` characters. */
 export function firstLine(text: string, max = 120): string {
   const line = text.split('\n').find((l) => l.trim()) ?? '';
@@ -239,20 +242,17 @@ export function osNotificationsAllowed(): boolean {
 }
 
 /**
- * Whether another surface on screen already says it, so a toast would be the same event twice: a
- * run's ending is a card in the feed under the transcript of any conversation, and what needs the
- * person is a row in the sidebar's strip while the sidebar is a column (not a closed drawer).
+ * Whether another surface on screen already says it, so a toast would be the same event twice: what
+ * needs the person is a row in the sidebar's strip while the sidebar is a column (not a closed
+ * drawer). News has no row of its own, so it always gets its notice.
  */
 function shownElsewhere(event: NotifyEvent): boolean {
-  const run =
-    event.kind === 'job_completed' || event.kind === 'job_failed' || event.kind === 'job_ended';
-  if (run && useChatStore.getState().screenId !== null) return true;
   const needsYou =
     event.kind !== 'answer' && event.kind !== 'job_completed' && event.kind !== 'job_ended';
   return (
     needsYou &&
     typeof window.matchMedia === 'function' &&
-    window.matchMedia('(min-width: 1024px)').matches
+    window.matchMedia(SIDEBAR_COLUMN_QUERY).matches
   );
 }
 

@@ -32,9 +32,19 @@ the per-conversation streams. What is not built:
   active project's own first page adds (`GET /sessions?project=`, read once per project for the
   twelve first), and what this browser holds; a project's conversations beyond that first page are
   not paged in its group, and the transcript cache still keeps 30.
-- The activity board only opens a conversation. Approving a plan, answering a question or retrying
-  a failed answer from the board itself (inline actions) is not built: each needs the same
-  confirmation and author checks as the conversation's own cards, so it is a feature of its own.
+- The board, the attention strip's popovers and the sidebar rows only open a conversation. Approving
+  a plan, answering a question or retrying a failed answer from any of them (inline actions) is not
+  built. It needs a product and safety decision first (whether a plan may be approved without
+  opening the conversation, where the plan's scope and the author check are read), and then the
+  same confirmation and author checks as the conversation's own cards.
+- **Result headlines are in-app only.** A row, the New popover and the board show the first line of
+  an answer or a run's headline; an OS notification still says only what happened (and, with the
+  opt-in, the conversation), because the text of a result on a lock screen is a privacy decision
+  the person has not made.
+- **A run's progress is not shown as a fraction.** `GET /activity` and a run's status name its
+  start, kind and plan step and carry no completion estimate, so a running calculation draws an
+  indeterminate line and a "still running N min" past ten minutes. A determinate bar needs core to
+  report one.
 - A rejected plan reads as still waiting until the person writes.
 - A tab that does not lead the streams learns of a run started elsewhere from its own snapshot read
   (25 s while in front), not from the leader's stream: the leader relays endings, questions and

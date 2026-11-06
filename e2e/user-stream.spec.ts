@@ -42,6 +42,7 @@ test('a run that ends in a conversation nobody is looking at arrives on the user
   isMobile,
 }) => {
   test.setTimeout(45_000);
+  const opened = (await fixtureState(request)).userStreamResumes.length;
   await withBackend(page, ['activity', 'userEvents']);
   const sa = newSessionId();
   const sb = newSessionId();
@@ -67,10 +68,16 @@ test('a run that ends in a conversation nobody is looking at arrives on the user
 
   // Before the tracker's first read of the run registry (15 s after it sees the run), so it was the
   // stream that said so.
-  await expect(page).toHaveTitle(/^\(1\) Chemclaw/, { timeout: 10_000 });
-  await expect(page.getByRole('button', { name: /from “Alpha question”/ })).toBeVisible();
+  await expect(page).toHaveTitle(/^\(1 new\) Chemclaw/, { timeout: 10_000 });
+  await expect(
+    page
+      .getByRole('group', { name: 'What needs attention' })
+      .getByRole('button', { name: '1 new result' }),
+  ).toBeVisible();
   // The stream was opened fresh, not resumed.
-  expect((await fixtureState(request)).userStreamResumes.at(-1) ?? null).toBeNull();
+  const connections = (await fixtureState(request)).userStreamResumes.slice(opened);
+  expect(connections.length).toBeGreaterThanOrEqual(1);
+  expect(connections[0]).toBeNull();
 });
 
 test('a stream that drops resumes from the last frame it read, and misses nothing', async ({
@@ -111,7 +118,7 @@ test('a stream that drops resumes from the last frame it read, and misses nothin
       ],
     },
   });
-  await expect(page).toHaveTitle(/^\(1\) Chemclaw/, { timeout: 20_000 });
+  await expect(page).toHaveTitle(/^\(1 new\) Chemclaw/, { timeout: 20_000 });
   const resumes = (await fixtureState(request)).userStreamResumes.slice(before);
   expect(resumes.length).toBeGreaterThanOrEqual(2);
   expect(resumes.at(-1)).toMatch(/^\d+-0$/);
@@ -147,6 +154,6 @@ test('a service without the user stream is listened to the old way', async ({
     'Started the run',
   );
   await openConversation(page, isMobile, 'Beta');
-  await expect(page).toHaveTitle(/^\(1\) Chemclaw/, { timeout: 20_000 });
+  await expect(page).toHaveTitle(/^\(1 new\) Chemclaw/, { timeout: 20_000 });
   expect((await fixtureState(request)).userStreamResumes).toHaveLength(before);
 });

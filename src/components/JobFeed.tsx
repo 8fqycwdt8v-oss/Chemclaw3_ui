@@ -14,7 +14,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Undo2, X } from 'lucide-react';
-import { useNavigate } from 'react-router';
 import { outcomeOf } from '../../shared/events.ts';
 import { useChatStore } from '../state/chatStore.ts';
 import { endingOf } from '../state/conversationStatus.ts';

@@ -191,8 +191,24 @@ for (const overlay of OVERLAYS) {
     for (let i = 0; i < (overlay.escapes ?? 1); i += 1) {
       // A layer finishes opening (and takes focus) before Escape means anything, and finishes
       // closing (and hands focus on) before the next one does.
-      await page.waitForTimeout(300);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              document.activeElement !== document.body &&
+              document.activeElement?.closest(
+                '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
+              ) != null,
+          ),
+        )
+        .toBe(true);
+      const before = await page.evaluateHandle(() => document.activeElement);
       await page.keyboard.press('Escape');
+      if (i < (overlay.escapes ?? 1) - 1) {
+        await expect
+          .poll(() => page.evaluate((el) => document.activeElement !== el, before))
+          .toBe(true);
+      }
     }
 
     await expect(opener).toBeFocused();

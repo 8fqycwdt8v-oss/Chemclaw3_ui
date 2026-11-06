@@ -70,8 +70,10 @@ test('a toast hides itself, and not while the pointer is on it', async ({
   await openConversation(page, false, 'Beta');
   const region = page.getByRole('region', { name: 'Notifications' });
   await expect(region).toContainText('Answer ready', { timeout: 15_000 });
+  // That a notice waits out the pointer for its whole time is pinned with fake timers in
+  // `tests/toasts.test.tsx`; here the browser shows it is still there while pointed at, and goes
+  // once the pointer leaves.
   await region.hover();
-  await page.waitForTimeout(10_000);
   await expect(region).toBeVisible();
   await page.mouse.move(5, 5);
   await expect(region).toBeHidden({ timeout: 15_000 });

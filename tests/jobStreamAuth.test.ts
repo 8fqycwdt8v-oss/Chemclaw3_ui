@@ -164,6 +164,9 @@ async function load(): Promise<{
 }> {
   const { useJobStreams } = await import('../src/hooks/useJobStreams.ts');
   const { useChatStore } = await import('../src/state/chatStore.ts');
+  // The leader's chunk is imported when the hook mounts, which cannot happen under fake timers:
+  // load it here so no order of tests leaves it cold.
+  await import('../src/state/leaderStreams.ts');
   // The per-conversation streams are what this file is about: a service without `GET /events`.
   (await import('../src/state/userStream.ts')).markUserStreamAbsent();
   useChatStore.setState({

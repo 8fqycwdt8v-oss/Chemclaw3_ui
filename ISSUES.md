@@ -48,10 +48,10 @@ the per-conversation streams. What is not built:
   indeterminate line and a "still running N min" past ten minutes. A determinate bar needs core to
   report one.
 - A rejected plan reads as still waiting until the person writes.
-- A tab that does not lead the streams learns of a run started elsewhere from its own snapshot read
-  (25 s while in front), not from the leader's stream: the leader relays endings, questions and
-  artefacts, and a start only as the supersession of an earlier ending of the same run, never as a
-  newly open one.
+- A tab that does not lead the streams learns of a run started elsewhere from a snapshot read (its
+  own, 25 s while in front, or one another tab read and shared over the election's channel), not
+  from the leader's stream: the leader relays endings, questions and artefacts, and a start only as
+  the supersession of an earlier ending of the same run, never as a newly open one.
 - A hidden leader tab shows the OS notification for a run's ending while another visible tab shows
   the toast: tabs do not tell each other which one is in front.
 

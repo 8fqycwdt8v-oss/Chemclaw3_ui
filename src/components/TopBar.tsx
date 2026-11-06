@@ -95,6 +95,7 @@ export function TopBar({
   const [notices, setNotices] = useState(false);
   const phone = useIsPhone();
   const header = useRef<HTMLElement>(null);
+  const accountTrigger = useRef<HTMLButtonElement>(null);
   // Where the bar ends, for whatever must sit just below it (the notices): on a phone it is two
   // rows and a fixed offset would cover the second.
   useEffect(() => {
@@ -262,6 +263,7 @@ export function TopBar({
             <DropdownMenuTrigger asChild>
               {/* The name starts with the visible text (WCAG 2.5.3), so a speech user can say what they see. */}
               <Button
+                ref={accountTrigger}
                 variant="ghost"
                 size="xs"
                 aria-label={`${account?.name ?? config.appVersion} — Account and build details`}
@@ -345,7 +347,11 @@ export function TopBar({
           </DropdownMenu>
           {notices && (
             <Suspense fallback={null}>
-              <NotificationsPanel open={notices} onOpenChange={setNotices} />
+              <NotificationsPanel
+                open={notices}
+                onOpenChange={setNotices}
+                returnFocusTo={accountTrigger}
+              />
             </Suspense>
           )}
         </div>

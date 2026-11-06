@@ -562,18 +562,19 @@ for (const theme of ['light', 'dark'] as const) {
       await expectTheme(page, theme);
       const strip = page.getByRole('group', { name: 'What needs attention' });
       await expect(strip.getByRole('button', { name: '1 needs you' })).toBeVisible();
-      // The bar as it sits, strip counts and all. An open Radix menu hides the page behind it with
-      // `aria-hidden` while focus is kept inside, which axe reads as a violation of every menu in
-      // the app (the theme menu included), so what a menu holds is asserted by role instead.
+      // The bar as it sits, strip counts and all, then with each menu open over it: the menus are
+      // not modal, so the page behind them is not `aria-hidden` while its buttons stay focusable.
       await scan(page);
 
       await strip.getByRole('button', { name: '1 needs you' }).click();
       await expect(page.getByRole('menuitem', { name: /^Asks a question/ })).toBeVisible();
+      await scan(page);
       await page.keyboard.press('Escape');
 
       await page.getByRole('button', { name: /Account and build details/ }).click();
       await expect(page.getByRole('menuitem', { name: 'Notifications' })).toBeVisible();
       await expect(page.getByRole('menuitem', { name: /Reset app/ })).toBeVisible();
+      await scan(page);
     });
 
     test('the notification history and settings', async ({ page }) => {

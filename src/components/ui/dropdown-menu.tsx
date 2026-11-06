@@ -7,7 +7,17 @@ import { DropdownMenu as M } from 'radix-ui';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export const DropdownMenu = M.Root;
+/**
+ * Not modal by default: a modal menu hides the page behind it with `aria-hidden` while that page's
+ * buttons stay focusable, which assistive tech reads as a defect. The menu still traps Tab and
+ * closes on Escape or an outside press, and the app's shortcuts stand down while one is open.
+ */
+export function DropdownMenu({
+  modal = false,
+  ...props
+}: React.ComponentProps<typeof M.Root>): React.JSX.Element {
+  return <M.Root modal={modal} {...props} />;
+}
 export const DropdownMenuTrigger = M.Trigger;
 export const DropdownMenuSub = M.Sub;
 

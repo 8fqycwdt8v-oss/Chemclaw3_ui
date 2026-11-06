@@ -124,6 +124,37 @@ afterEach(() => {
 });
 
 describe('what an ended turn means', () => {
+  it('does not call a reply ready while a calculation it launched is still open', () => {
+    const open = conv({
+      messages: [
+        { id: 'u', role: 'user', text: 'q', at: 0 },
+        assistant({
+          trace: [{ id: 't', at: 1, kind: 'job_started', job: { jobId: 'j1', kind: 'calc' } }],
+        }),
+      ],
+    });
+    const event = eventForTurn(open, 'a1');
+    expect(event).toMatchObject({ kind: 'answer', title: 'Started a calculation', running: true });
+    expect(genericBodyOf(event as NotifyEvent)).toBe('Reply ready, calculation running');
+
+    const settled = conv({
+      messages: [
+        { id: 'u', role: 'user', text: 'q', at: 0 },
+        assistant({
+          trace: [
+            {
+              id: 't',
+              at: 1,
+              kind: 'job_started',
+              job: { jobId: 'j1', kind: 'calc', settled: true },
+            },
+          ],
+        }),
+      ],
+    });
+    expect(eventForTurn(settled, 'a1')).toMatchObject({ title: 'Answer ready' });
+  });
+
   it('is the first line of the answer, with markup taken off', () => {
     expect(eventForTurn(conv(), 'a1')).toMatchObject({
       kind: 'answer',

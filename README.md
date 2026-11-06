@@ -162,15 +162,15 @@ source with "The sandbox did not answer". The help link resolves this section ag
 `DOCS_BASE_URL`. **Export** saves the source as text, `<name>.html.txt`, under the name the
 service gives it.
 
-| Variable               | Value                                                                       |
-| ---------------------- | --------------------------------------------------------------------------- |
-| `SANDBOX_ORIGIN`       | origin the browser reaches the sandbox at; unset = sandbox off              |
-| `APP_ORIGIN`           | origin the browser reaches the app at; required with `SANDBOX_ORIGIN`       |
-| `SANDBOX_PORT`         | second listener's port (default `8081`), not `PORT`                         |
-| `SANDBOX_BIND_HOST`    | its bind address (default `BIND_HOST`)                                      |
-| `METRICS_PORT`         | the metrics listener's port (default `8082`), never routed                  |
-| `HTML_SCRIPTS_DEFAULT` | `off` (default) or `on`                                                     |
-| `DOCS_BASE_URL`        | where the app links to this README (default: this repository on github.com) |
+| Variable               | Value                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `SANDBOX_ORIGIN`       | origin the browser reaches the sandbox at; unset = sandbox off                 |
+| `APP_ORIGIN`           | origin the browser reaches the app at; required with `SANDBOX_ORIGIN`          |
+| `SANDBOX_PORT`         | second listener's port (default `8081`), not `PORT`                            |
+| `SANDBOX_BIND_HOST`    | its bind address (default `BIND_HOST`)                                         |
+| `METRICS_PORT`         | the metrics listener's port (default `8082`), never routed                     |
+| `HTML_SCRIPTS_DEFAULT` | `off` (default) or `on`                                                        |
+| `DOCS_BASE_URL`        | where the app links to this README (default: this repository on the NAS Gitea) |
 
 Both origins are what the browser types, exactly; at any other address the artefact is shown as
 escaped source with a notice naming both. Unset `SANDBOX_ORIGIN` (or `ALLOW_FRAMING=true`, which

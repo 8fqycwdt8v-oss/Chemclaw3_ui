@@ -29,10 +29,12 @@ export const SANDBOX_READY_TIMEOUT_MS = 5_000;
 
 /**
  * Where the README is read from when `DOCS_BASE_URL` is unset; the "How the sandbox works" link
- * resolves `README.md#html-sandbox-artefacts` against it. Air-gapped deployments point this at an
+ * resolves `README.md#html-sandbox-artefacts` against it: this repository on the NAS Gitea, where
+ * the code lives. A deployment that cannot reach it points this at its own copy, e.g. an
  * internal mirror.
  */
-export const DEFAULT_DOCS_BASE_URL = 'https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/blob/main/';
+export const DEFAULT_DOCS_BASE_URL =
+  'http://git-server.internal:3030/robert/Chemclaw3_ui/src/branch/main/';
 
 /** The README's sandbox section, resolved against a docs base (absolute, or a path on this origin). */
 export function sandboxDocsUrl(base: string, pageUrl: string): string {

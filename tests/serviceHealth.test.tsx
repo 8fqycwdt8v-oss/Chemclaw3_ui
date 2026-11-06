@@ -195,7 +195,7 @@ describe('what the bar says when the service stops answering and when it returns
   it('announces the outage once and the return once, and fades nothing', async () => {
     const announced: string[] = [];
     const { registerAnnouncer } = await import('../src/state/announce.ts');
-    registerAnnouncer((message: string) => announced.push(message));
+    const unregister = registerAnnouncer((message: string) => announced.push(message));
     let up = false;
     const stub = stubFetch((url) =>
       url.includes('/healthz')
@@ -216,6 +216,6 @@ describe('what the bar says when the service stops answering and when it returns
     await tick(HEALTH_POLL_MS + 1_000);
     expect(announced.filter((m) => /Reconnected/.test(m))).toHaveLength(1);
     expect(announced.filter((m) => /Can’t reach/.test(m))).toHaveLength(1);
-    registerAnnouncer(null);
+    unregister();
   });
 });

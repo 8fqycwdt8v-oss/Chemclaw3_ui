@@ -1384,7 +1384,7 @@ export const useChatStore = create<ChatState>()(
       },
 
       selectConversation(id) {
-        if (!get().conversations[id]) return;
+        if (!Object.hasOwn(get().conversations, id)) return;
         set({ activeId: id, accountBanner: null });
       },
 

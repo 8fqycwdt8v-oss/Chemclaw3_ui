@@ -3,6 +3,7 @@ import {
   ABSENT_RECHECK_MS,
   fetchActivity,
   readActivity,
+  clockOffset,
   resetActivityProbe,
 } from '../src/api/activity.ts';
 
@@ -171,5 +172,32 @@ describe('fetchActivity', () => {
     );
     await fetchActivity(auth);
     expect(fetchMock.mock.calls[1]?.[0]).toMatch(/\/activity$/);
+  });
+});
+
+describe('a service clock that differs from this browser’s', () => {
+  const body = (startedAt: string) => ({
+    sessions: [
+      {
+        session_id: 'a'.repeat(32),
+        jobs_running: [{ job_id: 'j1', kind: 'calc', started_at: startedAt }],
+      },
+    ],
+  });
+
+  it('moves the service’s dates onto this browser’s clock by the measured offset', () => {
+    const served = Date.parse('2026-01-01T12:00:00Z');
+    const offset = clockOffset('2026-01-01T12:00:10Z', null, served - 50, served + 50);
+    expect(offset).toBe(10_000);
+    expect(readActivity(body('2026-01-01T12:00:05Z'), offset)?.jobs[0]?.startedAt).toBe(
+      Date.parse('2026-01-01T11:59:55Z'),
+    );
+  });
+
+  it('ignores noise and a clock that is plainly not measuring this read', () => {
+    const now = Date.now();
+    expect(clockOffset(new Date(now + 800).toISOString(), null, now - 50, now + 50)).toBe(0);
+    expect(clockOffset('2020-01-01T00:00:00Z', null, now - 50, now + 50)).toBe(0);
+    expect(clockOffset(null, null, now, now)).toBe(0);
   });
 });

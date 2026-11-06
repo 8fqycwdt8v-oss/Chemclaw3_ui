@@ -53,7 +53,11 @@ const loadWatchesPanel = () =>
 const loadMyExhibits = () =>
   import('./components/exhibits/MyExhibits.tsx').then((m) => ({ default: m.MyExhibits }));
 
+const loadOverview = () =>
+  import('./components/Overview.tsx').then((m) => ({ default: m.Overview }));
+
 const ReviewQueue = lazy(loadReviewQueue);
+const Overview = lazy(loadOverview);
 const SkillsPanel = lazy(loadSkillsPanel);
 const JobsPanel = lazy(loadJobsPanel);
 const ProtocolsPanel = lazy(loadProtocolsPanel);
@@ -70,6 +74,7 @@ export function prefetchPanels(): void {
   prefetched = true;
   void Promise.all([
     loadReviewQueue(),
+    loadOverview(),
     loadJobsPanel(),
     loadActivityBoard(),
     loadProtocolsPanel(),
@@ -351,6 +356,17 @@ export function AppRoutes(): React.JSX.Element {
         <Route path="/c/:conversationId" element={<ConversationRoute />} />
         {/* Non-conversation screens render inside the shell, so Back returns to the conversation. */}
         {/* `/jobs/:jobId` opens the jobs panel with one run expanded, so an operator can be sent to a run. The panel reads the parameter itself. */}
+        {/* The day's start: what waits, and every conversation by project. `/` still opens the latest conversation. */}
+        <Route
+          path="/overview"
+          element={
+            <AppShell>
+              <Panel what="Opening the overview…">
+                <Overview />
+              </Panel>
+            </AppShell>
+          }
+        />
         <Route
           path="/review"
           element={

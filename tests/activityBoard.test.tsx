@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, waitFor, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ActivityBoard } from '../src/components/ActivityBoard.tsx';
 import { boardModel, boardTotals, startOfDay } from '../src/state/activityBoard.ts';
@@ -263,6 +263,53 @@ describe('the board', () => {
     // A row appears once: the card does not repeat what the strip above it lists.
     expect(within(card).queryByRole('link', { name: /^Asks/ })).toBeNull();
     restore();
+  });
+
+  it('draws a thin indeterminate line under a running calculation, and past ten minutes says it is still running', async () => {
+    const run = (job: string, startedAgoMs: number) => ({
+      job_id: job,
+      kind: 'xtb_opt',
+      plan_step: '',
+      started_at: new Date(Date.now() - startedAgoMs).toISOString(),
+      state: 'running',
+    });
+    const stub = stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            generated_at: '2026-11-05T11:00:00Z',
+            sessions: [
+              {
+                session_id: 'r'.padEnd(32, '0'),
+                owned: true,
+                turn_running: false,
+                awaiting: 0,
+                queued: [],
+                jobs_finished: [],
+                jobs_running: [run('j-new', 90_000), run('j-old', 12 * 60_000)],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+    );
+    seed([conv('r', 'Running one')]);
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    // The snapshot arrives after the first paint, so the row is looked up again until it has runs.
+    const row = () => screen.getByRole('link', { name: /^Running one/ });
+    await waitFor(() => expect(within(row()).getAllByRole('progressbar')).toHaveLength(2));
+    const link = row();
+    for (const bar of within(link).getAllByRole('progressbar')) {
+      // No value: nothing the service reports says how far along it is, so none is claimed.
+      expect(bar.getAttribute('aria-valuenow')).toBeNull();
+    }
+    expect(link.textContent).toContain('still running 12 min');
+    expect(link.textContent).toContain('1:30');
+    stub.restore();
   });
 
   it('feeds the snapshot to the tracker and says what it covers', async () => {

@@ -282,4 +282,15 @@ describe('an answer that has overrun', () => {
     expect(liveSuffix(status, 3 * 60_000)).toBe('3:00');
     expect(liveSuffix(status, OVERRUN_ANSWER_MS + 32 * 60_000)).toBe('still running 42 min');
   });
+
+  it('holds a calculation to the same threshold, and counts it up until then', () => {
+    const status = {
+      state: 'calculating',
+      runningJobs: 1,
+      line: '1 calculation',
+      since: 0,
+    } as const;
+    expect(liveSuffix(status, 3 * 60_000)).toBe('longest 3:00');
+    expect(liveSuffix(status, 25 * 60_000)).toBe('still running 25 min');
+  });
 });

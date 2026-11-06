@@ -12,17 +12,24 @@ const COUNTING = new Set(['answering', 'in_line', 'calculating']);
 
 /**
  * An answer can legitimately take the service's whole wall clock (ten minutes); past that the
- * person is told it is still going rather than shown a count that reads like a hang.
+ * person is told it is still going rather than shown a count that reads like a hang. A calculation
+ * is held to the same threshold.
  */
 export const OVERRUN_ANSWER_MS = 10 * 60 * 1000;
+
+/** Past the typical wait, minutes say it better than a clock that reads like a hang. */
+export const stillRunning = (ms: number): string => `still running ${Math.floor(ms / 60_000)} min`;
 
 /** The part of the line that is a duration or a time, for `now`; empty when it has none. */
 export function liveSuffix(status: ConversationStatus, now: number): string {
   if (status.since === null) return '';
-  if (status.state === 'calculating') return `longest ${formatElapsed(now - status.since)}`;
-  if (status.state === 'answering' && now - status.since >= OVERRUN_ANSWER_MS) {
-    return `still running ${Math.floor((now - status.since) / 60_000)} min`;
+  const overrun = now - status.since >= OVERRUN_ANSWER_MS;
+  if (status.state === 'calculating') {
+    return overrun
+      ? stillRunning(now - status.since)
+      : `longest ${formatElapsed(now - status.since)}`;
   }
+  if (status.state === 'answering' && overrun) return stillRunning(now - status.since);
   if (COUNTING.has(status.state)) return formatElapsed(now - status.since);
   return relativeTime(status.since);
 }

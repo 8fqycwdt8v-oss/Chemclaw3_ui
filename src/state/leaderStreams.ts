@@ -161,12 +161,20 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
     },
   };
 
+  /**
+   * The user stream ended without being closed here: its sign-in could not be renewed. Opening it
+   * again on the next election event would repeat the refused request, so it stays closed until
+   * this tab stands down and leads again.
+   */
+  let userGaveUp = false;
+
   const openUser = (): void => {
     const controller = new AbortController();
     user = controller;
     void runUserStream(auth, controller.signal, memory, sink).then((outcome) => {
       if (user !== controller) return;
       user = null;
+      if (outcome === 'ended') userGaveUp = true;
       // No such route: the older service's per-conversation streams take over.
       if (outcome === 'absent') {
         mode = 'sessions';
@@ -203,13 +211,14 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
     if (!leading && held) {
       // Stood down: the next leader starts from the tail and reads the snapshot itself.
       closeUser();
+      userGaveUp = false;
       memory = newUserStreamMemory();
       mode = userStreamAbsent() ? 'sessions' : 'user';
     }
     held = leading;
     if (held) tracker.start();
     else tracker.stop();
-    if (held && mode === 'user' && user === null) openUser();
+    if (held && mode === 'user' && user === null && !userGaveUp) openUser();
     const wanted = held && mode === 'sessions' ? joined.watched() : [];
     for (const sessionId of [...open.keys()]) if (!wanted.includes(sessionId)) drop(sessionId);
     for (const sessionId of wanted) {

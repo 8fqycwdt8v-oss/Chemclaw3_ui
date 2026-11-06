@@ -65,6 +65,36 @@ const millis = (value: unknown): number | null => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 };
 
+/** A service timestamp on this browser's clock, given how far the service's clock is ahead. */
+const toLocalClock = (at: number | null, offsetMs: number): number | null =>
+  at === null ? null : Math.max(1, at - offsetMs);
+
+/** Differences below this are measurement noise (a `Date` header has one-second resolution). */
+const CLOCK_NOISE_MS = 2_000;
+
+const MAX_CLOCK_OFFSET_MS = 24 * 60 * 60 * 1_000;
+
+/**
+ * How far the service's clock is ahead of this browser's, measured on a read: its own timestamp
+ * against the middle of the request. The service's dates (`started_at`, `ended_at`) are compared
+ * with times this browser took (`receivedAt`, trace `at`), so a skewed clock must be removed
+ * first. `0` when nothing was said or the difference is noise.
+ */
+export function clockOffset(
+  generatedAt: string | null,
+  dateHeader: string | null,
+  sentAt: number,
+  receivedAt: number,
+): number {
+  const said = generatedAt ? Date.parse(generatedAt) : dateHeader ? Date.parse(dateHeader) : NaN;
+  if (!Number.isFinite(said)) return 0;
+  const offset = said - (sentAt + receivedAt) / 2;
+  // A date a day off is not a skewed clock but a stale or fixed one: believed, it would move
+  // every run by that much.
+  const size = Math.abs(offset);
+  return size < CLOCK_NOISE_MS || size > MAX_CLOCK_OFFSET_MS ? 0 : Math.round(offset);
+}
+
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 
@@ -78,7 +108,7 @@ const rows = <T>(value: unknown): Partial<T>[] =>
  * defaults. `null` when the body is not an object at all, so a proxy's HTML error page is not
  * mistaken for "nothing running".
  */
-export function readActivity(raw: unknown): Activity | null {
+export function readActivity(raw: unknown, clockOffsetMs = 0): Activity | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const body = raw as Partial<ActivityOut>;
   // Without a list of conversations it is not a snapshot, and an empty object must not read as
@@ -111,9 +141,9 @@ export function readActivity(raw: unknown): Activity | null {
           sessionId,
           kind: str(job.kind),
           planStep: str(job.plan_step) || null,
-          startedAt: millis(job.started_at),
+          startedAt: toLocalClock(millis(job.started_at), clockOffsetMs),
           running: open,
-          endedAt: open ? null : millis(job.ended_at),
+          endedAt: open ? null : toLocalClock(millis(job.ended_at), clockOffsetMs),
         });
       }
     }
@@ -150,6 +180,7 @@ export async function fetchActivity(
   }
   try {
     const token = await tokenFrom(auth);
+    const sentAt = Date.now();
     const query = options.since ? `?since=${encodeURIComponent(options.since)}` : '';
     const res = await fetch(`${config.apiBase}/activity${query}`, {
       cache: 'no-store',
@@ -175,7 +206,11 @@ export async function fetchActivity(
       absentNonDurable = true;
       return { state: 'absent', nonDurable: true };
     }
-    const activity = readActivity(body);
+    const generatedAt = str((body as Partial<ActivityOut> | null)?.generated_at) || null;
+    const activity = readActivity(
+      body,
+      clockOffset(generatedAt, res.headers.get('date'), sentAt, Date.now()),
+    );
     if (!activity) {
       // A 200 that is not a snapshot (a proxy's page, an older shape): the route is not usable.
       absentUntil = now + ABSENT_RECHECK_MS;

@@ -232,7 +232,9 @@ later release is Jenkins re-pointing the Deployment by digest
   followed (`eventStreamBudget`), so the pool is sized for either. The stream is
   at-least-once and a notification: the SPA reads `GET /activity` on connect, after any gap and
   every 25 s while a tab is in front (6 s for a while after a send), which is where a turn running
-  in another tab or on another device shows.
+  in another tab or on another device shows. A snapshot one tab reads is shared with the others of
+  that account over the election's `BroadcastChannel`, and an unforced read within 5 s of one is
+  answered from it, so several windows cost the service about one read, not one each.
 - **An upstream that dies mid-stream** (a restarted pod, a reset connection) makes the BFF hang up on
   the browser at once, which is what lets the SPA reconnect and resume from its last cursor; it does
   not leave the stream open and silent.

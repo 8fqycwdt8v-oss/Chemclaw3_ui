@@ -31,7 +31,7 @@ import { mergeTranscript } from './transcript.ts';
 import { forgetLiveActivity, useKnownJobs } from './knownJobs.ts';
 import { runKey, seqNewer } from './runs.ts';
 import { forgetSidebarCollapsed } from './storageKeys.ts';
-import { usePrefsStore } from './prefsStore.ts';
+import { forgetNotifyDetails, usePrefsStore } from './prefsStore.ts';
 import { useToasts } from './toasts.ts';
 import { useExhibitPane } from './exhibitPane.ts';
 import { dropAllDrafts, dropDraftsForSession } from './exhibitDrafts.ts';
@@ -1300,7 +1300,7 @@ export function forgetLocalHistory(opts?: { stopped?: boolean }): void {
   // does their choice to see details in notifications (the next person's opt-in must not inherit it).
   forgetLiveActivity();
   useToasts.getState().clear();
-  usePrefsStore.getState().setNotifyDetails(false);
+  forgetNotifyDetails();
   useChatStore.persist.clearStorage();
 }
 
@@ -1336,6 +1336,7 @@ export function hydrateChatForAccount(oid: string | null | undefined): void {
   hydratedName = name;
   void useChatStore.persist.rehydrate();
   useToasts.getState().hydrate(oid);
+  usePrefsStore.getState().loadNotifyDetails(oid);
 }
 
 export const useChatStore = create<ChatState>()(

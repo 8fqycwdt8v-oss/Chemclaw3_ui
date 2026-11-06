@@ -11,7 +11,7 @@
 
 import { openPath } from '../lib/navigateRef.ts';
 import { announceStatus } from './announce.ts';
-import { useChatStore, type JobFeedItem } from './chatStore.ts';
+import { resetWithHistory, useChatStore, type JobFeedItem } from './chatStore.ts';
 import { endingOf } from './conversationStatus.ts';
 import { usePrefsStore } from './prefsStore.ts';
 import { useProjects } from './projects.ts';
@@ -256,6 +256,23 @@ function shownElsewhere(event: NotifyEvent): boolean {
   );
 }
 
+/** Notifications posted and not yet closed, so a sign-out can take them down. Bounded. */
+const posted = new Map<string, Notification>();
+const MAX_POSTED = 20;
+
+/** Close every notification this tab posted: their text belongs to the account that is leaving. */
+export function closeAllNotifications(): void {
+  for (const notification of posted.values()) {
+    try {
+      notification.close();
+    } catch {
+      // Already gone.
+    }
+  }
+  posted.clear();
+}
+resetWithHistory(closeAllNotifications);
+
 /** Show the event where the person can see it, or nowhere if they already are looking at it. */
 export function deliver(event: NotifyEvent): void {
   if (typeof event.tag !== 'string' || typeof event.title !== 'string') return;
@@ -292,10 +309,17 @@ export function deliver(event: NotifyEvent): void {
       body: details ? body : genericBodyOf(event),
       tag: event.tag,
     });
+    posted.delete(event.tag);
+    posted.set(event.tag, notification);
+    if (posted.size > MAX_POSTED) {
+      const oldest = posted.keys().next().value;
+      if (oldest !== undefined) posted.delete(oldest);
+    }
     notification.onclick = () => {
       window.focus();
       if (event.conversationId) openPath(`/c/${event.conversationId}`);
       notification.close();
+      posted.delete(event.tag);
     };
   } catch {
     // Some engines refuse to construct one outside a service worker; the title count remains.

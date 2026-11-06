@@ -157,7 +157,7 @@ describe('one taxonomy', () => {
         .sort(),
     ).toEqual([...needs].sort());
     // The tab title counts those and the new result; the icon says which kind.
-    expect(attentionKey(s, false)).toBe('4.failed');
+    expect(attentionKey(s, false)).toBe('3.1.failed');
     // And each conversation's own state is in the lane the others used.
     for (const id of needs) {
       const c = s.conversations[id] as Conversation;

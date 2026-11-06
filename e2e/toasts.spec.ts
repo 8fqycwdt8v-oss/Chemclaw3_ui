@@ -122,7 +122,7 @@ test('the bell counts what is new, clears when the list is opened, and the list 
   await expect(page.getByRole('region', { name: 'Notifications' })).toContainText('Answer ready', {
     timeout: 15_000,
   });
-  const bell = page.getByRole('button', { name: 'Notifications, 1 new' });
+  const bell = page.getByRole('button', { name: 'Notifications, 1 unread' });
   await expect(bell).toBeVisible();
 
   await bell.click();

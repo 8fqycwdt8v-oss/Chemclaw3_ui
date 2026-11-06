@@ -368,6 +368,10 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
  * title and icon dot, and which events notify (`needs_you`, `answer_failed` and `job_failed` are
  * `needs`; `answer` and `job_completed` are `new`). The board adds one measure of its own, "finished
  * today": results from today that were already looked at, so it is never the same words as "new".
+ *
+ * Two counts are not lanes and never say "new" for something else: the bell counts unread notices
+ * (what the app told the person, in its own list), and the tab title reads `(N need you · M new)`
+ * from the `needs` and `new` lanes, with the real numbers.
  */
 export type Lane = 'needs' | 'running' | 'new';
 
@@ -558,25 +562,36 @@ export type IconBadge = 'failed' | 'needs' | 'new';
 export function attentionSummary(
   s: ChatState,
   viewing: boolean,
-): { count: number; badge: IconBadge | null } {
-  let count = 0;
+): { count: number; needs: number; fresh: number; badge: IconBadge | null } {
+  let needs = 0;
+  let fresh = 0;
   let failed = false;
-  let needs = false;
+  let asked = false;
   for (const id of s.order) {
     const state = statusOf(s, id, viewing)?.state;
     if (!state || !needsAttention(state)) continue;
-    count += 1;
+    if (laneOf(state) === 'needs') needs += 1;
+    else fresh += 1;
     if (state === 'failed') failed = true;
-    else if (state === 'needs_you' || state === 'interrupted') needs = true;
+    else if (state === 'needs_you' || state === 'interrupted') asked = true;
   }
   for (const item of s.jobFeed) {
-    if (item.conversationId === null && !item.seen && !item.dismissed) count += 1;
+    if (item.conversationId === null && !item.seen && !item.dismissed) fresh += 1;
   }
-  return { count, badge: count === 0 ? null : failed ? 'failed' : needs ? 'needs' : 'new' };
+  const count = needs + fresh;
+  return {
+    count,
+    needs,
+    fresh,
+    badge: count === 0 ? null : failed ? 'failed' : asked ? 'needs' : 'new',
+  };
 }
 
-/** `attentionSummary` as a string a selector can compare: `3.failed`, or `0.` for nothing. */
+/**
+ * `attentionSummary` as a string a selector can compare: `needs.new.badge`, e.g. `2.5.failed`, or
+ * `0.0.` for nothing. The tab title reads both counts from it.
+ */
 export function attentionKey(s: ChatState, viewing: boolean): string {
-  const { count, badge } = attentionSummary(s, viewing);
-  return `${count}.${badge ?? ''}`;
+  const { needs, fresh, badge } = attentionSummary(s, viewing);
+  return `${needs}.${fresh}.${badge ?? ''}`;
 }

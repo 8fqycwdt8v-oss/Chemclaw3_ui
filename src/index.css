@@ -306,6 +306,13 @@
     height: 100dvh;
   }
 
+  /* The app is a viewport-high shell whose panes scroll on their own; nothing may scroll the
+     page itself, or the bar, strip and sidebar leave and the shift outlives the route. Clip,
+     unlike hidden, also refuses a scroll that script (focus, scrollIntoView) asks for. */
+  #root {
+    overflow: clip;
+  }
+
   body {
     background: var(--color-background);
     color: var(--color-foreground);

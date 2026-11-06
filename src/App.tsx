@@ -444,7 +444,7 @@ export function AppShell({
         </Suspense>
       )}
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar
           onRetry={onRetry}
           onOpenSwitcher={() => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 }))}
@@ -452,7 +452,7 @@ export function AppShell({
         />
         {/* The rail is a sibling of <main>, not inside it, and takes the same `conversationId` as the transcript. */}
         <div className="flex min-h-0 flex-1">
-          <main className="flex min-w-0 flex-1 flex-col">
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             {children ??
               (conversationId && (
                 <>

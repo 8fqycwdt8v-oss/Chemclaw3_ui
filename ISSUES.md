@@ -25,6 +25,9 @@ Several conversations answer at once; the status layer (`conversationStatus`, `j
 per-user `GET /events` stream. A service that predates them (404) leaves the UI on its local view and
 the per-conversation streams. What is not built:
 
+- **A listing's `jobs_running` as a quick seed.** A session listing says how many runs are open in
+  each conversation, which would show "calculating" before the first snapshot; only `turn_running`
+  is read from it.
 - **A server-backed conversation index.** The sidebar lists what `GET /sessions` pages, what each
   active project's own first page adds (`GET /sessions?project=`, read once per project for the
   twelve first), and what this browser holds; a project's conversations beyond that first page are
@@ -36,14 +39,24 @@ the per-conversation streams. What is not built:
 - A tab that does not lead the streams learns of a run started elsewhere from its own snapshot read
   (25 s while in front), not from the leader's stream: the leader relays endings, questions and
   artefacts, not starts.
-- The service's refusal of a `GET /events` past the per-user stream cap carries `Retry-After: 1`, which
-  the stream reads as the request limiter (it backs off and is counted as a failed connect), so a
-  tab is never told by it that it is over its share; the per-conversation fallback still is.
 - A hidden leader tab shows the OS notification for a run's ending while another visible tab shows
   the toast: tabs do not tell each other which one is in front.
 - The contract is pinned to a commit on core's `feat/multi-project-activity` branch
   (`contracts/core.lock`). Re-pin to core's `main` when that branch is merged: a squash merge makes
   the pinned commit unreachable and `contract:check` fails under `CHEMCLAW3_REQUIRED=1` until then.
+
+### Readings the pinned contract does not carry yet
+
+Declared in this repository until core's document has them; re-pin removes each:
+
+- `outcome` (`failed` | `cancelled` | `unknown`, default `failed`) on a `job_failed` frame from
+  `GET /events` (`shared/events.ts`, `JOB_OUTCOMES`), and `exhibit_id`, `note_id`, `note_ref` on that
+  stream's `job_completed.summary`. Until the summary carries them a completion that names no
+  artefact is read once from `GET /jobs/{id}?session_id=` (`src/state/reportLink.ts`), and a run
+  counts as a report when its kind (from the launch row or the snapshot) contains "report".
+- `durable: false` on `GET /activity`, read as "the service keeps no durable record".
+- The `X-Chemclaw-Stream-Cap: 1` header on the stream-cap 429, which a missing `Retry-After`
+  also means.
 
 ### Issue 28: ESLint 10 waits on eslint-plugin-jsx-a11y
 

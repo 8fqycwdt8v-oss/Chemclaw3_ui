@@ -45,14 +45,16 @@ export const buttonVariants = cva(
         ghost: 'text-ink-muted hover:bg-surface-sunken hover:text-ink',
         link: 'text-ink-muted underline underline-offset-2 hover:text-ink',
       },
+      // Under 44 px is enough for a pointer (WCAG 2.5.8) and short of a finger, so on a coarse
+      // pointer the hit area grows to 44 px without moving anything.
       size: {
-        xs: 'h-6 gap-1 rounded-sm px-2 text-xs',
-        sm: 'h-8 px-3 text-sm',
-        default: 'h-9 px-4 text-sm',
-        lg: 'h-10 px-5 text-base',
-        'icon-xs': 'size-6 rounded-sm p-0 [&_svg:not([class*=size-])]:size-3.5',
-        'icon-sm': 'size-8 p-0',
-        icon: 'size-9 p-0',
+        xs: 'h-6 gap-1 rounded-sm px-2 text-xs tap-target-coarse',
+        sm: 'h-8 px-3 text-sm tap-target-coarse',
+        default: 'h-9 px-4 text-sm tap-target-coarse',
+        lg: 'h-10 px-5 text-base tap-target-coarse',
+        'icon-xs': 'size-6 rounded-sm p-0 tap-target-coarse [&_svg:not([class*=size-])]:size-3.5',
+        'icon-sm': 'size-8 p-0 tap-target-coarse',
+        icon: 'size-9 p-0 tap-target-coarse',
       },
     },
     defaultVariants: { variant: 'default', size: 'default' },

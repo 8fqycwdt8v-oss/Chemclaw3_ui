@@ -675,6 +675,7 @@ export function MessageList({ conversationId }: { conversationId: string }): Rea
         )}
 
         {total === 0 &&
+          heldText === undefined &&
           // A new conversation and a filter that matches nothing get different empty states.
           (selectedEntity ? (
             <EmptyState icon={<FlaskConical className="size-5" />} title="Nothing about that yet">

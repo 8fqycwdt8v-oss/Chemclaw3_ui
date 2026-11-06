@@ -142,6 +142,7 @@ const toolQueuedEvent = refine('tool_queued', G.toolQueuedEvent, {
 const jobCompletedEvent = refine('job_completed', G.jobCompletedEvent, { summary: jobSummary() });
 const jobFailedEvent = G.jobFailedEvent;
 const awaitingAnswerEvent = G.awaitingAnswerEvent;
+const streamReadyEvent = G.streamReadyEvent;
 const capabilityDegradedEvent = G.capabilityDegradedEvent;
 const noteRecordedEvent = G.noteRecordedEvent;
 const approvalRequestEvent = refine('approval_request', G.approvalRequestEvent, {
@@ -172,14 +173,7 @@ const exhibitDraftEvent = refine('exhibit_draft', G.exhibitDraftEvent, {
   kind: text(),
   op: oneOf(['create', 'revise'] as const, 'revise'),
 });
-// `scope` (which budget a `budget_exhausted` spent) is not in the pinned contract yet. It is read
-// when the service sends it and ignored when it is absent or unknown, so an older service is
-// unchanged; it moves into `shared/generated` when the contract is bumped.
-const errorEvent = v.object({
-  ...G.errorEvent.entries,
-  message: text('The turn failed.'),
-  scope: v.fallback(v.optional(v.picklist(['session', 'account'] as const)), undefined),
-});
+const errorEvent = refine('error', G.errorEvent, { message: text('The turn failed.') });
 
 /* ── the types ───────────────────────────────────────────────────────────── */
 
@@ -188,11 +182,20 @@ export type TurnStartedEvent = v.InferOutput<typeof turnStartedEvent>;
 export type PlanEvent = v.InferOutput<typeof planEvent>;
 export type ToolCallEvent = Loosen<v.InferOutput<typeof toolCallEvent>, 'agent'>;
 export type TokenEvent = Loosen<v.InferOutput<typeof tokenEvent>, 'agent'>;
-export type JobStartedEvent = Loosen<v.InferOutput<typeof jobStartedEvent>, 'plan_step'>;
+/**
+ * `session_id` is `''` from a service that predates it; every consumer treats `''` as absent
+ * (`sessionIdOf`).
+ */
+export type JobStartedEvent = Loosen<
+  v.InferOutput<typeof jobStartedEvent>,
+  'plan_step' | 'session_id'
+>;
 export type ToolQueuedEvent = Loosen<v.InferOutput<typeof toolQueuedEvent>, 'waiting'>;
-export type JobCompletedEvent = v.InferOutput<typeof jobCompletedEvent>;
-export type JobFailedEvent = v.InferOutput<typeof jobFailedEvent>;
-export type AwaitingAnswerEvent = v.InferOutput<typeof awaitingAnswerEvent>;
+export type JobCompletedEvent = Loosen<v.InferOutput<typeof jobCompletedEvent>, 'session_id'>;
+export type JobFailedEvent = Loosen<v.InferOutput<typeof jobFailedEvent>, 'session_id'>;
+export type AwaitingAnswerEvent = Loosen<v.InferOutput<typeof awaitingAnswerEvent>, 'session_id'>;
+/** The first frame of the user stream (`GET /events`): where this connection reads from. */
+export type StreamReadyEvent = v.InferOutput<typeof streamReadyEvent>;
 export type CapabilityDegradedEvent = v.InferOutput<typeof capabilityDegradedEvent>;
 export type NoteRecordedEvent = v.InferOutput<typeof noteRecordedEvent>;
 export type ApprovalRequestEvent = v.InferOutput<typeof approvalRequestEvent>;
@@ -208,9 +211,10 @@ export type ToolResultEvent = Loosen<
 >;
 export type EvidenceSourceEvent = Loosen<v.InferOutput<typeof evidenceSourceEvent>, 'failed'>;
 export type HandoffEvent = v.InferOutput<typeof handoffEvent>;
-export type ExhibitEvent = Loosen<v.InferOutput<typeof exhibitEvent>, 'call_id'>;
+export type ExhibitEvent = Loosen<v.InferOutput<typeof exhibitEvent>, 'call_id' | 'session_id'>;
 export type ExhibitDraftEvent = v.InferOutput<typeof exhibitDraftEvent>;
-export type ErrorEvent = v.InferOutput<typeof errorEvent>;
+/** `scope` is `null` or absent for every code but `budget_exhausted` (and from an older service). */
+export type ErrorEvent = Loosen<v.InferOutput<typeof errorEvent>, 'scope'>;
 
 /**
  * The two terminal states of a durable job, on the turn stream or `GET /sessions/{id}/events`.
@@ -239,6 +243,7 @@ export type ChemclawEvent =
   | JobCompletedEvent
   | JobFailedEvent
   | AwaitingAnswerEvent
+  | StreamReadyEvent
   | CapabilityDegradedEvent
   | ToolFailedEvent
   | ToolResultEvent
@@ -253,6 +258,11 @@ export type ChemclawEvent =
   | ErrorEvent;
 
 export type ChemclawEventType = ChemclawEvent['type'];
+
+/** The conversation a frame names, or `null` when the service did not say (`''` or absent). */
+export function sessionIdOf(event: { session_id?: string }): string | null {
+  return event.session_id ? event.session_id : null;
+}
 
 /**
  * Every member, by discriminator. Typed over `TurnEventKind`, so a kind the contract gains fails the
@@ -269,6 +279,7 @@ const EVENT_MEMBERS = {
   job_completed: jobCompletedEvent,
   job_failed: jobFailedEvent,
   awaiting_answer: awaitingAnswerEvent,
+  stream_ready: streamReadyEvent,
   capability_degraded: capabilityDegradedEvent,
   note_recorded: noteRecordedEvent,
   approval_request: approvalRequestEvent,

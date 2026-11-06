@@ -86,10 +86,17 @@ describe('the plan_step field on the wire', () => {
       job_id: 'j1',
       kind: 'calc',
       plan_step: 'run the conformer search',
+      session_id: '',
     });
     // An older service sends no plan_step; the normaliser fills the field in rather than leaving
     // a hole the trace mapping would have to branch on.
     const bare = normalizeEvent({ type: 'job_started', job_id: 'j1', kind: 'calc' });
-    expect(bare).toEqual({ type: 'job_started', job_id: 'j1', kind: 'calc', plan_step: '' });
+    expect(bare).toEqual({
+      type: 'job_started',
+      job_id: 'j1',
+      kind: 'calc',
+      plan_step: '',
+      session_id: '',
+    });
   });
 });

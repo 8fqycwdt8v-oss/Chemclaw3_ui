@@ -27,6 +27,7 @@ import {
 import { ApiError } from '../api/errors.ts';
 import { relativeTime } from '../lib/format.ts';
 import { checkInKey, useChatStore } from '../state/chatStore.ts';
+import { useKnownJobs } from '../state/knownJobs.ts';
 import { BehaviourProposals } from './BehaviourProposals.tsx';
 import { adoptShared } from './Sidebar.tsx';
 import { CitationChip } from './CitationChip.tsx';
@@ -356,6 +357,7 @@ function PendingInbox(): React.JSX.Element {
   useEffect(() => {
     if (!view) return;
     useChatStore.getState().syncAwaiting(waiting.map((r) => r.request_id));
+    useKnownJobs.getState().setAwaitingRequests(waiting);
   }, [view, waiting]);
 
   const submit = (request: PendingRequest) => async (): Promise<void> => {

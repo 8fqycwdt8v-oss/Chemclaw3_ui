@@ -1,34 +1,49 @@
 /**
- * Projects (a person's own folders for conversations), read and written defensively.
+ * Projects (a person's own folders for conversations), read and written against the contract's
+ * `ProjectOut` / `ProjectIn` / `ProjectPatchIn` / `SessionPatchIn`.
  *
- * The service may not have `/projects` or `PATCH /sessions/{id}` yet. That is not an error: the
- * first read answers `absent`, the answer is remembered, and the projects UI stays hidden, because
- * folders kept only in this browser would be a lie when they are meant to follow the person to
- * another device. The shapes below are declared here, not generated, because the routes are not in
- * the pinned contract; they hold only what the UI reads and move to `shared/wire.ts` when the
- * contract is bumped. Like `activity.ts`, its routes are listed in `PROVISIONAL_ROUTES`
- * (`tests/clientRequests.ts`).
+ * A service without `/projects` (404, 405, 501 on the listing) is not an error: the first read
+ * answers `absent`, the answer is remembered, and the projects UI stays hidden, because folders
+ * kept only in this browser would be a lie when they are meant to follow the person to another
+ * device. A 404 on a write or on `GET /sessions?project=` is not that: it names a project that is
+ * not this person's, and never marks the route absent.
  */
 
 import { config } from '../env.ts';
 import { CSRF_HEADER, CSRF_VALUE } from '../../shared/auth.ts';
+import type { ProjectOut, SessionPatchIn } from '../../shared/wire.ts';
 import { ABSENT_STATUSES } from './activity.ts';
 import { tokenFrom, type TokenGetter } from './client.ts';
 
 export interface Project {
   id: string;
   name: string;
-  /** A name from `PROJECT_COLORS`; anything the service sends that is not one reads as the first. */
+  /** The palette token this project shows: its own when it is one of `PROJECT_COLORS`. */
   color: ProjectColor;
   archived: boolean;
+  /** Where the service orders it; the list arrives in this order. Absent on a project made here. */
+  position?: number;
+  /** Conversations filed in it, as the service counts them. Absent on a project made here. */
+  sessionCount?: number;
 }
 
 /** The six colours a project may carry; each is a token pair in `index.css`. */
 export const PROJECT_COLORS = ['sky', 'teal', 'amber', 'rose', 'violet', 'slate'] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 
-export const asProjectColor = (value: unknown): ProjectColor =>
-  PROJECT_COLORS.find((name) => name === value) ?? PROJECT_COLORS[0];
+/**
+ * The token a stored colour shows as. The service keeps any `#rrggbb` or lower-case token of up to
+ * 32 characters, so another client's colour is mapped onto the palette by a stable hash rather than
+ * all reading as the first.
+ */
+export const asProjectColor = (value: unknown): ProjectColor => {
+  const known = PROJECT_COLORS.find((name) => name === value);
+  if (known) return known;
+  if (typeof value !== 'string' || value === '') return PROJECT_COLORS[0];
+  let hash = 0;
+  for (const ch of value) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return PROJECT_COLORS[hash % PROJECT_COLORS.length] ?? PROJECT_COLORS[0];
+};
 
 /** `absent`: no such route (404, 405, 501). `failed`: the route exists and errored. */
 export type ProjectsResult =
@@ -37,32 +52,29 @@ export type ProjectsResult =
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 /**
- * Read a listing: a bare array or `{projects: [...]}`, an id under `id` or `project_id`, archived
- * as a flag or as a timestamp. `null` when the body is neither, so a proxy's HTML page is not "no
- * projects".
+ * Read a listing (a JSON array of `ProjectOut`). `null` when the body is not one, so a proxy's HTML
+ * page, or a listing of something else, is not "no projects".
  */
 export function readProjects(raw: unknown): Project[] | null {
-  const rows: unknown =
-    Array.isArray(raw) || typeof raw !== 'object' || raw === null
-      ? raw
-      : (raw as Record<string, unknown>).projects;
-  if (!Array.isArray(rows)) return null;
+  if (!Array.isArray(raw)) return null;
   const projects: Project[] = [];
-  for (const row of rows as unknown[]) {
+  for (const row of raw as unknown[]) {
     if (typeof row !== 'object' || row === null) continue;
-    const r = row as Record<string, unknown>;
-    const id = str(r.id) || str(r.project_id);
+    const r = row as Partial<ProjectOut>;
+    const id = str(r.id);
     const name = str(r.name).trim();
     if (!id || !name) continue;
     projects.push({
       id,
       name,
       color: asProjectColor(r.color),
-      archived: r.archived === true || Boolean(str(r.archived_at)),
+      archived: typeof r.archived_at === 'string' && r.archived_at !== '',
+      position: typeof r.position === 'number' ? r.position : 0,
+      sessionCount: typeof r.session_count === 'number' ? r.session_count : 0,
     });
   }
   // Rows that are all unreadable are some other listing (or a newer shape), not "no projects".
-  return projects.length === 0 && rows.length > 0 ? null : projects;
+  return projects.length === 0 && raw.length > 0 ? null : projects;
 }
 
 /** How long a missing route is remembered, so a service without it is not asked on every mount. */
@@ -77,7 +89,7 @@ export function resetProjectsProbe(): void {
 
 export async function request(
   auth: TokenGetter,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<Response> {
@@ -102,7 +114,8 @@ export async function fetchProjects(
 ): Promise<ProjectsResult> {
   if (now < absentUntil) return { state: 'absent' };
   try {
-    const res = await request(auth, 'GET', '/projects');
+    // Archived ones too: the sidebar keeps them in a group of their own.
+    const res = await request(auth, 'GET', '/projects?include_archived=true');
     if (ABSENT_STATUSES.has(res.status)) {
       absentUntil = now + PROJECTS_RECHECK_MS;
       return { state: 'absent' };
@@ -124,13 +137,15 @@ export async function fetchProjects(
 export type WriteResult<T> = { ok: true; value: T } | { ok: false; status: number };
 
 /**
- * Change a session's own fields: its title (owner only) or this person's placement (`project_id`,
- * `null` to unfile), which is per person so a member can file a shared conversation.
+ * Change a session's own fields: its title (owner only: a member gets 403, a service without the
+ * durable store 501) or this person's placement (`project_id`, `null` to unfile), which is per
+ * person so a member can file a shared conversation. A 404 is an unknown conversation or a project
+ * that is not this person's.
  */
 export async function patchSession(
   auth: TokenGetter,
   sessionId: string,
-  patch: { title?: string; project_id?: string | null },
+  patch: SessionPatchIn,
 ): Promise<WriteResult<null>> {
   try {
     const res = await request(auth, 'PATCH', `/sessions/${encodeURIComponent(sessionId)}`, patch);

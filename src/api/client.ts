@@ -183,6 +183,7 @@ async function request<T>(path: string, auth: TokenGetter, init: RequestInit = {
       res.headers.get('retry-after'),
       failure.correlationId,
       failure.code,
+      res.headers.get('x-budget-scope'),
     );
   }
   if (res.status === 204) return undefined as T;
@@ -208,6 +209,7 @@ async function requestPage<T>(path: string, auth: TokenGetter): Promise<{ body: 
       res.headers.get('retry-after'),
       failure.correlationId,
       failure.code,
+      res.headers.get('x-budget-scope'),
     );
   }
   return { body: (await res.json()) as T, next: res.headers.get('x-next-cursor') ?? '' };
@@ -529,15 +531,28 @@ export const api = {
    * One page of sessions with the next cursor. Separate from `listSessions` (which folds 404 to
    * `[]`) so "no more pages" and "no such route" stay distinguishable.
    */
-  async pageSessions(getToken: TokenGetter, after?: string): Promise<SessionPage> {
-    const query = after ? `?after=${encodeURIComponent(after)}` : '';
+  async pageSessions(
+    getToken: TokenGetter,
+    after?: string,
+    /** Only the conversations this person filed in this project of theirs (shared ones included). */
+    project?: string,
+  ): Promise<SessionPage> {
+    const params = new URLSearchParams();
+    if (after) params.set('after', after);
+    if (project) params.set('project', project);
+    const query = params.size > 0 ? `?${params.toString()}` : '';
     try {
       // Through `requestPage` so the first authenticated call on boot can trigger sign-in.
       const page = await requestPage<SessionSummary[]>(`/sessions${query}`, getToken);
       return { sessions: page.body, next: page.next };
     } catch (err) {
+      // For the plain listing a 404 means the route is missing. For a project's it names a project
+      // that is not this person's (deleted elsewhere): also an empty page, but not a missing route.
       if (err instanceof ApiError && err.kind === 'session_not_found') {
-        logger.warn('api.list_route_missing', { route: '/sessions' });
+        logger.warn('api.list_route_missing', {
+          route: '/sessions',
+          ...(project ? { project } : {}),
+        });
         return { sessions: [], next: '' };
       }
       throw err;

@@ -11,7 +11,7 @@ import { turnActivity } from './turnActivity.ts';
 import { planDecisionLock } from './planDecision.ts';
 import { RECONCILE_WINDOW_MS } from './jobReconcile.ts';
 import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
-import { knownJobsOf, useKnownJobs } from './knownJobs.ts';
+import { knownJobsOf, remoteStateOf, useKnownJobs } from './knownJobs.ts';
 import type { ChatState, JobFeedItem } from './chatStore.ts';
 import type { AssistantMessage, ChatMessage, Conversation, HeldSend, LiveTurn } from './types.ts';
 
@@ -56,6 +56,12 @@ export interface StatusContext {
   viewing: boolean;
   /** Runs open for this conversation that the transcript does not show. */
   knownJobs?: readonly KnownJob[];
+  /**
+   * What the account's snapshot and user stream say of this conversation: a turn running in
+   * another tab or on another device (this browser holds no `turn` for it), and questions waiting
+   * on this person that no transcript shows.
+   */
+  remote?: { turnRunning: boolean; awaiting: number };
   /** Who is reading (the account id), to tell whose a plan decision is; unknown lets it through. */
   viewer?: string | null;
   now?: number;
@@ -188,6 +194,11 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
       last?.endedAt ?? null,
     );
   }
+  // A held-open question the service names for this conversation (an `awaiting_answer` frame or
+  // the review queue). It is the person's whichever tab asked it.
+  if ((ctx.remote?.awaiting ?? 0) > 0 && !ctx.turn) {
+    return result('needs_you', 'A calculation waits for your answer', null);
+  }
 
   const news = ctx.viewing ? [] : newFeed(conv, ctx.jobFeed);
   const turnFailed =
@@ -218,6 +229,11 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
       ? `${activity.label}${activity.detail ? ` · ${activity.detail}` : ''}`
       : 'Answering';
     return result('answering', line, ctx.turn.startedAt);
+  }
+
+  if (ctx.remote?.turnRunning) {
+    // Another tab or device holds the turn: this browser cannot stream it, only say it is there.
+    return result('answering', 'Answering in another window', null);
   }
 
   if (ctx.held) {
@@ -315,6 +331,7 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
     // Runs the activity snapshot reports for this conversation's session. A selector that reads
     // this must also subscribe to `useKnownJobs` (see `useConversationStatus`).
     knownJobs: knownJobsOf(useKnownJobs.getState().jobs, s.conversations[id]?.sessionId ?? null),
+    remote: remoteStateOf(useKnownJobs.getState(), s.conversations[id]?.sessionId ?? null),
   };
 }
 

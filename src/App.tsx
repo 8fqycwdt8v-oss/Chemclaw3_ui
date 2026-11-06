@@ -11,6 +11,9 @@ import { api } from './api/client.ts';
 import { logger } from './lib/logger.ts';
 import { useJobStreams } from './hooks/useJobStreams.ts';
 import { useJobNotifications } from './hooks/useJobNotifications.ts';
+import { pollActivity } from './state/activitySync.ts';
+import { useDocumentVisible } from './lib/visibility.ts';
+import { useKnownJobs } from './state/knownJobs.ts';
 import { useMarkViewed } from './hooks/useConversationStatus.ts';
 import { useVisualViewport } from './hooks/useVisualViewport.ts';
 import { appShortcuts } from './hooks/appShortcuts.ts';
@@ -312,12 +315,31 @@ function useAwaitingBadge(): void {
           .syncAwaiting(
             next.requests.filter((r) => r.state === 'waiting').map((r) => r.request_id),
           );
+        useKnownJobs
+          .getState()
+          .setAwaitingRequests(next.requests.filter((r) => r.state === 'waiting'));
       })
       .catch(() => {
         awaitingRead = false;
         logger.warn('pending.read_failed', {});
       });
   }, [auth, ready]);
+}
+
+/**
+ * Read the account's activity snapshot gently while this tab is in front, whichever tab holds the
+ * streams: a turn running in another tab or on another device is on no stream, and this is how the
+ * sidebar and the board come to show it. A hidden tab reads nothing; coming back reads at once.
+ */
+function useActivityPoll(): void {
+  const { auth, ready } = useAuth();
+  const visible = useDocumentVisible();
+  useEffect(() => {
+    if (!ready || !visible) return;
+    const controller = new AbortController();
+    void pollActivity(auth, controller.signal);
+    return () => controller.abort();
+  }, [auth, ready, visible]);
 }
 
 /**
@@ -335,6 +357,7 @@ export function useStandingWork(): void {
   // Watches several conversations, not just the one on screen: a job launched in one and completing
   // while the chemist reads another is the case the feature exists for.
   useJobStreams();
+  useActivityPoll();
   // Title badge, and a notification if they opted in. A completion that lands while the tab is
   // backgrounded is the case this whole path exists for.
   useJobNotifications();

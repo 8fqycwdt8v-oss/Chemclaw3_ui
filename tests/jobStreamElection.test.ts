@@ -61,6 +61,12 @@ import { installLockManager } from './stubs/webLocks.ts';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { useJobStreams } from '../src/hooks/useJobStreams.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
+import { markUserStreamAbsent, resetUserStreamProbe } from '../src/state/userStream.ts';
+
+// What follows describes the per-conversation streams, which a service without `GET /events` gets.
+// The user stream is in `tests/userStream.test.ts`.
+beforeEach(() => markUserStreamAbsent());
+afterEach(() => resetUserStreamProbe());
 
 /**
  * Long enough for a membership to have settled: the lock granted (a microtask), the first `hello`
@@ -731,6 +737,7 @@ describe('a leader that dies holding an ending it never relayed', () => {
       expect(card?.event).toEqual({
         type: 'job_completed',
         job_id: 'job-lost',
+        session_id: SID,
         summary: { converged: true },
       });
       expect(card?.sessionId).toBe(SID);
@@ -766,11 +773,13 @@ describe('a leader that dies holding an ending it never relayed', () => {
       expect(events['job-failed']).toEqual({
         type: 'job_failed',
         job_id: 'job-failed',
+        session_id: SID,
         reason: 'SCF did not converge',
       });
       expect(events['job-cancelled']).toEqual({
         type: 'job_failed',
         job_id: 'job-cancelled',
+        session_id: SID,
         reason: 'cancelled',
       });
     } finally {
@@ -1384,6 +1393,7 @@ describe('a job finishing on the leader’s stream', () => {
     const frame = {
       type: 'job_completed',
       job_id: 'job-broadcast',
+      session_id: SID,
       summary: {},
     };
     globalThis.fetch = (() => {

@@ -18,7 +18,7 @@ import { create } from 'zustand';
 import { PROJECT_COLORS, type Project, type ProjectColor } from '../api/projects.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { activeProjects, isKnownConversation, useProjects } from '../state/projects.ts';
-import { addProject, editProject, moveToProject } from '../state/projectEdits.ts';
+import { addProject, editProject, moveToProject, removeProject } from '../state/projectEdits.ts';
 import { useChatStore } from '../state/chatStore.ts';
 import { NO_PROJECT, SHARED, type SidebarGroup } from '../state/sidebarLayout.ts';
 import { ProjectDot, ProjectMonogram } from './chem/ProjectDot.tsx';
@@ -356,6 +356,45 @@ function GroupHeader({
 }
 
 /** "Move to project…": the keyboard and touch way to what dragging a row onto a group does. */
+/**
+ * Delete an archived project. Two presses, because a project cannot be got back; its conversations
+ * are not deleted, they are listed under "No project".
+ */
+function DeleteArchived({ project }: { project: Project }): React.JSX.Element {
+  const { auth } = useAuth();
+  const [sure, setSure] = useState(false);
+  const holder = useRef<HTMLSpanElement>(null);
+  // The button that was pressed is replaced, so focus moves with the question.
+  useEffect(() => {
+    if (sure) holder.current?.querySelector('button')?.focus();
+  }, [sure]);
+  return (
+    <span ref={holder}>
+      {sure ? (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="text-danger-ink"
+          aria-label={`Confirm: delete project ${project.name}; its conversations stay`}
+          onClick={() => void removeProject(auth, project.id)}
+          onBlur={() => setSure(false)}
+        >
+          Delete?
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-label={`Delete project ${project.name}`}
+          onClick={() => setSure(true)}
+        >
+          Delete
+        </Button>
+      )}
+    </span>
+  );
+}
+
 export function MoveMenu({ id }: { id: string }): React.JSX.Element {
   const { auth } = useAuth();
   const projects = useProjects((s) => s.projects);
@@ -525,6 +564,7 @@ export function ProjectGroups({
                   >
                     Restore
                   </Button>
+                  <DeleteArchived project={p} />
                 </li>
               ))}
             </ul>

@@ -585,6 +585,7 @@ function traceEntryFor(event: ChemclawEvent): TraceEntry | null {
     case 'error':
     case 'tool_result':
     case 'awaiting_answer':
+    case 'stream_ready':
     case 'exhibit_draft':
       return null;
     default: {

@@ -21,6 +21,7 @@ import { configureHeldSender, holdSend, returnUnsent } from './heldSends.ts';
 import { MAX_PARALLEL_TURNS, runningTurnCount } from './turns.ts';
 import { logger } from '../lib/logger.ts';
 import { backoff } from '../lib/backoff.ts';
+import { nudgeActivity } from './activitySync.ts';
 import { linePlace } from './turnActivity.ts';
 import { endedError, endingOfTurn } from './transcript.ts';
 import type { UnansweredEnding } from './transcript.ts';
@@ -538,6 +539,8 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
       },
       onAccepted() {
         turnAccepted = true;
+        // The account's other tabs read the snapshot sooner for a while: this turn is new to them.
+        nudgeActivity();
       },
       onCorrelationId(id) {
         // Kept for the trace panel, the logger context and the banner.

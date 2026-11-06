@@ -166,6 +166,8 @@ export async function streamTurn(opts: StreamTurnOptions): Promise<AnswerEvent> 
       failure.correlationId,
       // The turn route's 409 names which line refusal it is (`queue_full`, `already_waiting`).
       failure.code,
+      // A spent budget's 429 says whose it is, so one conversation is locked or the account.
+      res.headers.get('x-budget-scope'),
     );
   }
 

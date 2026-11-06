@@ -36,7 +36,7 @@ function serve(projects: unknown | null): void {
       patches.push({ url, body: JSON.parse(String(init.body)) });
       return json({});
     }
-    if (url.endsWith('/projects')) {
+    if (/\/projects(\?.*)?$/.test(url)) {
       return projects === null ? json({ detail: 'not found' }, 404) : json(projects);
     }
     return json([]);
@@ -217,11 +217,11 @@ describe('a service with projects', () => {
     const created: unknown[] = [];
     restore?.();
     restore = stubFetch((url, init) => {
-      if (init?.method === 'POST' && url.endsWith('/projects')) {
+      if (init?.method === 'POST' && /\/projects(\?.*)?$/.test(url)) {
         created.push(JSON.parse(String(init.body)));
         return json({ id: 'p3', name: 'Heck', color: 'violet' }, 201);
       }
-      if (url.endsWith('/projects')) return json(PROJECTS);
+      if (/\/projects(\?.*)?$/.test(url)) return json(PROJECTS);
       return json([]);
     }).restore;
     renderSidebar();

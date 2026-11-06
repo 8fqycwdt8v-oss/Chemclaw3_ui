@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PROJECTS_RECHECK_MS,
+  PROJECT_COLORS,
   asProjectColor,
   fetchProjects,
   projectIdOf,
@@ -44,19 +45,37 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('readProjects', () => {
-  it('reads a bare array or a wrapped one, an id under either name, archived either way', () => {
+  it('reads the service’s listing: id, name, colour, order, count, archived by timestamp', () => {
     const rows = [
-      { id: 'p1', name: 'Suzuki', color: 'teal' },
-      { project_id: 'p2', name: 'Buchwald', color: 'nope', archived_at: '2026-01-01T00:00:00Z' },
+      {
+        id: 'p1',
+        name: 'Suzuki',
+        color: 'teal',
+        position: 2,
+        created_at: '2026-11-01T00:00:00Z',
+        archived_at: null,
+        session_count: 4,
+      },
+      {
+        id: 'p2',
+        name: 'Buchwald',
+        color: 'violet',
+        position: 5,
+        created_at: '2026-11-01T00:00:00Z',
+        archived_at: '2026-11-02T00:00:00Z',
+        session_count: 0,
+      },
       { id: 'p3', name: '  ' },
       { name: 'no id' },
     ];
-    const expected = [
-      { id: 'p1', name: 'Suzuki', color: 'teal', archived: false },
-      { id: 'p2', name: 'Buchwald', color: 'sky', archived: true },
-    ];
-    expect(readProjects(rows)).toEqual(expected);
-    expect(readProjects({ projects: rows })).toEqual(expected);
+    expect(readProjects(rows)).toEqual([
+      { id: 'p1', name: 'Suzuki', color: 'teal', archived: false, position: 2, sessionCount: 4 },
+      { id: 'p2', name: 'Buchwald', color: 'violet', archived: true, position: 5, sessionCount: 0 },
+    ]);
+  });
+
+  it('does not read a wrapped listing: the service sends a bare array', () => {
+    expect(readProjects({ projects: [{ id: 'p1', name: 'x' }] })).toBeNull();
   });
 
   it('is an empty list for an empty list, and null for anything that is not a listing', () => {
@@ -67,9 +86,14 @@ describe('readProjects', () => {
     expect(readProjects([{ session_id: 's1', title: 'x' }])).toBeNull();
   });
 
-  it('falls back to the first colour for one it does not know', () => {
+  it('shows another client’s colour as a palette colour, the same one every time', () => {
     expect(asProjectColor('violet')).toBe('violet');
-    expect(asProjectColor('chartreuse')).toBe('sky');
+    // The service keeps any `#rrggbb` or lower-case token: those map by a stable hash.
+    expect(asProjectColor('#12ab34')).toBe(asProjectColor('#12ab34'));
+    expect(PROJECT_COLORS).toContain(asProjectColor('#12ab34'));
+    expect(PROJECT_COLORS).toContain(asProjectColor('chartreuse'));
+    expect(asProjectColor('')).toBe('sky');
+    expect(asProjectColor(undefined)).toBe('sky');
   });
 });
 

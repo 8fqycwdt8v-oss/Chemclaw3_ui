@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { AttentionStrip } from '../src/components/AttentionStrip.tsx';
 import { newConversation, useChatStore } from '../src/state/chatStore.ts';
@@ -225,6 +225,22 @@ describe('the strip', () => {
     const next = within(menu).getByRole('menuitem', { name: /^Go to next/ });
     expect(next.textContent).toMatch(/oldest · /);
     void ids;
+  });
+
+  it('puts focus in the composer, not back on the menu button, after an item opens a conversation', async () => {
+    seed();
+    render(
+      <MemoryRouter>
+        <AttentionStrip />
+        <textarea id="composer-input" aria-label="composer" />
+      </MemoryRouter>,
+    );
+    fireEvent.keyDown(screen.getByRole('button', { name: '3 need you' }), { key: 'Enter' });
+    const menu = await screen.findByRole('menu');
+    fireEvent.keyDown(within(menu).getByRole('menuitem', { name: /^Go to next/ }), {
+      key: 'Enter',
+    });
+    await waitFor(() => expect(document.activeElement?.id).toBe('composer-input'));
   });
 
   it('shows the result’s headline under a new result, as plain text', async () => {

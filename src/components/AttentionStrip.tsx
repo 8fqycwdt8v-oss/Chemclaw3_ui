@@ -8,6 +8,7 @@
  * an empty lane reads "–", not a zero nobody has checked.
  */
 
+import { focusComposerAfterChoice } from '../state/menuFocus.ts';
 import { lazy, Suspense } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
 import { laneCountsKey, type Lane } from '../state/conversationStatus.ts';
@@ -143,7 +144,11 @@ function Capsule({
         </TooltipTrigger>
         <TooltipContent>{`${label} — ${words.hint}`}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
+      <DropdownMenuContent
+        align="start"
+        className="max-h-80 overflow-y-auto"
+        onCloseAutoFocus={focusComposerAfterChoice}
+      >
         <Suspense fallback={<p className="px-2 py-1.5 text-xs text-ink-muted">Reading…</p>}>
           <AttentionList lane={lane} revision={revision} />
         </Suspense>

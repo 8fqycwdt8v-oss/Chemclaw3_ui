@@ -87,6 +87,14 @@ describe('the event contract admits every member of its own union', () => {
     });
   });
 
+  it('reads an ending with no outcome, or one this build does not know, as an ordinary failure', () => {
+    const ending = (outcome?: unknown) =>
+      normalizeEvent({ type: 'job_failed', job_id: 'j1', ...(outcome ? { outcome } : {}) });
+    expect(ending()).toMatchObject({ outcome: 'failed' });
+    expect(ending('paused')).toMatchObject({ outcome: 'failed' });
+    expect(ending('cancelled')).toMatchObject({ outcome: 'cancelled' });
+  });
+
   it('does not invent a chunk count from a frame that carries none', () => {
     const parsed = normalizeEvent({ type: 'evidence_source', source: 'lexical' });
     expect(parsed).toEqual({
@@ -155,6 +163,7 @@ const full: Array<[string, Record<string, unknown>]> = [
     {
       job_id: 'j1',
       reason: 'the solver diverged',
+      outcome: 'cancelled',
       session_id: '0123456789abcdef0123456789abcdef',
     },
   ],

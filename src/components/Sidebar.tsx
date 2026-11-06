@@ -1011,7 +1011,7 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
 
   return (
     <>
-      <div className="p-3 [@media(max-height:360px)]:p-1.5">
+      <div className="p-3 pad-short">
         <Button
           variant="outline"
           className="w-full justify-start"
@@ -1026,7 +1026,7 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
         </Button>
       </div>
 
-      <div className="px-3 pb-2 [@media(max-height:360px)]:pb-1">
+      <div className="px-3 pb-2">
         <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 focus-within:border-brand focus-within:ring-2 focus-within:ring-ring/25">
           <Search aria-hidden className="size-3.5 shrink-0 text-ink-subtle" />
           <input
@@ -1160,7 +1160,7 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
       </div>
 
       {/* In a short window the footer scrolls inside a share of it, so the list keeps its rows. */}
-      <div className="space-y-2 border-t border-border-subtle p-3 [@media(max-height:600px)]:max-h-[35dvh] [@media(max-height:600px)]:overflow-y-auto [@media(max-height:360px)]:max-h-[20dvh]!">
+      <div className="space-y-2 border-t border-border-subtle p-3 footer-short">
         {/* Non-conversation screens: the one that changes (Activity) stays in reach; the rest sit
             behind "More", which still carries the review count. */}
         <nav aria-label="Other views" className="flex flex-col gap-1">

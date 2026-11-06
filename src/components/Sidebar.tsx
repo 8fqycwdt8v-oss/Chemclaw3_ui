@@ -527,7 +527,13 @@ export function ConversationRow({
                   <TooltipContent>Server session was replaced</TooltipContent>
                 </Tooltip>
               )}
-              <span className={cn('truncate text-sm', LOUD.has(status.state) && 'font-semibold')}>
+              <span
+                title={title}
+                className={cn(
+                  'line-clamp-2 min-w-0 text-sm break-words',
+                  LOUD.has(status.state) && 'font-semibold',
+                )}
+              >
                 {title}
               </span>
               {project && (

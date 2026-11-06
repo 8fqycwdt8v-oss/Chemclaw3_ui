@@ -132,10 +132,12 @@ export const setPlacement = (
 };
 
 /**
- * Whether a failed write says the service will never take it (a 4xx), as against not having heard
- * it (no answer, a 5xx), which is worth another try.
+ * Whether a failed write says the service will never take it: the answers that name the person,
+ * the conversation, the project or the content as wrong. Everything else (no answer, a 5xx, a
+ * 401 to be re-authenticated, a 408 or 429 to wait out) is worth another try.
  */
-export const isRefusal = (status: number): boolean => status >= 400 && status < 500;
+export const isRefusal = (status: number): boolean =>
+  status === 403 || status === 404 || status === 409 || status === 422;
 
 let flushing: Promise<number> | null = null;
 

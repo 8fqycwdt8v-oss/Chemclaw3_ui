@@ -82,6 +82,7 @@ describe('an app-level shortcut', () => {
     fireEvent.keyDown(composer, { key: 'k', ctrlKey: true });
     fireEvent.keyDown(composer, { key: 'k' });
     fireEvent.keyDown(composer, { key: 'k', ctrlKey: true, isComposing: true });
+    fireEvent.keyDown(composer, { key: 'k', ctrlKey: true, keyCode: 229 });
 
     expect(fired).toEqual(['switch']);
   });

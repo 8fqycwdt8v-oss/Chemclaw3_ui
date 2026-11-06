@@ -21,6 +21,7 @@ import {
 import { moveToProject } from '../state/projectEdits.ts';
 import { sidebarLayoutKey } from '../state/sidebarLayout.ts';
 import {
+  itemKey,
   parseQuery,
   projectItems,
   rankConversations,
@@ -133,7 +134,7 @@ export function QuickSwitcher({
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   const [mode, setMode] = useState<Mode>({ kind: 'root' });
-  const [active, setActive] = useState(0);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   // Whether closing should land in the composer of wherever the choice went.
   const toComposer = useRef(false);
   // What had focus when this opened (the shell mounts a fresh switcher per opening), so closing
@@ -164,7 +165,14 @@ export function QuickSwitcher({
     });
   }, [text, mode, stateKey, enabled, projects, viewing]);
 
-  const at = Math.min(active, Math.max(0, items.length - 1));
+  // The highlight is an option, not a row number: a re-rank under the cursor must not change what
+  // Enter opens. An option that has left the list falls back to the first.
+  const found = activeKey === null ? -1 : items.findIndex((i) => itemKey(i) === activeKey);
+  const at = Math.max(0, found);
+  const highlight = (index: number): void => {
+    const item = items[index];
+    setActiveKey(item ? itemKey(item) : null);
+  };
   const optionId = (i: number): string => `${base}-opt-${i}`;
 
   useEffect(() => {
@@ -222,7 +230,7 @@ export function QuickSwitcher({
         title: useChatStore.getState().conversations[conversationId]?.title ?? 'conversation',
       });
       setText('');
-      setActive(0);
+      setActiveKey(null);
     } else if (item.id.startsWith('stop:')) {
       stopTurn(item.id.slice('stop:'.length));
       announceStatus('Stopping the answer.');
@@ -231,12 +239,13 @@ export function QuickSwitcher({
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
-    if (e.nativeEvent.isComposing) return;
+    // An IME owns its keys (`keyCode === 229` where `isComposing` is not set).
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const last = items.length - 1;
-    if (e.key === 'ArrowDown') setActive(at >= last ? 0 : at + 1);
-    else if (e.key === 'ArrowUp') setActive(at <= 0 ? last : at - 1);
-    else if (e.key === 'Home') setActive(0);
-    else if (e.key === 'End') setActive(Math.max(0, last));
+    if (e.key === 'ArrowDown') highlight(at >= last ? 0 : at + 1);
+    else if (e.key === 'ArrowUp') highlight(at <= 0 ? last : at - 1);
+    else if (e.key === 'Home') highlight(0);
+    else if (e.key === 'End') highlight(Math.max(0, last));
     else if (e.key === 'Enter') run(items[at]);
     else if (e.key === 'Backspace' && text === '' && mode.kind === 'move')
       setMode({ kind: 'root' });
@@ -303,7 +312,7 @@ export function QuickSwitcher({
             }
             onChange={(e) => {
               setText(e.target.value);
-              setActive(0);
+              setActiveKey(null);
             }}
             onKeyDown={onKeyDown}
             className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-subtle"
@@ -332,7 +341,7 @@ export function QuickSwitcher({
               id={optionId(i)}
               role="option"
               aria-selected={i === at}
-              onMouseMove={() => i !== at && setActive(i)}
+              onMouseMove={() => i !== at && highlight(i)}
               onClick={() => run(item)}
               className={cn(
                 'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2',

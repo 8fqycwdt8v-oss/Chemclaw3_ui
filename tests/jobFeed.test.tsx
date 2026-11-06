@@ -208,6 +208,19 @@ describe('JobFeed', () => {
     expect(screen.getByRole('button', { name: '1 finished · Show' })).toBeTruthy();
   });
 
+  it('files a run the person cancelled folded and neutral, and lists it once the band is opened', () => {
+    push({ ...failure('stopped-1', ''), outcome: 'cancelled' });
+    renderFeed();
+    // Their own stop is not news: it does not open the band, and it is nowhere on screen until asked.
+    expect(useChatStore.getState().jobFeed[0]).toMatchObject({ seen: true });
+    expect(screen.queryByText('Calculation cancelled')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '1 finished · Show' }));
+    expect(screen.getByText('Calculation cancelled')).toBeTruthy();
+    expect(screen.getByText('stopped-1')).toBeTruthy();
+    expect(screen.queryByText('Calculation failed')).toBeNull();
+  });
+
   it('clears everything at once and brings it all back with one Undo', () => {
     push(completion('calc-1'));
     push(failure('calc-2'));

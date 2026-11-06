@@ -62,7 +62,11 @@ const asking: Conversation['messages'] = [
   },
 ];
 
-function seed(list: Conversation[]): void {
+function seed(rows: Conversation[]): void {
+  // The list is newest first by activity, and conversations made in the same millisecond tie:
+  // each later one is stamped older, so the rows are in the order given however fast this runs.
+  const base = Date.now();
+  const list = rows.map((c, i) => ({ ...c, updatedAt: base - i, lastActivityAt: base - i }));
   useChatStore.setState({
     conversations: Object.fromEntries(list.map((c) => [c.id, c])),
     order: list.map((c) => c.id),

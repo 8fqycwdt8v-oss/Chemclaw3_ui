@@ -93,6 +93,9 @@ test('a calculation that ends elsewhere is a card, not a second notice, and the 
   await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toContainText(
     'Started the run',
   );
+  // The text streams before the turn is over: leaving now would make the answer's own ending a
+  // toast from elsewhere, which is not what this case counts.
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden();
   await openConversation(page, isMobile, 'Beta');
   // One event, one surface: the card under the transcript says it, so no toast stacks on top.
   const card = page.getByRole('region', { name: 'Finished background jobs' });

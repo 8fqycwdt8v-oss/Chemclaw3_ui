@@ -121,14 +121,14 @@ export function TopBar({
   const setDraw = usePrefsStore((s) => s.setDrawStructures);
   const theme = useThemeStore((s) => s.choice);
   const setTheme = useThemeStore((s) => s.setChoice);
-  const activeId = useChatStore((s) => s.activeId);
+  const screenId = useChatStore((s) => s.screenId);
   // The conversation on screen's own banner first, then the account's. A background turn's failure
   // is another conversation's banner and never shows here.
-  const conversationBanner = useChatStore((s) => (s.activeId ? s.banners[s.activeId] : undefined));
+  const conversationBanner = useChatStore((s) => (s.screenId ? s.banners[s.screenId] : undefined));
   const accountBanner = useChatStore((s) => s.accountBanner);
   const banner = conversationBanner ?? accountBanner;
   /** Whose banner is shown: the target of its reset and dismiss. `null`: the account's. */
-  const bannerOwner = conversationBanner ? activeId : null;
+  const bannerOwner = conversationBanner ? screenId : null;
   const offline = useOffline();
 
   /**

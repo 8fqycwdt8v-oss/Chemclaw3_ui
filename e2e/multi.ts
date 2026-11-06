@@ -5,7 +5,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { expect, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { ScriptBody } from './fixture-multi.ts';
 
 /** `playwright.config.ts`'s `FIXTURE_PORT`. */
@@ -22,15 +22,27 @@ export async function script(request: APIRequestContext, body: ScriptBody): Prom
   if (!res.ok()) throw new Error(`fixture script refused: ${res.status()}`);
 }
 
-export async function switchBackend(
-  request: APIRequestContext,
-  stubs: Partial<Record<'activity' | 'userEvents' | 'projects' | 'rename', boolean>>,
+/**
+ * Give this page's service the routes a newer one has: every `/api` request the page makes carries
+ * `x-fixture-backend`, which the fixture reads (`e2e/fixture-multi.ts`). The BFF forwards the
+ * header, and no other spec's service changes, which a global switch cannot promise to parallel
+ * workers.
+ */
+export async function withBackend(
+  page: Page,
+  flags: readonly ('activity' | 'userEvents' | 'projects' | 'rename')[],
 ): Promise<void> {
-  await request.post(`${FIXTURE}/__fixture/backend`, { data: stubs });
+  await page.route(/\/api\//, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'x-fixture-backend': flags.join(',') },
+    }),
+  );
 }
 
 export interface FixtureState {
-  projects: { id: string; name: string; color: string; archived: boolean }[];
+  projects: { id: string; name: string; color: string; archived_at: string | null }[];
+  /** The `Last-Event-ID` each user-stream connection sent (`null` for a fresh one). */
+  userStreamResumes: (string | null)[];
   placements: Record<string, string | null>;
   titles: Record<string, string>;
   scripts: {
@@ -46,31 +58,6 @@ export interface FixtureState {
 
 export async function fixtureState(request: APIRequestContext): Promise<FixtureState> {
   return (await request.get(`${FIXTURE}/__fixture/state`)).json() as Promise<FixtureState>;
-}
-
-/**
- * Answer the routes the service may gain from the fixture's stubs. The BFF forwards only what its
- * whitelist names, so a browser run reaches `/projects` and `PATCH /sessions/{id}` through the page
- * instead; without this the UI sees the 404 a stack without them gives, which is the default.
- */
-export async function routeNewBackend(page: Page, request: APIRequestContext): Promise<void> {
-  const forward = async (route: Route): Promise<void> => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const res = await request.fetch(
-      `${FIXTURE}${url.pathname.replace(/^\/api/, '')}${url.search}`,
-      {
-        method: req.method(),
-        headers: { 'content-type': 'application/json' },
-        ...(req.postData() ? { data: req.postData() as string } : {}),
-      },
-    );
-    await route.fulfill({ response: res });
-  };
-  await page.route(/\/api\/(projects(\/[^/?]+)?|activity)(\?.*)?$/, forward);
-  await page.route(/\/api\/sessions\/[0-9a-f]{32}$/, (route) =>
-    route.request().method() === 'PATCH' ? forward(route) : route.fallback(),
-  );
 }
 
 /** Open the conversation list: it is a drawer below `lg`. */

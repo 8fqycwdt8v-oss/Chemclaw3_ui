@@ -4,8 +4,11 @@
  * and durable jobs, optionally in a `group` that shares a concurrency cap (the service's 429).
  * Scripted turns are detached as upstream: they outlive their client, can be followed again through
  * `GET /turn/stream`, and `POST /turn/stop` ends them (an `unload` stop waits for a reattach). A job
- * ends through the session `/events` stream and through `GET /jobs/{id}`, per its `via`. Stubs for
- * `/activity`, user `/events`, `/projects` and `PATCH /sessions/{id}` answer only once switched on.
+ * ends through the session `/events` stream and through `GET /jobs/{id}`, per its `via`. The routes
+ * a service of the previous contract lacks (`/activity`, the user `/events`, `/projects`, `PATCH
+ * /sessions/{id}`) answer only once switched on, and then in the shapes the pinned contract gives
+ * them: `stream_ready` first with a cursor on every frame's `id:`, `session_id` on job frames, jobs
+ * nested under their session in the snapshot, a project with `archived_at` and `session_count`.
  * Imports are type-only, as in the fixture: it runs under Node's type stripping.
  */
 
@@ -81,8 +84,34 @@ const launched = new Map<string, LaunchedJob>();
 const eventQueues = new Map<string, ChemclawEvent[]>();
 const eventStreams = new Map<string, Set<ServerResponse>>();
 
-const backend = { activity: false, userEvents: false, projects: false, rename: false };
-const projects: { id: string; name: string; color: string; archived: boolean }[] = [];
+type Flag = 'activity' | 'userEvents' | 'projects' | 'rename';
+/** Switched on for every request (`POST /__fixture/backend`); a spec that shares the fixture with others uses the header below. */
+const backend: Record<Flag, boolean> = {
+  activity: false,
+  userEvents: false,
+  projects: false,
+  rename: false,
+};
+
+/**
+ * Whether a route is switched on for this request: globally, or by the `x-fixture-backend` header
+ * a spec's page adds (`withBackend` in `e2e/multi.ts`). The header keeps one spec's service from
+ * being every parallel spec's.
+ */
+function on(req: IncomingMessage, flag: Flag): boolean {
+  if (backend[flag]) return true;
+  const header = req.headers['x-fixture-backend'];
+  return typeof header === 'string' && header.split(',').includes(flag);
+}
+interface FixtureProject {
+  id: string;
+  name: string;
+  color: string;
+  position: number;
+  created_at: string;
+  archived_at: string | null;
+}
+const projects: FixtureProject[] = [];
 const placements = new Map<string, string | null>();
 const titles = new Map<string, string>();
 
@@ -143,27 +172,34 @@ function openEventStream(req: IncomingMessage, res: ServerResponse, sessionId: s
 
 /* ── jobs ───────────────────────────────────────────────────────────────────── */
 
-function endEvent(job: ScriptedJob): ChemclawEvent {
+function endEvent(sessionId: string, job: ScriptedJob): ChemclawEvent {
   return job.outcome === 'failed'
-    ? { type: 'job_failed', job_id: job.jobId, reason: 'The calculation did not converge.' }
+    ? {
+        type: 'job_failed',
+        job_id: job.jobId,
+        session_id: sessionId,
+        reason: 'The calculation did not converge.',
+      }
     : {
         type: 'job_completed',
         job_id: job.jobId,
+        session_id: sessionId,
         summary: { converged: true, total_energy_hartree: -154.7593 },
       };
 }
 
 function launch(sessionId: string, job: ScriptedJob): void {
   launched.set(job.jobId, { sessionId, job, launchedAt: Date.now() });
-  userEvents.push({ id: `${job.jobId}:start`, sessionId, kind: 'job_started', jobId: job.jobId });
+  userEvents.push({
+    type: 'job_started',
+    job_id: job.jobId,
+    kind: job.kind ?? 'calc',
+    plan_step: '',
+    session_id: sessionId,
+  });
   setTimeout(() => {
-    userEvents.push({
-      id: `${job.jobId}:end`,
-      sessionId,
-      kind: job.outcome === 'failed' ? 'job_failed' : 'job_completed',
-      jobId: job.jobId,
-    });
-    if ((job.via ?? 'both') !== 'poll') pushSessionEvent(sessionId, endEvent(job));
+    userEvents.push(endEvent(sessionId, job));
+    if ((job.via ?? 'both') !== 'poll') pushSessionEvent(sessionId, endEvent(sessionId, job));
   }, job.runMs);
 }
 
@@ -202,54 +238,89 @@ function jobStatus(jobId: string): DurableJobStatus | null {
 
 /* ── the user event stream and activity stub (behind the switch) ────────────── */
 
-interface UserEvent {
-  id: string;
-  sessionId: string;
-  kind: 'job_started' | 'job_completed' | 'job_failed';
-  jobId: string;
-}
-const userEvents: UserEvent[] = [];
+/** The frames the user stream carries, in order; a frame's cursor is its index plus one. */
+const userEvents: ChemclawEvent[] = [];
 
+/** How many times a spec asked for the stream to be refused with the per-user cap's 429. */
+let userStreamRefusals = 0;
+/** The `Last-Event-ID` of each connection, for a spec that checks what a reconnect sent. */
+const userStreamResumes: (string | null)[] = [];
+/** The open user-stream connections, so a spec can cut them. */
+const userStreams = new Set<ServerResponse>();
+
+const cursorOf = (n: number): string => `${n}-0`;
+
+/** The snapshot, jobs nested under their session as `GET /activity` gives them. */
 function activitySnapshot(): unknown {
-  const sessions = [...scripts.values()].map((script) => ({
-    session_id: script.sessionId,
-    turn_running: Boolean(script.run && !script.run.finished),
-    jobs_running: [...launched.values()].filter(
-      (j) => j.sessionId === script.sessionId && Date.now() < j.launchedAt + j.job.runMs,
-    ).length,
-    project_id: placements.get(script.sessionId) ?? null,
-  }));
-  const jobs = [...launched.entries()].map(([jobId, j]) => ({
-    job_id: jobId,
-    session_id: j.sessionId,
-    kind: j.job.kind ?? 'calc',
-    started_at: new Date(j.launchedAt).toISOString(),
-    state:
-      Date.now() < j.launchedAt + j.job.runMs
-        ? 'running'
-        : j.job.outcome === 'failed'
-          ? 'failed'
-          : 'completed',
-  }));
-  return { as_of: new Date().toISOString(), sessions, jobs };
+  const now = Date.now();
+  const sessions = [...scripts.values()]
+    .map((script) => {
+      const mine = [...launched.entries()].filter(([, j]) => j.sessionId === script.sessionId);
+      const job = ([id, j]: [string, LaunchedJob]) => ({
+        job_id: id,
+        kind: j.job.kind ?? 'calc',
+        plan_step: '',
+        started_at: new Date(j.launchedAt).toISOString(),
+        ended_at:
+          now >= j.launchedAt + j.job.runMs
+            ? new Date(j.launchedAt + j.job.runMs).toISOString()
+            : null,
+        state:
+          now < j.launchedAt + j.job.runMs
+            ? 'running'
+            : j.job.outcome === 'failed'
+              ? 'failed'
+              : 'completed',
+      });
+      return {
+        session_id: script.sessionId,
+        owned: true,
+        title: titles.get(script.sessionId) ?? null,
+        updated_at: null,
+        turn_running: Boolean(script.run && !script.run.finished),
+        queued: [],
+        awaiting: 0,
+        jobs_running: mine.filter(([, j]) => now < j.launchedAt + j.job.runMs).map(job),
+        jobs_finished: mine.filter(([, j]) => now >= j.launchedAt + j.job.runMs).map(job),
+      };
+    })
+    .filter((s) => s.turn_running || s.jobs_running.length > 0 || s.jobs_finished.length > 0);
+  return {
+    since: new Date(now - 3_600_000).toISOString(),
+    generated_at: new Date(now).toISOString(),
+    sessions,
+  };
 }
 
-/** Non-destructive: every reader gets every event after its cursor. */
+const frameOf = (event: ChemclawEvent, cursor: string): string =>
+  `id: ${cursor}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+
+/**
+ * Non-destructive: every reader gets every frame after its cursor. A fresh connection starts at
+ * the tail and replays nothing; a cursor past the tail (or malformed) is moved to the tail, and
+ * `stream_ready` then names the position actually used, as the service does.
+ */
 function openUserStream(req: IncomingMessage, res: ServerResponse): void {
+  const header = req.headers['last-event-id'];
+  const sent = typeof header === 'string' && header ? header : null;
+  userStreamResumes.push(sent);
+  if (userStreamRefusals > 0) {
+    userStreamRefusals -= 1;
+    return json(
+      res,
+      429,
+      { detail: 'too many concurrent event streams; close one and retry' },
+      { 'retry-after': '1' },
+    );
+  }
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-  const after = Number(req.headers['last-event-id'] ?? -1);
-  let sent = Number.isFinite(after) ? after + 1 : 0;
+  const asked = sent ? /^(\d+)-0$/.exec(sent) : null;
+  let position = asked ? Math.min(Number(asked[1]), userEvents.length) : userEvents.length;
+  res.write(frameOf({ type: 'stream_ready', cursor: cursorOf(position) }, cursorOf(position)));
   const flush = (): void => {
-    for (; sent < userEvents.length; sent += 1) {
-      const e = userEvents[sent];
-      if (!e || res.writableEnded) continue;
-      res.write(
-        `id: ${sent}\nevent: ${e.kind}\ndata: ${JSON.stringify({
-          type: e.kind,
-          job_id: e.jobId,
-          session_id: e.sessionId,
-        })}\n\n`,
-      );
+    for (; position < userEvents.length; position += 1) {
+      const event = userEvents[position];
+      if (event && !res.writableEnded) res.write(frameOf(event, cursorOf(position + 1)));
     }
   };
   flush();
@@ -257,7 +328,11 @@ function openUserStream(req: IncomingMessage, res: ServerResponse): void {
     flush();
     res.write(': keep-alive\n\n');
   }, 250);
-  req.on('close', () => clearInterval(tick));
+  userStreams.add(res);
+  req.on('close', () => {
+    clearInterval(tick);
+    userStreams.delete(res);
+  });
 }
 
 /* ── turns ──────────────────────────────────────────────────────────────────── */
@@ -285,6 +360,7 @@ function register(body: ScriptBody): Script {
 function frames(
   turn: ScriptedTurn,
   question: string,
+  sessionId: string,
 ): { event: ChemclawEvent; gapMs: number; job?: ScriptedJob }[] {
   const text = turn.text ?? `Answer to: ${question}`;
   const words = text.split(' ');
@@ -299,7 +375,12 @@ function frames(
     if (i === 0) {
       for (const job of turn.jobs ?? []) {
         out.push({
-          event: { type: 'job_started', job_id: job.jobId, kind: job.kind ?? 'calc' },
+          event: {
+            type: 'job_started',
+            job_id: job.jobId,
+            kind: job.kind ?? 'calc',
+            session_id: sessionId,
+          },
           gapMs: 20,
           job,
         });
@@ -348,7 +429,7 @@ function finishRun(script: Script, run: Run, answer: string | null): void {
 
 async function drive(script: Script, run: Run, turn: ScriptedTurn): Promise<void> {
   let answer: string | null = null;
-  for (const frame of frames(turn, run.question)) {
+  for (const frame of frames(turn, run.question, script.sessionId)) {
     if (run.stopped) break;
     if (frame.job) launch(script.sessionId, frame.job);
     for (const sub of run.subscribers) write(sub, frame.event);
@@ -437,17 +518,29 @@ function stop(res: ServerResponse, sessionId: string, deferred: boolean): void {
 /** The service's session listing with this person's placements, once projects are switched on. */
 export function withPlacements<T extends { session_id: string }>(
   sessions: readonly T[],
+  req: IncomingMessage,
 ): unknown[] {
-  return sessions.map((row) =>
-    backend.projects && placements.has(row.session_id)
-      ? { ...row, project_id: placements.get(row.session_id) }
-      : row,
-  );
+  return sessions.map((row) => {
+    const script = scripts.get(row.session_id);
+    return {
+      ...row,
+      ...(on(req, 'activity')
+        ? {
+            turn_running: Boolean(script?.run && !script.run.finished),
+            jobs_running: [...launched.values()].filter(
+              (j) => j.sessionId === row.session_id && Date.now() < j.launchedAt + j.job.runMs,
+            ).length,
+          }
+        : {}),
+      ...(on(req, 'projects') ? { project_id: placements.get(row.session_id) ?? null } : {}),
+    };
+  });
 }
 
 function state(): unknown {
   return {
     projects,
+    userStreamResumes,
     placements: Object.fromEntries(placements),
     titles: Object.fromEntries(titles),
     scripts: [...scripts.values()].map((s) => ({
@@ -492,6 +585,14 @@ export async function handleMulti(
     } else if (path === '/__fixture/backend' && method === 'POST') {
       Object.assign(backend, await readJson<Partial<typeof backend>>(req));
       json(res, 200, backend);
+    } else if (path === '/__fixture/user-stream' && method === 'POST') {
+      // `refuse`: answer the next N connects with the per-user cap's 429; `emit`: add frames; `drop`:
+      // cut every open connection.
+      const body = await readJson<{ refuse?: number; emit?: ChemclawEvent[]; drop?: boolean }>(req);
+      if (body.refuse) userStreamRefusals = body.refuse;
+      if (body.drop) for (const stream of userStreams) stream.destroy();
+      for (const event of body.emit ?? []) userEvents.push(event);
+      json(res, 200, { frames: userEvents.length });
     } else if (path === '/__fixture/state' && method === 'GET') {
       json(res, 200, state());
     } else if (path === '/__fixture/reset' && method === 'POST') {
@@ -546,45 +647,106 @@ export async function handleMulti(
   }
 
   // Routes the service does not have yet: absent (the fixture's 404) until switched on.
-  if (backend.activity && path === '/activity' && method === 'GET') {
+  if (on(req, 'activity') && path === '/activity' && method === 'GET') {
     json(res, 200, activitySnapshot());
     return true;
   }
-  if (backend.userEvents && path === '/events' && method === 'GET') {
+  if (on(req, 'userEvents') && path === '/events' && method === 'GET') {
     openUserStream(req, res);
     return true;
   }
-  if (backend.projects && path === '/projects') {
-    if (method === 'GET') json(res, 200, projects);
-    else if (method === 'POST') {
-      const body = await readJson<{ name?: string; color?: string }>(req);
-      const project = {
-        id: `p-${projects.length + 1}`,
+  if (on(req, 'projects') && path === '/projects') {
+    if (method === 'GET') {
+      const all = url.searchParams.get('include_archived') === 'true';
+      json(
+        res,
+        200,
+        projects
+          .filter((p) => all || p.archived_at === null)
+          .map((p) => ({
+            ...p,
+            session_count: [...placements.values()].filter((x) => x === p.id).length,
+          })),
+      );
+    } else if (method === 'POST') {
+      const body = await readJson<{ name?: string; color?: string; position?: number | null }>(req);
+      const project: FixtureProject = {
+        id: hex32(),
         name: body.name ?? '',
         color: body.color ?? '',
-        archived: false,
+        position: body.position ?? projects.length,
+        created_at: new Date().toISOString(),
+        archived_at: null,
       };
       projects.push(project);
-      json(res, 201, project);
+      json(res, 201, { ...project, session_count: 0 });
     } else json(res, 405, { detail: 'method not allowed' });
     return true;
   }
   const projectRoute = /^\/projects\/([^/]+)$/.exec(path);
-  if (backend.projects && projectRoute && method === 'PATCH') {
-    const project = projects.find((p) => p.id === decodeURIComponent(projectRoute[1] ?? ''));
+  if (on(req, 'projects') && projectRoute && (method === 'PATCH' || method === 'DELETE')) {
+    const index = projects.findIndex((p) => p.id === decodeURIComponent(projectRoute[1] ?? ''));
+    const project = projects[index];
     if (!project) {
-      json(res, 404, { detail: 'not found' });
+      json(res, 404, { detail: 'no such project' });
       return true;
     }
-    Object.assign(project, await readJson<Partial<typeof project>>(req));
-    json(res, 200, project);
+    if (method === 'DELETE') {
+      projects.splice(index, 1);
+      for (const [id, filed] of placements) if (filed === project.id) placements.set(id, null);
+      res.writeHead(204).end();
+      return true;
+    }
+    const patch = await readJson<{
+      name?: string | null;
+      color?: string | null;
+      position?: number | null;
+      archived?: boolean | null;
+    }>(req);
+    if (typeof patch.name === 'string') project.name = patch.name;
+    if (typeof patch.color === 'string') project.color = patch.color;
+    if (typeof patch.position === 'number') project.position = patch.position;
+    if (typeof patch.archived === 'boolean') {
+      project.archived_at = patch.archived ? new Date().toISOString() : null;
+    }
+    json(res, 200, {
+      ...project,
+      session_count: [...placements.values()].filter((x) => x === project.id).length,
+    });
     return true;
   }
-  if (backend.rename && session && tail === '' && method === 'PATCH') {
-    const body = await readJson<{ title?: string; project_id?: string | null }>(req);
-    if (body.title !== undefined) titles.set(sessionId, body.title);
+  if (
+    backend.projects &&
+    path === '/sessions' &&
+    method === 'GET' &&
+    url.searchParams.has('project')
+  ) {
+    const id = url.searchParams.get('project');
+    if (!projects.some((p) => p.id === id)) {
+      json(res, 404, { detail: 'no such project' });
+      return true;
+    }
+    return false;
+  }
+  if (on(req, 'rename') && session && tail === '' && method === 'PATCH') {
+    const body = await readJson<{ title?: string | null; project_id?: string | null }>(req);
+    if (body.project_id && !projects.some((p) => p.id === body.project_id)) {
+      json(res, 404, { detail: 'no such project' });
+      return true;
+    }
+    if (typeof body.title === 'string') titles.set(sessionId, body.title);
     if (body.project_id !== undefined) placements.set(sessionId, body.project_id);
-    json(res, 200, { session_id: sessionId, title: titles.get(sessionId) ?? null });
+    const now = new Date().toISOString();
+    json(res, 200, {
+      session_id: sessionId,
+      created_at: now,
+      updated_at: now,
+      title: titles.get(sessionId) ?? null,
+      turn_running: false,
+      jobs_running: 0,
+      project_id: placements.get(sessionId) ?? null,
+      owned: true,
+    });
     return true;
   }
   return false;

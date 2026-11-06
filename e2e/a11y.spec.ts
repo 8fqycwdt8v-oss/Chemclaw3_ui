@@ -7,10 +7,9 @@ import {
   newSessionId,
   openConversation,
   openSidebar,
-  routeNewBackend,
   script,
   seedConversations,
-  switchBackend,
+  withBackend,
 } from './multi.ts';
 
 /**
@@ -438,10 +437,11 @@ for (const theme of ['light', 'dark'] as const) {
     });
 
     test('the sidebar, with projects and every status', async ({ page, request, isMobile }) => {
-      await switchBackend(request, { projects: true, rename: true });
+      await withBackend(page, ['projects', 'rename']);
       // Unique: the fixture's project list is shared by every run of this file.
       const projectName = `Suzuki ${theme} ${Date.now().toString(36)}`;
       const created = await request.post('http://127.0.0.1:4322/projects', {
+        headers: { 'x-fixture-backend': 'projects' },
         data: { name: projectName, color: 'teal' },
       });
       const project = (await created.json()) as { id: string };
@@ -476,7 +476,6 @@ for (const theme of ['light', 'dark'] as const) {
           messages: answered('q', { status: 'aborted', interrupted: true }),
         },
       ]);
-      await routeNewBackend(page, request);
       await page.goto('/c/c-running');
       await ask(page, 'Run the long one');
       await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();

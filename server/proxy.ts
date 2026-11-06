@@ -508,6 +508,12 @@ export function proxy(
       res.on('close', () => clearInterval(timer));
     }
 
+    // An upstream that dies mid-body (a restarted pod, a reset connection) never ends the pipe, so
+    // the browser's stream would stay open and silent for ever and its reader could not tell. Hang
+    // up on it instead, which is what lets a stream reader reconnect.
+    upstreamRes.once('close', () => {
+      if (!upstreamRes.complete && !res.writableEnded) res.destroy();
+    });
     upstreamRes.pipe(res);
   };
 

@@ -34,7 +34,7 @@ test('no screen scrolls the page, and the board scrolls inside its own region', 
     await page.goto(path);
     await expect(page.getByRole('group', { name: 'What needs attention' })).toBeVisible();
     // Lazy panels fill in after the chrome; the page must stay inside the window throughout.
-    await page.waitForTimeout(600);
+    await page.waitForLoadState('networkidle');
     const { height, inner } = await pageScroll(page);
     expect(height, `${path} makes the page scroll`).toBeLessThanOrEqual(inner);
   }

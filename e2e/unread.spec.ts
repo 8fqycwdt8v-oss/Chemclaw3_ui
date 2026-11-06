@@ -33,7 +33,7 @@ test('an answer finishing elsewhere counts in the title until that conversation 
   // Leave before it ends.
   await openConversation(page, isMobile, 'Beta');
 
-  await expect(page).toHaveTitle(/^\(1\) Chemclaw/, { timeout: 15_000 });
+  await expect(page).toHaveTitle(/^\(1 new\) Chemclaw/, { timeout: 15_000 });
 
   // Opening it is not enough on its own; looking at it for a moment is.
   await openConversation(page, isMobile, 'Alpha');

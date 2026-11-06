@@ -240,12 +240,11 @@ test('a run that ends in a conversation nobody is looking at arrives on the user
     `UPDATE job_launches SET state = 'completed', ended_at = now(), seq = nextval('job_launches_seq') ` +
       `WHERE job_id = '${job}'`,
   );
-  // The ending's card, filed under that conversation: only the user stream's frame (carrying
+  // The ending, filed under that conversation: only the user stream's frame (carrying
   // `session_id`) could have put it there, since no per-conversation stream is open.
-  await expect(page.getByText(job)).toBeVisible({ timeout: 30_000 });
-  await expect(
-    page.getByRole('button', { name: new RegExp(`from “.*has a run ${stamp}”`) }),
-  ).toBeVisible();
+  await expect(rowOf(page, `has a run ${stamp}`)).toContainText(/Calculation finished/, {
+    timeout: 30_000,
+  });
   await expect(rowOf(page, `has a run ${stamp}`)).not.toContainText(/1 calculation/);
 });
 

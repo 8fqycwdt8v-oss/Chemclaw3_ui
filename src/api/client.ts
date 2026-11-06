@@ -184,6 +184,7 @@ async function request<T>(path: string, auth: TokenGetter, init: RequestInit = {
       failure.correlationId,
       failure.code,
       res.headers.get('x-budget-scope'),
+      res.headers.get('x-chemclaw-stream-cap'),
     );
   }
   if (res.status === 204) return undefined as T;
@@ -210,6 +211,7 @@ async function requestPage<T>(path: string, auth: TokenGetter): Promise<{ body: 
       failure.correlationId,
       failure.code,
       res.headers.get('x-budget-scope'),
+      res.headers.get('x-chemclaw-stream-cap'),
     );
   }
   return { body: (await res.json()) as T, next: res.headers.get('x-next-cursor') ?? '' };

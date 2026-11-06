@@ -173,7 +173,11 @@ const newFeed = (conv: Conversation, feed: readonly JobFeedItem[]): JobFeedItem[
 };
 
 /** The newest run the person stopped here since it was last looked at, or 0. */
-const stoppedSince = (conv: Conversation, feed: readonly JobFeedItem[], scanned: number): number => {
+const stoppedSince = (
+  conv: Conversation,
+  feed: readonly JobFeedItem[],
+  scanned: number,
+): number => {
   const viewed = viewedAt(conv);
   let at = scanned > viewed ? scanned : 0;
   for (const item of feed) {

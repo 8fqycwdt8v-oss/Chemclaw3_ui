@@ -12,18 +12,18 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
  * *browser* decided; nothing here is asserted about a header string that a unit test does not
  * already pin (`tests/sandboxServer.test.ts`).
  *
- * **The main BFF here runs scripts** (`HTML_SCRIPTS_DEFAULT=on`, set in `playwright.config.ts` so
- * the scripted path is exercised): the shell puts the artefact in a nested `srcdoc` frame with
- * `sandbox="allow-scripts"`, behind the prelude that removes the WebRTC constructors from the
- * content's realm, and the view offers **Disable scripts**. The second BFF runs the product's
- * default, `off`: the nested frame is `sandbox=""` and nothing runs until **Run scripts**; the first
- * test below proves that against a real browser and a UDP listener.
+ * **By default that script runs** (the owner's decision, contract hardening item 4): the shell puts
+ * the artefact in a nested `srcdoc` frame with `sandbox="allow-scripts"`, behind the prelude that
+ * removes the WebRTC constructors from the content's realm, and the view offers **Disable
+ * scripts**. Under `HTML_SCRIPTS_DEFAULT=off` — the kill switch, served by the second BFF
+ * `playwright.config.ts` starts — the nested frame is `sandbox=""` and nothing runs until
+ * **Run scripts**; the first test below proves that against a real browser and a UDP listener.
  *
  * **Known residual, deliberately not asserted as safe:** the prelude reaches one realm. A scripted
  * page that creates any nested frame (`about:blank` is enough) gets a fresh realm with
- * `RTCPeerConnection` intact (and `allow-scripts` inherited), and can send UDP from there. Only a
- * script someone chose to run gets that far (`ISSUES.md` Issue 25); the README names the browser
- * policies that narrow it.
+ * `RTCPeerConnection` intact (and `allow-scripts` inherited), and can send UDP from there. Running
+ * scripts by default accepts that (`ISSUES.md` Issue 25); the README names the browser policies that
+ * narrow it and `HTML_SCRIPTS_DEFAULT=off`, which removes it.
  *
  * Then the other direction: the app takes a height from that frame and from nothing else — not
  * from its own window, and not from a second sandboxed frame, which posts from the very same

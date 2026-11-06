@@ -187,11 +187,10 @@ const sandbox = sandboxState({ rawSandboxOrigin, sandboxOrigin, appOrigin, allow
 const sandboxEnabled = sandbox.on;
 
 /**
- * Whether an `html` artefact's script runs without a click: `off` by default, so nothing an agent
- * wrote runs until a person presses **Run scripts** (README "HTML sandbox", `ISSUES.md` Issue 25);
- * `on` runs it as soon as it is shown. Anything else is refused.
+ * Whether an `html` artefact's script runs without a click: `on` by default (owner decision, README
+ * "HTML sandbox"); `off` is the kill switch. Anything else is refused.
  */
-const rawHtmlScriptsDefault = str('HTML_SCRIPTS_DEFAULT', 'off').toLowerCase();
+const rawHtmlScriptsDefault = str('HTML_SCRIPTS_DEFAULT', 'on').toLowerCase();
 const htmlScriptsDefaultIsValid = rawHtmlScriptsDefault === 'on' || rawHtmlScriptsDefault === 'off';
 
 /**
@@ -403,7 +402,7 @@ export interface BffConfig {
   /** `SANDBOX_PORT` as given, so a port that is not one can be quoted in the refusal. */
   rawSandboxPort: string;
   sandboxBindHost: string;
-  /** `HTML_SCRIPTS_DEFAULT`, lower-cased: `off` (the default) or `on`; anything else is refused. */
+  /** `HTML_SCRIPTS_DEFAULT`, lower-cased: `on` (the default) or `off`; anything else is refused. */
   rawHtmlScriptsDefault: string;
   htmlScriptsDefaultIsValid: boolean;
   /** Whether an `html` artefact's script runs until somebody presses "Disable scripts". */
@@ -533,7 +532,7 @@ export const cfg: BffConfig = {
   rawSandboxPort: str('SANDBOX_PORT'),
   rawHtmlScriptsDefault,
   htmlScriptsDefaultIsValid,
-  htmlScriptsDefault: rawHtmlScriptsDefault === 'on',
+  htmlScriptsDefault: rawHtmlScriptsDefault !== 'off',
   sandboxBindHost: str('SANDBOX_BIND_HOST', str('BIND_HOST', '0.0.0.0')),
   logLevel: str('LOG_LEVEL', 'info'),
   // Defaults to `info` rather than to this process's own level: the two are independent knobs and

@@ -15,6 +15,7 @@
 
 import { useEffect, useState } from 'react';
 import { useChatStore } from '../../state/chatStore.ts';
+import { usePrefsStore } from '../../state/prefsStore.ts';
 import { Label, Switch } from '@/components/ui/misc';
 
 type Permission = 'unsupported' | NotificationPermission;
@@ -25,6 +26,8 @@ const read = (): Permission =>
 export function NotifyToggle(): React.JSX.Element | null {
   const enabled = useChatStore((s) => s.notifyOnJobComplete);
   const setEnabled = useChatStore((s) => s.setNotifyOnJobComplete);
+  const details = usePrefsStore((s) => s.notifyDetails);
+  const setDetails = usePrefsStore((s) => s.setNotifyDetails);
   const [permission, setPermission] = useState<Permission>(read);
 
   // Permission can change in browser settings while the tab is open.
@@ -55,24 +58,45 @@ export function NotifyToggle(): React.JSX.Element | null {
   };
 
   return (
-    <div className="flex items-start gap-2">
-      <Switch
-        id="notify-jobs"
-        checked={enabled && !blocked}
-        disabled={blocked}
-        onCheckedChange={(v) => void onChange(v)}
-        aria-describedby="notify-jobs-hint"
-      />
-      <div className="min-w-0">
-        <Label htmlFor="notify-jobs" className="text-2xs font-normal">
-          Notify me when work finishes
-        </Label>
-        <p id="notify-jobs-hint" className="mt-0.5 text-2xs leading-snug text-ink-subtle">
-          {blocked
-            ? 'Blocked by the browser — allow notifications for this site to turn it on.'
-            : 'Answers and calculations that finish while this tab is in the background. A QM run can take hours.'}
-        </p>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-start gap-2">
+        <Switch
+          id="notify-jobs"
+          checked={enabled && !blocked}
+          disabled={blocked}
+          onCheckedChange={(v) => void onChange(v)}
+          aria-describedby="notify-jobs-hint"
+        />
+        <div className="min-w-0">
+          <Label htmlFor="notify-jobs" className="text-2xs font-normal">
+            Notify me when work finishes
+          </Label>
+          <p id="notify-jobs-hint" className="mt-0.5 text-2xs leading-snug text-ink-subtle">
+            {blocked
+              ? 'Blocked by the browser — allow notifications for this site to turn it on.'
+              : 'Answers and calculations that finish while this tab is in the background. A QM run can take hours.'}
+          </p>
+        </div>
       </div>
+      {enabled && !blocked && (
+        <div className="flex items-start gap-2">
+          <Switch
+            id="notify-details"
+            checked={details}
+            onCheckedChange={setDetails}
+            aria-describedby="notify-details-hint"
+          />
+          <div className="min-w-0">
+            <Label htmlFor="notify-details" className="text-2xs font-normal">
+              Show details in notifications
+            </Label>
+            <p id="notify-details-hint" className="mt-0.5 text-2xs leading-snug text-ink-subtle">
+              Off: a notification only says that something finished. On: it also shows the answer’s
+              first line and the project name, which anyone who sees your screen can read.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -17,7 +17,7 @@ import { api, type PlanStatus } from '../src/api/client.ts';
 import { queryClient } from '../src/api/queryClient.ts';
 import { ApprovalPrompt, planDecisionLock } from '../src/components/Prompts.tsx';
 import { senderOf } from '../src/components/MessageList.tsx';
-import { MembersPanel } from '../src/components/MembersPanel.tsx';
+import { MembersPanel } from '../src/components/MembersPanelBody.tsx';
 import { SidebarBody, adoptShared } from '../src/components/Sidebar.tsx';
 import { newConversation, useChatStore } from '../src/state/chatStore.ts';
 import { transcriptToMessages } from '../src/state/transcript.ts';

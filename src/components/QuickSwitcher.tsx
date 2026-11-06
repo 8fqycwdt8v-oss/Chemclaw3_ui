@@ -10,6 +10,7 @@ import { useNavigate } from 'react-router';
 import { CornerDownLeft, FolderInput, Plus, Search, Server, Activity, Square } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { useChatStore } from '../state/chatStore.ts';
+import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { stopTurn } from '../state/sendMessage.ts';
 import {
   currentProjectId,
@@ -19,13 +20,19 @@ import {
 } from '../state/projects.ts';
 import { moveToProject } from '../state/projectEdits.ts';
 import { sidebarLayoutKey } from '../state/sidebarLayout.ts';
-import { projectItems, rootItems, type Item } from '../state/switcher.ts';
+import {
+  parseQuery,
+  projectItems,
+  rankConversations,
+  rootItems,
+  type Item,
+} from '../state/switcher.ts';
 import { useConversationStatus } from '../hooks/useConversationStatus.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { announceStatus } from '../state/announce.ts';
 import { LiveLine } from './LiveLine.tsx';
 import { StatusGlyph, STATE_LABEL } from './chem/StatusGlyph.tsx';
-import { ProjectDot } from './chem/ProjectDot.tsx';
+import { ProjectDot, ProjectMonogram } from './chem/ProjectDot.tsx';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
@@ -36,14 +43,43 @@ const ACTION_ICON: Record<string, React.ReactNode> = {
   jobs: <Server />,
 };
 
+/** `text` with the matched stretches marked, for the letters the typed words hit. */
+function Marked({
+  text,
+  marks,
+}: {
+  text: string;
+  marks: readonly [number, number][];
+}): React.JSX.Element {
+  if (marks.length === 0) return <>{text}</>;
+  const parts: React.ReactNode[] = [];
+  let from = 0;
+  for (const [start, end] of marks) {
+    if (start > from) parts.push(text.slice(from, start));
+    parts.push(
+      <mark
+        key={start}
+        className="bg-transparent font-bold text-inherit underline decoration-2 underline-offset-2"
+      >
+        {text.slice(start, end)}
+      </mark>,
+    );
+    from = end;
+  }
+  if (from < text.length) parts.push(text.slice(from));
+  return <>{parts}</>;
+}
+
 function ConversationItem({
   id,
   title,
+  marks,
   projectName,
   projectColor,
 }: {
   id: string;
   title: string;
+  marks: readonly [number, number][];
   projectName: string | null;
   projectColor: Parameters<typeof ProjectDot>[0]['color'] | null;
 }): React.JSX.Element {
@@ -53,20 +89,34 @@ function ConversationItem({
       <StatusGlyph state={status.state} runningJobs={status.runningJobs} spoken={false} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="truncate text-sm font-medium">{title}</span>
+          {/* The title keeps at least eight characters; the project gives way first. */}
+          <span className="min-w-[8ch] truncate text-sm font-medium">
+            <Marked text={title} marks={marks} />
+          </span>
           {projectName && projectColor && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-ink-muted">
-              <ProjectDot color={projectColor} className="size-2" />
-              {projectName}
+            <span className="inline-flex max-w-[40%] min-w-0 items-center gap-1 text-2xs text-ink-muted">
+              <ProjectMonogram name={projectName} color={projectColor} />
+              <span className="hidden truncate sm:inline">{projectName}</span>
             </span>
           )}
         </span>
         <span className="block truncate text-2xs text-ink-subtle">
+          {/* Narrow rows: the name moves down to the status line, where there is room. */}
+          {projectName && <span className="sm:hidden">{projectName} · </span>}
           <LiveLine status={status} fallback="" />
         </span>
       </span>
       <span className="sr-only-live">{`${STATE_LABEL[status.state]} ${status.line}`}</span>
     </>
+  );
+}
+
+/** A key or filter word, set apart from the sentence around it. */
+function Key({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return (
+    <kbd className="rounded border border-border-subtle bg-surface px-1 py-px font-sans text-[10px] leading-tight text-ink">
+      {children}
+    </kbd>
   );
 }
 
@@ -86,12 +136,21 @@ export function QuickSwitcher({
   const [active, setActive] = useState(0);
   // Whether closing should land in the composer of wherever the choice went.
   const toComposer = useRef(false);
+  // What had focus when this opened (the shell mounts a fresh switcher per opening), so closing
+  // without going anywhere puts it back instead of leaving focus on the page body.
+  const [opener] = useState<Element | null>(() =>
+    typeof document === 'undefined' ? null : document.activeElement,
+  );
 
   const viewing = useDocumentVisible();
   const enabled = useProjects(projectsEnabled);
   const projects = useProjects((s) => s.projects);
   // Re-read the list when a state changes (an answer ends, a run starts), not per token.
-  const stateKey = useChatStore((s) => sidebarLayoutKey(s, '', viewing, enabled ? projects : null));
+  // Not computed while closed: the dialog stays mounted, and a key per store write is wasted then.
+  useKnownJobsRevision();
+  const stateKey = useChatStore((s) =>
+    open ? sidebarLayoutKey(s, '', viewing, enabled ? projects : null) : '',
+  );
 
   const items = useMemo<Item[]>(() => {
     const s = useChatStore.getState();
@@ -117,6 +176,26 @@ export function QuickSwitcher({
     onOpenChange(false);
   };
 
+  /** Go to a project: its most pressing conversation, or a new one when it holds none. */
+  const goToProject = (projectId: string): void => {
+    const s = useChatStore.getState();
+    const project = projects.find((p) => p.id === projectId);
+    const hit = project
+      ? rankConversations(
+          s,
+          { ...parseQuery(''), project: project.name.toLowerCase() },
+          projects,
+          viewing,
+        ).find((h) => h.project?.id === projectId)
+      : undefined;
+    const target = hit?.id ?? s.createConversation(projectId);
+    void navigate(`/c/${target}`);
+    announceStatus(
+      hit ? `Opened ${hit.title}.` : `Started a conversation in ${project?.name ?? 'the project'}.`,
+    );
+    finish();
+  };
+
   const run = (item: Item | undefined): void => {
     if (!item) return;
     if (item.kind === 'new') {
@@ -132,7 +211,9 @@ export function QuickSwitcher({
       finish();
     } else if (item.id === 'activity' || item.id === 'jobs') {
       void navigate(item.id === 'activity' ? '/activity' : '/jobs');
-      onOpenChange(false);
+      finish();
+    } else if (item.id.startsWith('project:')) {
+      goToProject(item.id.slice('project:'.length));
     } else if (item.id.startsWith('move:')) {
       const conversationId = item.id.slice('move:'.length);
       setMode({
@@ -175,11 +256,28 @@ export function QuickSwitcher({
           input.current?.focus();
         }}
         onCloseAutoFocus={(e) => {
-          if (!toComposer.current) return;
-          toComposer.current = false;
           e.preventDefault();
-          // The route has changed by now; the composer is where the next words go.
-          requestAnimationFrame(() => document.getElementById('composer-input')?.focus());
+          const goingElsewhere = toComposer.current;
+          toComposer.current = false;
+          // The route has changed by now; the composer is where the next words go. Without a
+          // choice, back where the person was, or the composer when that is gone (a closed sheet).
+          requestAnimationFrame(() => {
+            const back =
+              !goingElsewhere &&
+              opener instanceof HTMLElement &&
+              opener !== document.body &&
+              opener.isConnected
+                ? opener
+                : null;
+            if (back ?? document.getElementById('composer-input')) {
+              (back ?? document.getElementById('composer-input'))?.focus();
+              return;
+            }
+            // A panel has no composer: land on the screen itself, not on nothing.
+            const main = document.querySelector('main');
+            main?.setAttribute('tabindex', '-1');
+            main?.focus({ preventScroll: true });
+          });
         }}
       >
         <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-2.5">
@@ -245,6 +343,7 @@ export function QuickSwitcher({
                 <ConversationItem
                   id={item.hit.id}
                   title={item.hit.title}
+                  marks={item.hit.marks}
                   projectName={item.hit.project?.name ?? null}
                   projectColor={item.hit.project?.color ?? null}
                 />
@@ -264,7 +363,7 @@ export function QuickSwitcher({
                       )
                     ) : item.id.startsWith('stop:') ? (
                       <Square />
-                    ) : item.id.startsWith('move:') ? (
+                    ) : item.id.startsWith('move:') || item.id.startsWith('project:') ? (
                       <FolderInput />
                     ) : (
                       ACTION_ICON[item.id]
@@ -297,11 +396,13 @@ export function QuickSwitcher({
           </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle bg-surface-sunken px-3 py-2 text-2xs text-ink-subtle">
-          <span>↑ ↓ to move · Enter to choose · Esc to close</span>
-          <span className="ml-auto">
-            Filters: <b className="font-medium">running</b> · <b className="font-medium">new</b> ·{' '}
-            <b className="font-medium">needs</b> · <b className="font-medium">@project</b>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle bg-surface-sunken px-3 py-2 text-2xs text-ink-muted">
+          <span className="flex items-center gap-1.5">
+            <Key>↑</Key>
+            <Key>↓</Key> move <Key>Enter</Key> open <Key>Esc</Key> close
+          </span>
+          <span className="ml-auto flex flex-wrap items-center gap-1.5">
+            Filter <Key>is:needs</Key> <Key>is:running</Key> <Key>is:new</Key> <Key>@project</Key>
           </span>
         </div>
       </DialogContent>

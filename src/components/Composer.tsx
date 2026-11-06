@@ -12,7 +12,16 @@
  *   navigating away.
  */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Hexagon, Paperclip, Send, Square, Undo2, X } from 'lucide-react';
 import { api } from '../api/client.ts';
 import { config } from '../env.ts';
@@ -47,12 +56,13 @@ import { mightBeStructure, readStructure } from '../chem/structure.ts';
 import { Molecule } from './Molecule.tsx';
 // `STRUCTURE_FILE` from the panel itself: a file dropped here goes to the panel or to the
 // attachment route, and which one is the panel's rule about what it can read.
-import {
-  STRUCTURE_FILE,
-  StructureInput,
-  TOO_COMPLEX_EXPLANATION,
-  type AcceptedStructure,
-} from './StructureInput.tsx';
+import { STRUCTURE_FILE, TOO_COMPLEX_EXPLANATION } from './structureText.ts';
+import type { AcceptedStructure } from './StructureInput.tsx';
+
+// The panel and its reading code load the first time it is opened, not with the app.
+const StructureInput = lazy(() =>
+  import('./StructureInput.tsx').then((m) => ({ default: m.StructureInput })),
+);
 
 /** A picture of a structure: uploaded as an image the structure reader can be asked about. */
 const IMAGE_FILE = /\.(png|jpe?g)$/i;
@@ -700,14 +710,16 @@ export function Composer({ conversationId }: { conversationId: string }): React.
         )}
 
         {structureOpen && (
-          <StructureInput
-            initialFile={droppedFile}
-            onAccept={insertStructure}
-            onClose={() => {
-              setStructureOpen(false);
-              setDroppedFile(null);
-            }}
-          />
+          <Suspense fallback={null}>
+            <StructureInput
+              initialFile={droppedFile}
+              onAccept={insertStructure}
+              onClose={() => {
+                setStructureOpen(false);
+                setDroppedFile(null);
+              }}
+            />
+          </Suspense>
         )}
 
         <div
@@ -870,7 +882,8 @@ export function Composer({ conversationId }: { conversationId: string }): React.
           </div>
 
           {runningTurns >= 2 && (
-            <span className="text-2xs tabular-nums" role="status">
+            // Not a live region: the end of each answer is announced on its own.
+            <span className="text-2xs tabular-nums" aria-live="off">
               {runningTurns} of {MAX_PARALLEL_TURNS} answers running
             </span>
           )}

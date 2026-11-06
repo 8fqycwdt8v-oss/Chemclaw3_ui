@@ -164,10 +164,13 @@ describe('the two surfaces', () => {
       // of it, and both files legitimately carry one.
       const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
       const copies = code.split('ran out of stack naming it').length - 1;
-      expect(copies, `${file} renders the sentence as a literal instead of reading it`).toBe(
-        file.endsWith('StructureInput.tsx') ? 1 : 0,
-      );
+      expect(copies, `${file} renders the sentence as a literal instead of reading it`).toBe(0);
     }
+    // The one edition lives beside the file filter, which the composer needs before the panel loads.
+    const home = readFileSync('src/components/structureText.ts', 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    expect(home.split('ran out of stack naming it').length - 1).toBe(1);
   });
 });
 

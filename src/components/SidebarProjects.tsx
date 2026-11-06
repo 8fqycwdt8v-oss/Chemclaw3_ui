@@ -17,13 +17,14 @@ import {
 import { create } from 'zustand';
 import { PROJECT_COLORS, type Project, type ProjectColor } from '../api/projects.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
-import { activeProjects, useProjects } from '../state/projects.ts';
+import { activeProjects, isKnownConversation, useProjects } from '../state/projects.ts';
 import { addProject, editProject, moveToProject } from '../state/projectEdits.ts';
 import { useChatStore } from '../state/chatStore.ts';
 import { NO_PROJECT, SHARED, type SidebarGroup } from '../state/sidebarLayout.ts';
-import { ProjectDot } from './chem/ProjectDot.tsx';
+import { ProjectDot, ProjectMonogram } from './chem/ProjectDot.tsx';
 import { CONVERSATION_DRAG_TYPE, ConversationRow, RenameField } from './Sidebar.tsx';
 import { cn } from '@/lib/utils';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -65,15 +66,49 @@ const useCollapsed = create<{ keys: string[]; toggle: (key: string) => void }>()
   };
 });
 
-/** "2 running · 1 need you · 3 new": only what is non-zero, in the order a person acts on it. */
-export function aggregate(group: Pick<SidebarGroup, 'running' | 'needs' | 'news'>): string {
-  return [
-    group.needs > 0 && `${group.needs} ${group.needs === 1 ? 'needs' : 'need'} you`,
-    group.running > 0 && `${group.running} running`,
-    group.news > 0 && `${group.news} new`,
-  ]
+/** "2 running, 3 new": only what is non-zero; the group heading's accessible description. */
+export function aggregate(group: Pick<SidebarGroup, 'running' | 'news'>): string {
+  return [group.running > 0 && `${group.running} running`, group.news > 0 && `${group.news} new`]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
+}
+
+/** A glyph and a number per count, so the name never has to share its row with a sentence. */
+function GroupCounts({
+  running,
+  news,
+}: {
+  running: number;
+  news: number;
+}): React.JSX.Element | null {
+  if (running === 0 && news === 0) return null;
+  return (
+    <span
+      aria-hidden
+      className="flex shrink-0 items-center gap-2 text-2xs text-ink-muted tabular-nums"
+    >
+      {running > 0 && (
+        <span className="inline-flex items-center gap-0.5">
+          <svg viewBox="0 0 16 16" className="size-3 text-brand" fill="none">
+            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2.5" opacity="0.3" />
+            <path
+              d="M8 2a6 6 0 0 1 6 6"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+          </svg>
+          {running}
+        </span>
+      )}
+      {news > 0 && (
+        <span className="inline-flex items-center gap-1">
+          <span className="size-2 rounded-full bg-brand" />
+          {news}
+        </span>
+      )}
+    </span>
+  );
 }
 
 const COLOR_NAME: Record<ProjectColor, string> = {
@@ -271,7 +306,7 @@ function GroupHeader({
       onDrop={(e) => {
         setOver(false);
         const id = e.dataTransfer.getData(CONVERSATION_DRAG_TYPE);
-        if (!droppable || !id) return;
+        if (!droppable || !isKnownConversation(id)) return;
         e.preventDefault();
         void moveToProject(auth, id, group.projectId);
       }}
@@ -291,25 +326,27 @@ function GroupHeader({
         </div>
       ) : (
         <h2 className="min-w-0 flex-1 text-2xs">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={listId}
-            onClick={onToggle}
-            className="focus-ring flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-surface-raised/60"
-          >
-            <Chevron aria-hidden className="size-3.5 shrink-0 text-ink-subtle" />
-            {project && <ProjectDot color={project.color} />}
-            {/* The name keeps most of the width; the aggregate gives way first. */}
-            <span className="max-w-[65%] shrink-0 truncate font-semibold tracking-wide text-ink-muted uppercase">
-              {title}
-            </span>
-            {summary && (
-              <span className="min-w-0 truncate font-normal tracking-normal text-ink-subtle normal-case">
-                {` · ${summary}`}
-              </span>
-            )}
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={listId}
+                aria-label={summary ? `${title}, ${summary}` : title}
+                onClick={onToggle}
+                className="focus-ring flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-surface-raised/60"
+              >
+                <Chevron aria-hidden className="size-3.5 shrink-0 text-ink-subtle" />
+                {project && <ProjectMonogram name={project.name} color={project.color} />}
+                {/* The name takes what the counts leave and truncates; the counts never do. */}
+                <span className="min-w-0 flex-1 truncate font-semibold text-ink-muted">
+                  {title}
+                </span>
+                <GroupCounts running={group.running} news={group.news} />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>{summary ? `${title} — ${summary}` : title}</TooltipContent>
+          </Tooltip>
         </h2>
       )}
       {project && !renaming && <ProjectMenu project={project} onRename={() => setRenaming(true)} />}
@@ -379,19 +416,37 @@ export function ProjectGroups({
 
   return (
     <>
-      <div className="flex items-center justify-between px-2.5 pt-1">
-        <span className="text-2xs font-semibold tracking-wide text-ink-subtle uppercase">
-          Projects
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="New project"
-          onClick={() => useProjects.setState({ creating: { move: null } })}
-        >
-          <FolderPlus />
-        </Button>
-      </div>
+      {hasProjects ? (
+        <div className="flex items-center justify-between px-2.5 pt-1">
+          <span className="text-2xs font-semibold tracking-wide text-ink-subtle uppercase">
+            Projects
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="New project"
+            onClick={() => useProjects.setState({ creating: { move: null } })}
+          >
+            <FolderPlus />
+          </Button>
+        </div>
+      ) : (
+        // With none yet, the way in is a labelled button, not an unlabelled icon.
+        !creating && (
+          <div className="px-1 pt-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start text-ink-muted"
+              onClick={() => useProjects.setState({ creating: { move: null } })}
+            >
+              <FolderPlus />
+              New project
+            </Button>
+            <p className="px-2.5 text-2xs text-ink-subtle">Group related conversations.</p>
+          </div>
+        )
+      )}
       {creating && <NewProject />}
 
       {groups.map((group) => {
@@ -434,8 +489,7 @@ export function ProjectGroups({
                 ))}
                 {!group.ids.length && project && (
                   <li className="px-2.5 py-1 text-2xs text-ink-subtle">
-                    Nothing here yet. Drag a conversation onto this heading, or use “Move to
-                    project…” in its menu.
+                    Empty. Drag a conversation onto the heading.
                   </li>
                 )}
               </ul>

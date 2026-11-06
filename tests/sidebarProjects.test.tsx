@@ -126,7 +126,9 @@ describe('a service with projects', () => {
     renderSidebar();
     const heading = await screen.findByRole('heading', { name: /Suzuki/ });
     expect(heading.textContent).toContain('Suzuki');
-    expect(heading.textContent).toContain('1 new');
+    const toggle0 = within(heading).getByRole('button');
+    // Counts are a glyph and a number, with the whole sentence as the button's name.
+    expect(toggle0.getAttribute('aria-label')).toBe('Suzuki, 1 new');
     expect(screen.getByRole('heading', { name: 'No project' })).toBeTruthy();
     const toggle = within(heading).getByRole('button');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -136,7 +138,7 @@ describe('a service with projects', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('button', { name: /^Ligand screen/ })).toBeNull();
     // Still told what is inside while it is folded.
-    expect(heading.textContent).toContain('1 new');
+    expect(toggle.getAttribute('aria-label')).toBe('Suzuki, 1 new');
   });
 
   it('shows every search match even inside a folded group', async () => {

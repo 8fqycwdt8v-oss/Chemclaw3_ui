@@ -8,26 +8,15 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { CircleCheck, TriangleAlert, CircleHelp, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { openPath } from '../lib/navigateRef.ts';
-import { useToasts, type Toast, type ToastTone } from '../state/toasts.ts';
+import { MAX_TOASTS, useToasts, type Toast } from '../state/toasts.ts';
+import { EDGE, KIND_ICON } from './toastIcons.tsx';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 /** How long a toast stays when nobody is pointing at or focusing the stack. */
 export const TOAST_MS = 9_000;
-
-const ICON: Record<ToastTone, React.ReactNode> = {
-  ok: <CircleCheck className="text-ok" />,
-  warn: <CircleHelp className="text-warn" />,
-  danger: <TriangleAlert className="text-danger" />,
-};
-
-const EDGE: Record<ToastTone, string> = {
-  ok: 'border-l-ok',
-  warn: 'border-l-warn',
-  danger: 'border-l-danger',
-};
 
 /** Count down `ms` of unpaused time, then call `onExpire`; time already spent is kept across pauses. */
 function useCountdown(ms: number, paused: boolean, onExpire: () => void): void {
@@ -54,16 +43,16 @@ function ToastCard({ toast, paused }: { toast: Toast; paused: boolean }): React.
     <li
       className={cn(
         'pointer-events-auto flex items-start gap-2.5 rounded-lg border border-l-4 border-border-subtle bg-surface-overlay p-3 shadow-md',
-        'animate-in fade-in-0 slide-in-from-top-2 sm:slide-in-from-bottom-2',
+        'animate-in fade-in-0 slide-in-from-top-2',
         EDGE[toast.tone],
       )}
     >
       <span aria-hidden className="mt-0.5 shrink-0 [&_svg]:size-4">
-        {ICON[toast.tone]}
+        {KIND_ICON[toast.kind]}
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold">{toast.title}</p>
-        <p className="mt-0.5 line-clamp-3 text-xs text-ink-muted">{toast.body}</p>
+        <p className="mt-0.5 line-clamp-2 text-xs text-ink-muted">{toast.body}</p>
         <Button
           variant="outline"
           size="xs"
@@ -89,6 +78,71 @@ function ToastCard({ toast, paused }: { toast: Toast; paused: boolean }): React.
   );
 }
 
+/** What a burst of notices adds up to: "2 finished, 1 needs you". */
+export function summarise(items: readonly Toast[]): string {
+  const finished = items.filter((t) => t.kind === 'answer' || t.kind === 'job_completed').length;
+  const needs = items.filter((t) => t.kind === 'needs_you').length;
+  const failed = items.filter((t) => t.kind === 'answer_failed' || t.kind === 'job_failed').length;
+  return [
+    finished > 0 && `${finished} finished`,
+    needs > 0 && `${needs} ${needs === 1 ? 'needs' : 'need'} you`,
+    failed > 0 && `${failed} failed`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** Several at once are one card: the board lists them, so the stack does not cover the page. */
+function BurstCard({
+  items,
+  paused,
+}: {
+  items: readonly Toast[];
+  paused: boolean;
+}): React.JSX.Element {
+  const dismiss = useToasts((s) => s.dismiss);
+  const tone = items.some((t) => t.tone === 'danger')
+    ? 'danger'
+    : items.some((t) => t.tone === 'warn')
+      ? 'warn'
+      : 'ok';
+  const all = (): void => items.forEach((t) => dismiss(t.id));
+  useCountdown(TOAST_MS, paused, all);
+  return (
+    <li
+      className={cn(
+        'pointer-events-auto flex items-center gap-2.5 rounded-lg border border-l-4 border-border-subtle bg-surface-overlay p-3 shadow-md',
+        'animate-in fade-in-0 slide-in-from-top-2',
+        EDGE[tone],
+      )}
+    >
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">{summarise(items)}</p>
+        <Button
+          variant="outline"
+          size="xs"
+          className="mt-2"
+          onClick={() => {
+            openPath('/activity');
+            all();
+          }}
+        >
+          Open board
+        </Button>
+      </div>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Dismiss these notices"
+        className="tap-target shrink-0"
+        onClick={all}
+      >
+        <X />
+      </Button>
+    </li>
+  );
+}
+
 export function Toasts(): React.JSX.Element {
   const items = useToasts((s) => s.items);
   const [hovered, setHovered] = useState(false);
@@ -96,9 +150,9 @@ export function Toasts(): React.JSX.Element {
   return (
     <section
       aria-label="Notifications"
-      // Under the header on a phone, where the bottom edge is the composer and its Send button;
-      // in the corner from `sm` up.
-      className="pointer-events-none fixed top-[calc(env(safe-area-inset-top)+3.5rem)] right-4 left-4 z-40 flex justify-end sm:top-auto sm:bottom-4 sm:left-auto sm:pb-[env(safe-area-inset-bottom)]"
+      // Under the header, where nothing is being typed: the bottom edge is the composer and its
+      // Send button, and at 200% zoom the stack would cover the whole of it.
+      className="pointer-events-none fixed top-[calc(env(safe-area-inset-top)+3.5rem)] right-4 left-4 z-40 flex justify-end sm:left-auto"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -106,10 +160,14 @@ export function Toasts(): React.JSX.Element {
         if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
       }}
     >
-      <ol className="flex w-full flex-col gap-2 sm:w-96">
-        {items.map((toast) => (
-          <ToastCard key={toast.id} toast={toast} paused={hovered || focused} />
-        ))}
+      <ol className="flex w-full max-w-[calc(100vw-2rem)] flex-col gap-2 sm:w-96">
+        {items.length >= MAX_TOASTS ? (
+          <BurstCard items={items} paused={hovered || focused} />
+        ) : (
+          items.map((toast) => (
+            <ToastCard key={toast.id} toast={toast} paused={hovered || focused} />
+          ))
+        )}
       </ol>
     </section>
   );

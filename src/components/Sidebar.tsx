@@ -867,11 +867,34 @@ function MoreViews({
   );
 }
 
+/** Set once a service has answered with projects, so the next load fetches the groups early. */
+const PROJECTS_SEEN_KEY = 'chemclaw3.projects-seen';
+
+function projectsSeenBefore(): boolean {
+  try {
+    return localStorage.getItem(PROJECTS_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 /** Ask the service for projects once, and again when the tab returns after a failed read. */
 function useProjectsLoaded(): void {
   const { auth, ready } = useAuth();
+  const enabled = useProjects((s) => projectsEnabled(s));
+  useEffect(() => {
+    if (!enabled) return;
+    try {
+      localStorage.setItem(PROJECTS_SEEN_KEY, '1');
+    } catch {
+      // Without storage the groups are fetched when they are first drawn.
+    }
+  }, [enabled]);
   useEffect(() => {
     if (!ready) return;
+    // The groups' chunk travels with the projects request when this service had projects before,
+    // so the list does not draw flat and then re-sort when the chunk arrives.
+    if (projectsSeenBefore()) void import('./SidebarProjects.tsx').catch(() => undefined);
     void loadProjects(auth);
     const onVisible = (): void => {
       if (!document.hidden && useProjects.getState().status === 'failed') void loadProjects(auth);

@@ -196,6 +196,8 @@ describe('two turns at once', () => {
   });
 
   it('stops one and leaves the other answering', async () => {
+    // The log ring outlives a test: only entries written from here on are this test's.
+    const earlier = new Set(logger.snapshot());
     const svc = service();
     restore = svc.stub.restore;
     const a = useChatStore.getState().createConversation();
@@ -217,6 +219,8 @@ describe('two turns at once', () => {
   });
 
   it('stamps each turn’s log lines with its own session', async () => {
+    // The log ring outlives a test: only entries written from here on are this test's.
+    const earlier = new Set(logger.snapshot());
     const svc = service();
     restore = svc.stub.restore;
     const a = useChatStore.getState().createConversation();
@@ -231,7 +235,9 @@ describe('two turns at once', () => {
     svc.finish(sessionB, 'b');
     await Promise.all([first, second]);
 
-    const timings = logger.snapshot().filter((entry) => entry.message === 'turn.timing');
+    const timings = logger
+      .snapshot()
+      .filter((entry) => !earlier.has(entry) && entry.message === 'turn.timing');
     expect(new Set(timings.map((entry) => entry.sessionId))).toEqual(new Set([sessionA, sessionB]));
   });
 });

@@ -221,7 +221,8 @@ describe('the strip', () => {
       key: 'Enter',
     });
     const menu = await screen.findByRole('menu');
-    expect(within(menu).getByText('Needs you')).toBeTruthy();
+    // The list is a lazy chunk: the first menu opened in a run shows "Reading…" first.
+    expect(await within(menu).findByText('Needs you')).toBeTruthy();
     const next = within(menu).getByRole('menuitem', { name: /^Go to next/ });
     expect(next.textContent).toMatch(/oldest · /);
     void ids;

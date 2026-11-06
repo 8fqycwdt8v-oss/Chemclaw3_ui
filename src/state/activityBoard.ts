@@ -83,7 +83,8 @@ export function boardModel(
   const today = startOfDay(now);
   const live = new Map<string, ActivityJob[]>();
   for (const job of activity?.jobs ?? []) {
-    if (!job.running) continue;
+    // A question waiting on the person is listed with the runs but is not one.
+    if (!job.running || job.kind === 'awaiting') continue;
     live.set(job.sessionId, [...(live.get(job.sessionId) ?? []), job]);
   }
   const turnElsewhere = new Set(

@@ -53,9 +53,11 @@ export function JobFeed(): React.JSX.Element | null {
   const visible = jobFeed.filter((j) => !j.dismissed).sort((a, b) => b.receivedAt - a.receivedAt);
   const unseen = visible.filter((j) => !j.seen).length;
   // Folded again once everything has been seen, whatever was chosen before.
-  useEffect(() => {
+  const [lastUnseen, setLastUnseen] = useState(unseen);
+  if (unseen !== lastUnseen) {
+    setLastUnseen(unseen);
     if (unseen === 0) setShown(null);
-  }, [unseen]);
+  }
   const open = shown ?? (visible.length === 1 && unseen === 1);
 
   const onDismiss = (items: { jobId: string; sessionId: string }[]): void => {

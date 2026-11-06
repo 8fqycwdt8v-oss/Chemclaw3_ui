@@ -245,7 +245,7 @@ export function TopBar({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={
-                  unreadNotices > 0 ? `Notifications, ${unreadNotices} new` : 'Notifications'
+                  unreadNotices > 0 ? `Notifications, ${unreadNotices} unread` : 'Notifications'
                 }
                 className="relative"
                 onClick={() => setNotices('bell')}

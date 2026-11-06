@@ -125,7 +125,7 @@ describe('the bell', () => {
         });
       }
     });
-    const bell = screen.getByRole('button', { name: 'Notifications, 2 new' });
+    const bell = screen.getByRole('button', { name: 'Notifications, 2 unread' });
     expect(bell.textContent).toBe('2');
     fireEvent.click(bell);
     expect(await screen.findByRole('dialog', { name: 'Notifications' })).toBeTruthy();

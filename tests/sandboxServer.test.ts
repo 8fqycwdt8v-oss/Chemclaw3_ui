@@ -347,8 +347,8 @@ describe('the sandbox beside ALLOW_FRAMING', () => {
 
 describe('HTML_SCRIPTS_DEFAULT', () => {
   it.each([
-    // Unset: nothing an agent wrote runs until a person presses "Run scripts" (Issue 25).
-    [{}, false],
+    // Unset: scripts run (owner decision); `off` is the kill switch.
+    [{}, true],
     [{ HTML_SCRIPTS_DEFAULT: 'on' }, true],
     [{ HTML_SCRIPTS_DEFAULT: 'ON' }, true],
     [{ HTML_SCRIPTS_DEFAULT: 'OFF' }, false],

@@ -161,7 +161,7 @@ const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]
 const SESSION_CURSOR = /^[A-Za-z0-9_-]{1,200}$/;
 
 /** A user-stream cursor: `<event id>-<launch seq>`, both up to 18 digits (`_CURSOR` upstream). */
-const EVENTS_CURSOR = /^[0-9]{1,18}-[0-9]{1,18}$/;
+export const EVENTS_CURSOR = /^[0-9]{1,18}-[0-9]{1,18}$/;
 
 /** A route that takes no query at all: any key is refused, not forwarded for the service to ignore. */
 const noQuery = onlyKeys({});
@@ -214,6 +214,11 @@ export interface Route {
    * says so with `x-chemclaw-poll: 1` (`POLL_HEADER`, honoured on these routes only), and renews the idle clock otherwise.
    */
   pollable?: boolean;
+  /**
+   * True for a stream resumed by `Last-Event-ID`: the header must be an `EVENTS_CURSOR` or the
+   * request is refused, so a page cannot send the service a value it never issued.
+   */
+  resumable?: boolean;
   /**
    * True for the streams held per signed-in session without limit from the service's side: the
    * BFF counts them and refuses the one past `MAX_EVENT_STREAMS_PER_SESSION`.
@@ -336,6 +341,7 @@ export const ROUTES: readonly Route[] = [
     sse: true,
     background: true,
     capped: true,
+    resumable: true,
   },
   // What the caller's conversations are doing now, in one answer.
   {
@@ -656,6 +662,8 @@ export interface ResolvedRoute {
   capped: boolean;
   /** See `Route.pollable`. */
   pollable: boolean;
+  /** See `Route.resumable`. */
+  resumable: boolean;
   /**
    * The route's shape (`/sessions/{id}/messages`), used as the log/metrics label so ids never
    * become series.
@@ -707,6 +715,7 @@ export function resolveRoute(method: string, path: string, search = ''): Resolve
         background: route.background === true,
         capped: route.capped === true,
         pollable: route.pollable === true,
+        resumable: route.resumable === true,
         template: route.target(templateGroups(route)),
       };
     }

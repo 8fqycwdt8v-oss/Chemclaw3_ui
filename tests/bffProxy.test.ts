@@ -151,6 +151,16 @@ describe('a signed-in request', () => {
     expect(stray.status).toBe(404);
   });
 
+  it('refuses a Last-Event-ID that is not a cursor the service issues', async () => {
+    const cookie = [...browser.cookies(stack.origin)].map(([k, c]) => `${k}=${c.value}`).join('; ');
+    for (const bad of ['garbage', '1-2-3', '-1-2', '12', '1'.repeat(19) + '-1']) {
+      const res = await fetch(`${stack.bffUrl}/api/events`, {
+        headers: { cookie, ...CSRF, accept: 'text/event-stream', 'last-event-id': bad },
+      });
+      expect(res.status, bad).toBe(400);
+    }
+  });
+
   it('drops a Set-Cookie the service sends, so it cannot plant a cookie on this origin', async () => {
     const res = await browser.request(`${stack.origin}/api/sessions`, { headers: CSRF });
     expect(res.headers.get('set-cookie')).toBeNull();

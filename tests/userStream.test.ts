@@ -299,6 +299,36 @@ describe('the user stream', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('never adopts a frame id of another shape as its resume cursor', async () => {
+    const stop = new AbortController();
+    const odd = frame('not a cursor\\u0000', {
+      type: 'job_completed',
+      job_id: 'j9',
+      session_id: SID,
+      summary: {},
+    });
+    const calls = stubFetch([sse(ready('7-0') + odd), sse(ready('7-0'), true)], stop);
+    const memory = newUserStreamMemory();
+    const { sink: s, seen } = sink();
+    const run = runUserStream(auth, stop.signal, memory, s);
+    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: WAIT_MS });
+    stop.abort();
+    await drive(run);
+    expect(seen.jobs).toHaveLength(1);
+    expect(calls[1]?.headers['last-event-id']).toBe('7-0');
+  });
+
+  it('does not hot-loop when the service refuses a cursor it was never given', async () => {
+    const stop = new AbortController();
+    const calls = stubFetch([status(422), status(422), sse(ready('1-0'), true)], stop);
+    const run = runUserStream(auth, stop.signal, newUserStreamMemory(), sink().sink);
+    await new Promise((r) => setTimeout(r, 200));
+    // A refusal with no cursor to blame is a failed connect, met with a backoff, not an instant retry.
+    expect(calls.length).toBeLessThanOrEqual(1);
+    stop.abort();
+    await drive(run);
+  });
+
   it('starts over from now when the service refuses its cursor', async () => {
     const stop = new AbortController();
     const calls = stubFetch([status(422), sse(ready('1-0'), true)], stop);

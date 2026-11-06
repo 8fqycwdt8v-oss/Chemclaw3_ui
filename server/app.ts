@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import sirv from 'sirv';
 import { cfg, isRdkitWorkerScript, RDKIT_WORKER_CSP } from './config.ts';
 import { POLL_HEADER } from '../shared/auth.ts';
-import { resolveRoute } from './routes.ts';
+import { EVENTS_CURSOR, resolveRoute } from './routes.ts';
 import { proxy } from './proxy.ts';
 import { serveConfigJs } from './runtimeConfig.ts';
 import { log } from './log.ts';
@@ -229,6 +229,7 @@ function proxyAsSession(
     background: boolean;
     capped: boolean;
     pollable: boolean;
+    resumable: boolean;
   },
   query: string,
   trace: RequestTrace,
@@ -238,6 +239,14 @@ function proxyAsSession(
   if (refusal) {
     auth.refuse(res, refusal);
     return;
+  }
+  if (route.resumable) {
+    const resume = req.headers['last-event-id'];
+    if (resume !== undefined && !(typeof resume === 'string' && EVENTS_CURSOR.test(resume))) {
+      res.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end('{"detail":"invalid Last-Event-ID","code":"invalid_cursor"}');
+      return;
+    }
   }
   // A read the page makes on its own schedule does not count as the person being there.
   const background = route.background || (route.pollable && req.headers[POLL_HEADER] === '1');

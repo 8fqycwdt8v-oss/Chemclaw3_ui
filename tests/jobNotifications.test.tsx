@@ -97,7 +97,8 @@ describe('a tab restored in the background', () => {
         );
     });
 
-    expect(constructed.map((n) => n.tag)).toEqual(['fresh']);
+    expect(constructed).toHaveLength(1);
+    expect(constructed[0]?.tag.startsWith(`fresh:${SID}:`)).toBe(true);
     unmount();
   });
 });

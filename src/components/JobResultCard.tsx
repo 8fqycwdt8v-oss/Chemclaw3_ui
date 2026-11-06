@@ -4,9 +4,9 @@
  * assumed; an unknown shape renders just the id.
  */
 
-import { CircleX, FileText } from 'lucide-react';
+import { Ban, CircleAlert, CircleX, FileText } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import type { JobSummary } from '../../shared/events.ts';
+import type { JobOutcome, JobSummary } from '../../shared/events.ts';
 import { EXHIBIT_ID_RE } from '../../shared/exhibitConstants.ts';
 import { keys, queryClient } from '../api/queryClient.ts';
 import { formatEnergy } from '../lib/format.ts';
@@ -112,10 +112,30 @@ export function JobResultCard({
 export function JobFailureCard({
   jobId,
   reason,
+  outcome = 'failed',
 }: {
   jobId: string;
   reason: string;
+  /** How it ended. Only `failed` is a failure; the person's own stop and an unrecorded end are not. */
+  outcome?: JobOutcome;
 }): React.JSX.Element {
+  if (outcome !== 'failed') {
+    const stopped = outcome === 'cancelled';
+    const Icon = stopped ? Ban : CircleAlert;
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Icon
+          aria-hidden
+          className={`size-3.5 shrink-0 ${stopped ? 'text-ink-muted' : 'text-warn-ink'}`}
+        />
+        <span className="text-sm font-medium">
+          {stopped ? 'Calculation cancelled' : 'Calculation ended — no result recorded'}
+        </span>
+        <Badge tone={stopped ? 'neutral' : 'warn'}>{stopped ? 'cancelled' : 'no result'}</Badge>
+        <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>
+      </div>
+    );
+  }
   return (
     <>
       <div className="mb-2 flex flex-wrap items-center gap-2">

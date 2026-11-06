@@ -294,11 +294,24 @@ describe('where it is shown', () => {
   it('as an OS notification when the tab is hidden, opted in, and permitted', () => {
     hide(true);
     deliver(event());
-    // Generic unless details were asked for: nothing of the answer, the project or the summary.
+    // Generic unless details were asked for: nothing of the answer, the project, the summary or the
+    // conversation's title (which starts as the person's own question).
     expect(shown.map((n) => [n.title, n.tag, n.body])).toEqual([
-      ['Chemclaw', 'answer:a1', 'Answer ready in Ligand screen'],
+      ['Chemclaw', 'answer:a1', 'Answer ready'],
     ]);
     expect(useToasts.getState().items).toEqual([]);
+  });
+
+  it('names a conversation in a generic notification only when the person named it themselves', () => {
+    hide(true);
+    useChatStore.setState((s) => ({
+      conversations: {
+        ...s.conversations,
+        c1: { ...(s.conversations.c1 as Conversation), customTitle: true },
+      },
+    }));
+    deliver(event());
+    expect(shown.map((n) => n.body)).toEqual(['Answer ready in Ligand screen']);
   });
 
   it('says what it is about only when the person opted in to details', () => {

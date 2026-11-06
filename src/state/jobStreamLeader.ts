@@ -23,14 +23,21 @@
 
 import type { AwaitingAnswerEvent, JobTerminalEvent } from '../../shared/events.ts';
 
-/** The channel name, one per origin. Exported so tests can script a peer tab. */
+/** The channel's base name. Exported so tests can script a peer tab. */
 export const CHANNEL = 'chemclaw.job-streams';
 
 /**
- * The Web Lock whose holder leads. Separate from `CHANNEL` (different namespaces). Exported for
- * tests.
+ * The base name of the Web Lock whose holder leads. Separate from `CHANNEL` (different
+ * namespaces). Exported for tests.
  */
 export const LOCK = 'chemclaw.job-streams.leader';
+
+/**
+ * A channel or lock name is per account: one origin can hold tabs of two accounts (a stale tab of
+ * the person who signed out), and one must neither lead for the other nor relay into it.
+ */
+export const scopedName = (base: string, account: string | null | undefined): string =>
+  `${base}.${encodeURIComponent(account || 'anon')}`;
 
 /** How often a follower re-states what it wants watched; the message is also its keepalive. */
 const ANNOUNCE_MS = 1_000;
@@ -45,8 +52,21 @@ export const INTEREST_LEASE_MS = 5 * 60 * 1_000;
 
 /** What a leader tells the other tabs. Everything here is structured-clone safe. */
 export type Note =
-  /** `backlog`: the run is long over by the time it was found; recorded, not announced. */
-  | { kind: 'job'; event: JobTerminalEvent; sessionId: string; backlog?: boolean }
+  /**
+   * `backlog`: the run is long over by the time it was found; recorded, not announced. `seq` is
+   * the launch the frame was of, when its id said.
+   */
+  | {
+      kind: 'job';
+      event: JobTerminalEvent;
+      sessionId: string;
+      backlog?: boolean;
+      seq?: string;
+      /** Of a launch later than any ending held, though no `seq` says so. */
+      relaunch?: boolean;
+    }
+  /** A run began again: an ending held for an earlier launch of it is out of date. */
+  | { kind: 'job_started'; jobId: string; sessionId: string; seq?: string }
   | { kind: 'awaiting'; event: AwaitingAnswerEvent }
   /** An artefact moved in a watched session; the receiver refetches that session's list. */
   | { kind: 'exhibit'; sessionId: string }
@@ -135,6 +155,58 @@ function mintId(): string {
 
 /** Is this something one of our tabs sent? Another version of this app in another tab is the
  *  realistic sender of anything else, so the shape is checked rather than assumed. */
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+/**
+ * Whether a note has the shape its kind needs. A note is applied to the store as sent, so a stale
+ * tab of another version, or anything else that can post on the channel, is checked here rather
+ * than trusted.
+ */
+export function isNote(note: unknown): note is Note {
+  if (!isRecord(note)) return false;
+  switch (note.kind) {
+    case 'job': {
+      const { event } = note;
+      return (
+        isRecord(event) &&
+        (event.type === 'job_completed' || event.type === 'job_failed') &&
+        isString(event.job_id) &&
+        isString(note.sessionId) &&
+        (note.backlog === undefined || typeof note.backlog === 'boolean') &&
+        (note.relaunch === undefined || typeof note.relaunch === 'boolean') &&
+        (note.seq === undefined || isString(note.seq))
+      );
+    }
+    case 'job_started':
+      return (
+        isString(note.jobId) &&
+        isString(note.sessionId) &&
+        (note.seq === undefined || isString(note.seq))
+      );
+    case 'awaiting': {
+      const { event } = note;
+      return (
+        isRecord(event) &&
+        event.type === 'awaiting_answer' &&
+        isString(event.request_id) &&
+        isString(event.state)
+      );
+    }
+    case 'exhibit':
+      return isString(note.sessionId);
+    case 'health':
+      return (
+        Array.isArray(note.failing) &&
+        note.failing.every(isString) &&
+        typeof note.throttled === 'boolean'
+      );
+    default:
+      return false;
+  }
+}
+
 function isMessage(data: unknown): data is Message {
   if (typeof data !== 'object' || data === null) return false;
   const { type, from } = data as { type?: unknown; from?: unknown };
@@ -145,14 +217,19 @@ function isMessage(data: unknown): data is Message {
     const { sessions } = data as { sessions?: unknown };
     return Array.isArray(sessions) && sessions.every((s) => typeof s === 'string');
   }
-  return type === 'hello' || type === 'note';
+  if (type === 'note') return isNote((data as { note?: unknown }).note);
+  return type === 'hello';
 }
 
 /**
  * Join the election. `deliver` applies a note to the store; it runs for the leader's own notes too,
  * so leader and followers share one path.
  */
-export function createStreamLeader(deliver: (note: Note) => void): StreamLeader {
+export function createStreamLeader(
+  deliver: (note: Note) => void,
+  /** The signed-in account, which scopes the channel and the lock to it. */
+  account?: string | null,
+): StreamLeader {
   const id = mintId();
   const listeners = new Set<() => void>();
   let leader = false;
@@ -166,8 +243,9 @@ export function createStreamLeader(deliver: (note: Note) => void): StreamLeader 
     for (const listener of listeners) listener();
   };
 
-  const channel = openChannel();
+  const channel = openChannel(scopedName(CHANNEL, account));
   const locks = lockManager();
+  const lockName = scopedName(LOCK, account);
   // No channel or no lock manager: every tab leads and watches only its own (never "watch
   // nothing"). One branch for both, since a half-coordinated mode would either need a hand-run
   // election or open the same streams in every tab.
@@ -252,7 +330,7 @@ export function createStreamLeader(deliver: (note: Note) => void): StreamLeader 
     if (closed || requested) return;
     requested = true;
     void locks
-      .request(LOCK, { mode: 'exclusive' }, () => {
+      .request(lockName, { mode: 'exclusive' }, () => {
         return new Promise<void>((resolve) => {
           if (closed) {
             resolve();
@@ -393,10 +471,10 @@ export function createStreamLeader(deliver: (note: Note) => void): StreamLeader 
 
 /** `new BroadcastChannel`, or `null` where there is none. Constructing one can throw in a sandboxed
  *  or partitioned context, which is a reason to lead alone rather than a reason to fail. */
-function openChannel(): BroadcastChannel | null {
+function openChannel(name: string): BroadcastChannel | null {
   if (typeof BroadcastChannel === 'undefined') return null;
   try {
-    return new BroadcastChannel(CHANNEL);
+    return new BroadcastChannel(name);
   } catch {
     return null;
   }

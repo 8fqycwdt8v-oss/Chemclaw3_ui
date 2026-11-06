@@ -64,6 +64,8 @@ export interface JobSummary {
    * first.
    */
   exhibit_id?: string;
+  /** The note's reference, as the per-session push carries it. */
+  note_ref?: string;
   [key: string]: unknown;
 }
 
@@ -140,7 +142,20 @@ const toolQueuedEvent = refine('tool_queued', G.toolQueuedEvent, {
   state: oneOf(['queued', 'running'] as const, 'queued'),
 });
 const jobCompletedEvent = refine('job_completed', G.jobCompletedEvent, { summary: jobSummary() });
-const jobFailedEvent = G.jobFailedEvent;
+/**
+ * How a run that did not complete ended. The service names it on the per-user stream
+ * (`GET /events`); the pinned document does not carry it yet, so it is declared here, beside the
+ * schema it extends, and read tolerantly: anything else, or nothing, is an ordinary failure.
+ * `cancelled` is the person's own stop, `unknown` an ending with no result on record.
+ */
+export const JOB_OUTCOMES = ['failed', 'cancelled', 'unknown'] as const;
+export type JobOutcome = (typeof JOB_OUTCOMES)[number];
+
+// Not `refine`: that only restates a field the generated member has, and `outcome` is not one.
+const jobFailedEvent = v.object({
+  ...G.jobFailedEvent.entries,
+  outcome: oneOf(JOB_OUTCOMES, 'failed'),
+});
 const awaitingAnswerEvent = G.awaitingAnswerEvent;
 const streamReadyEvent = G.streamReadyEvent;
 const capabilityDegradedEvent = G.capabilityDegradedEvent;
@@ -192,7 +207,7 @@ export type JobStartedEvent = Loosen<
 >;
 export type ToolQueuedEvent = Loosen<v.InferOutput<typeof toolQueuedEvent>, 'waiting'>;
 export type JobCompletedEvent = Loosen<v.InferOutput<typeof jobCompletedEvent>, 'session_id'>;
-export type JobFailedEvent = Loosen<v.InferOutput<typeof jobFailedEvent>, 'session_id'>;
+export type JobFailedEvent = Loosen<v.InferOutput<typeof jobFailedEvent>, 'session_id' | 'outcome'>;
 export type AwaitingAnswerEvent = Loosen<v.InferOutput<typeof awaitingAnswerEvent>, 'session_id'>;
 /** The first frame of the user stream (`GET /events`): where this connection reads from. */
 export type StreamReadyEvent = v.InferOutput<typeof streamReadyEvent>;
@@ -258,6 +273,10 @@ export type ChemclawEvent =
   | ErrorEvent;
 
 export type ChemclawEventType = ChemclawEvent['type'];
+
+/** How a run's ending reads: a frame that says nothing is a failure. */
+export const outcomeOf = (event: { outcome?: unknown }): JobOutcome =>
+  event.outcome === 'cancelled' || event.outcome === 'unknown' ? event.outcome : 'failed';
 
 /** The conversation a frame names, or `null` when the service did not say (`''` or absent). */
 export function sessionIdOf(event: { session_id?: string }): string | null {

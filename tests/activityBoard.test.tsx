@@ -371,7 +371,9 @@ describe('reading the snapshot', () => {
         ),
     );
     expect((await refreshActivity(() => Promise.resolve(null))).state).toBe('ok');
-    expect(Object.keys(useKnownJobs.getState().jobs)).toEqual(['j1']);
+    expect(Object.values(useKnownJobs.getState().jobs).map((j) => [j.jobId, j.sessionId])).toEqual([
+      ['j1', 's'],
+    ]);
     // And the conversation it says has a turn running elsewhere reads as such.
     expect(useKnownJobs.getState().sessions).toEqual({ s: { turnRunning: true, awaiting: 0 } });
     ok.restore();

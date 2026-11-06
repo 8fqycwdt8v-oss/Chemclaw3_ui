@@ -19,7 +19,10 @@ import { api, type TokenGetter, type DurableJobStatus } from '../api/client.ts';
 import { normalizeEvent, type JobTerminalEvent } from '../../shared/events.ts';
 import { ApiError } from '../api/errors.ts';
 import { logger } from '../lib/logger.ts';
-import type { ChatState } from './chatStore.ts';
+import { useChatStore, type ChatState } from './chatStore.ts';
+import { useActivitySnapshot } from './knownJobs.ts';
+import { viewedAt } from './turns.ts';
+import { closedBy, feedEndings, runKey } from './runs.ts';
 import type { StreamLeader } from './jobStreamLeader.ts';
 import { RECONCILE_WINDOW_MS, TERMINAL_STATUSES, isTerminalJobStatus } from './jobRules.ts';
 
@@ -28,56 +31,53 @@ export { RECONCILE_WINDOW_MS, isTerminalJobStatus };
 /** How many runs one takeover asks about, at most. Each is one `GET /jobs/{id}`. */
 export const RECONCILE_MAX_JOBS = 10;
 
-/**
- * A run launched longer ago than this was over, if it is over, long before anyone could act on
- * news of it: its ending is recorded as seen and announces nothing.
- */
-export const BACKLOG_AGE_MS = 6 * 60 * 60 * 1000;
-
 /** One run the account saw launched and has not seen end. */
 export interface AwaitedJob {
   jobId: string;
   sessionId: string;
   startedAt: number;
+  /** When it ended, if the snapshot dated it (`ActivityJob.endedAt`). */
+  endedAt?: number | null;
 }
 
 /**
  * The runs this store saw launched and never saw end, newest first, bounded — derived from the
- * store.
+ * store. Each transcript is read once, in order, so a run launched again after an ending reads as
+ * open; a pending question (`kind: 'awaiting'`) is not a run.
  */
 export function awaitedJobs(
   state: ChatState,
   now = Date.now(),
   limit = RECONCILE_MAX_JOBS,
 ): AwaitedJob[] {
-  const ended = new Set(state.jobFeed.map((item) => item.event.job_id));
+  const seenEnd = feedEndings(state.jobFeed);
   const found = new Map<string, AwaitedJob>();
   for (const conversation of Object.values(state.conversations)) {
     const sessionId = conversation.sessionId;
     if (!sessionId) continue;
+    const open = new Map<string, AwaitedJob>();
     for (const message of conversation.messages) {
       const trace = 'trace' in message ? message.trace : undefined;
       if (!Array.isArray(trace)) continue;
       for (const entry of trace) {
-        if (entry.kind === 'job_completed' && entry.job?.jobId) ended.add(entry.job.jobId);
-        if (entry.kind === 'job_failed' && entry.jobFailure?.jobId) {
-          ended.add(entry.jobFailure.jobId);
+        const ending =
+          (entry.kind === 'job_completed' && entry.job?.jobId) ||
+          (entry.kind === 'job_failed' && entry.jobFailure?.jobId) ||
+          null;
+        if (ending) {
+          open.delete(ending);
+          continue;
         }
-      }
-      for (const entry of trace) {
         if (entry.kind !== 'job_started' || !entry.job?.jobId || entry.job.settled) continue;
-        if (entry.at <= now - RECONCILE_WINDOW_MS) continue;
-        const known = found.get(entry.job.jobId);
-        if (!known || entry.at > known.startedAt) {
-          found.set(entry.job.jobId, { jobId: entry.job.jobId, sessionId, startedAt: entry.at });
-        }
+        if (entry.job.kind === 'awaiting' || entry.at <= now - RECONCILE_WINDOW_MS) continue;
+        // An ending this browser saw after the launch closes it; one before it was an earlier run.
+        if (closedBy(seenEnd.get(runKey(entry.job.jobId, sessionId)), entry.at)) continue;
+        open.set(entry.job.jobId, { jobId: entry.job.jobId, sessionId, startedAt: entry.at });
       }
     }
+    for (const job of open.values()) found.set(runKey(job.jobId, sessionId), job);
   }
-  return [...found.values()]
-    .filter((job) => !ended.has(job.jobId))
-    .sort((a, b) => b.startedAt - a.startedAt)
-    .slice(0, limit);
+  return [...found.values()].sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);
 }
 
 /**
@@ -105,8 +105,34 @@ export function terminalEventFrom(
           // The service's own cause when it has one; otherwise the state word, because
           // `cancelled` or `timed_out` is itself the reason and "" would say nothing.
           reason: status.summary || status.status,
+          // A stop the person asked for is not a failure; every other end that is not a
+          // completion is one.
+          outcome: status.status === 'cancelled' ? 'cancelled' : 'failed',
         });
   return event && (event.type === 'job_completed' || event.type === 'job_failed') ? event : null;
+}
+
+/**
+ * Whether a run's ending is old news: it ended before the person last looked at the conversation,
+ * so there is nothing in it they have not seen. The end is what ages it, not the launch: a run
+ * started at 17:00 that ended at 23:00 is unread the next morning. The end is the snapshot's
+ * (`ended_at`); where the service gave none, the run ended some time ago and nobody has looked
+ * since, so it is news. A launch of unknown time is never what makes a run old.
+ */
+export function isBacklog(job: AwaitedJob): boolean {
+  const snapshot = useActivitySnapshot.getState().result;
+  const dated =
+    job.endedAt ??
+    (snapshot?.state === 'ok'
+      ? snapshot.activity.jobs.find(
+          (j) => j.jobId === job.jobId && j.sessionId === job.sessionId && !j.running,
+        )?.endedAt
+      : null);
+  if (!dated) return false;
+  const conversation = Object.values(useChatStore.getState().conversations).find(
+    (c) => c.sessionId === job.sessionId,
+  );
+  return conversation !== undefined && dated <= viewedAt(conversation);
 }
 
 /** What one read of the registry found. `unknown` is any failure: the run is still open to us. */
@@ -137,11 +163,17 @@ export async function checkJob(
       job.sessionId,
     );
     if (!event) return 'open';
+    const held = useChatStore
+      .getState()
+      .jobFeed.find((item) => item.event.job_id === job.jobId && item.sessionId === job.sessionId);
     tab.publish({
       kind: 'job',
       event,
       sessionId: job.sessionId,
-      backlog: Date.now() - job.startedAt > BACKLOG_AGE_MS,
+      backlog: isBacklog(job),
+      // The run was asked about because it is open, and an ending is held for it: it began again
+      // after that ending, and this one is of the new launch.
+      ...(held && job.startedAt > held.receivedAt ? { relaunch: true } : {}),
     });
     return 'ended';
   } catch (error) {

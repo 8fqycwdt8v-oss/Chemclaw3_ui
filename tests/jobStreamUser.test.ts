@@ -55,6 +55,10 @@ function serve(onUser: (init?: RequestInit) => Response): void {
   requested = [];
   globalThis.fetch = ((url: string, init?: RequestInit) => {
     requested.push(String(url).replace(/^.*\/api/, ''));
+    // The registry has no record of it, which is what an ending with nothing to add is read as.
+    if (/\/jobs\//.test(String(url))) {
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    }
     if (/\/events$/.test(String(url)) && !/sessions\//.test(String(url))) {
       return Promise.resolve(onUser(init));
     }
@@ -125,7 +129,45 @@ describe('a service with the user stream', () => {
     expect(item).toMatchObject({ sessionId: B, conversationId: 'c2' });
     expect(useChatStore.getState().awaiting).toEqual(['await-9']);
     // And which conversation the question is in, for the sidebar.
-    expect(useKnownJobs.getState().awaitingRequests).toEqual({ 'await-9': C });
+    expect(useKnownJobs.getState().awaitingRequests).toEqual({
+      'await-9': { sessionId: C, at: expect.any(Number) },
+    });
+    unmount();
+  });
+
+  it('asks the snapshot again when a question opens, which is what drops one answered elsewhere', async () => {
+    let push: (text: string) => void = () => undefined;
+    serve(
+      (init) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              const enc = new TextEncoder();
+              controller.enqueue(
+                enc.encode(
+                  'id: 5-0\nevent: stream_ready\ndata: {"type":"stream_ready","cursor":"5-0"}\n\n',
+                ),
+              );
+              push = (text) => controller.enqueue(enc.encode(text));
+              init?.signal?.addEventListener('abort', () =>
+                controller.error(new DOMException('x', 'AbortError')),
+              );
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        ),
+    );
+    const { unmount } = renderHook(() => useJobStreams());
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    // Let the takeover's own reads settle, then count from here.
+    await new Promise((r) => setTimeout(r, 1_200));
+    const before = refresh.mock.calls.length;
+    push(
+      `id: 7-0\nevent: awaiting_answer\ndata: ${JSON.stringify({ type: 'awaiting_answer', request_id: 'await-9', state: 'waiting', session_id: C })}\n\n`,
+    );
+    await vi.waitFor(() => expect(refresh.mock.calls.length).toBeGreaterThan(before), {
+      timeout: 3_000,
+    });
     unmount();
   });
 

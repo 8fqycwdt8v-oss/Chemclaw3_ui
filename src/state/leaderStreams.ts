@@ -24,6 +24,9 @@ import {
   type UserStreamSink,
 } from './userStream.ts';
 import { refreshActivity } from './activitySync.ts';
+import { withReportLink } from './reportLink.ts';
+import { runKey } from './runs.ts';
+import { isStreamCap } from './userStream.ts';
 import { CSRF_HEADER, CSRF_VALUE } from '../../shared/auth.ts';
 
 /**
@@ -89,33 +92,63 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
         const before = new Set(Object.keys(useKnownJobs.getState().jobs));
         const result = await refreshActivity(auth);
         if (result.state !== 'ok' || !joined.isLeader()) return;
-        const stillOpen = new Set(
-          result.activity.jobs.filter((j) => j.running).map((j) => j.jobId),
+        const keyOf = (j: { jobId: string; sessionId: string }): string =>
+          runKey(j.jobId, j.sessionId);
+        const stillOpen = new Set(result.activity.jobs.filter((j) => j.running).map(keyOf));
+        const ended = new Map(
+          result.activity.jobs.filter((j) => !j.running).map((j) => [keyOf(j), j]),
         );
-        const ended = new Set(result.activity.jobs.filter((j) => !j.running).map((j) => j.jobId));
         // Runs this browser awaited that have ended, and runs the last snapshot had open that
         // this one does not: the ending's frame may have been missed.
-        const state = useChatStore.getState();
-        const asked = awaitedJobs(state);
+        const asked = awaitedJobs(useChatStore.getState());
         const vanished = [...before]
-          .filter((id) => !stillOpen.has(id))
-          .map((id) => result.activity.jobs.find((j) => j.jobId === id))
+          .filter((key) => !stillOpen.has(key))
+          .map((key) => ended.get(key))
           .filter((j): j is NonNullable<typeof j> => j !== undefined)
-          .map((j) => ({ jobId: j.jobId, sessionId: j.sessionId, startedAt: j.startedAt ?? 0 }));
-        const byId = new Map([...vanished, ...asked].map((j) => [j.jobId, j]));
+          .map((j) => ({
+            jobId: j.jobId,
+            sessionId: j.sessionId,
+            startedAt: j.startedAt ?? 0,
+            endedAt: j.endedAt ?? null,
+          }));
+        const byKey = new Map([...vanished, ...asked].map((j) => [keyOf(j), j]));
         await Promise.all(
-          [...byId.values()]
-            .filter((j) => ended.has(j.jobId))
-            .map((j) => checkJob(joined, j, auth)),
+          [...byKey.values()]
+            .filter((j) => ended.has(keyOf(j)))
+            .map((j) =>
+              checkJob(joined, { ...j, endedAt: ended.get(keyOf(j))?.endedAt ?? null }, auth),
+            ),
         );
         tracker.wake();
       })();
     }, 800);
   };
 
+  /**
+   * Frames about runs are published in the order they came, though an ending may wait on a read
+   * for its report: a start that follows an ending must not overtake it.
+   */
+  let runFrames: Promise<void> = Promise.resolve();
+  const inOrder = (publish: () => Promise<void> | void): void => {
+    runFrames = runFrames.then(publish).catch(() => undefined);
+  };
+
   const sink: UserStreamSink = {
-    job: (event, sessionId) => joined.publish({ kind: 'job', event, sessionId }),
-    awaiting: (event) => joined.publish({ kind: 'awaiting', event }),
+    job: (event, sessionId, seq) =>
+      inOrder(async () => {
+        const enriched = await withReportLink(auth, event, sessionId);
+        joined.publish({ kind: 'job', event: enriched, sessionId, ...(seq ? { seq } : {}) });
+      }),
+    started: (jobId, sessionId, seq) =>
+      inOrder(() =>
+        joined.publish({ kind: 'job_started', jobId, sessionId, ...(seq ? { seq } : {}) }),
+      ),
+    awaiting: (event) => {
+      joined.publish({ kind: 'awaiting', event });
+      // A question opened or closed: the snapshot counts what this person can still answer, and is
+      // what a question answered on another device is dropped by.
+      reconcile();
+    },
     exhibit: (sessionId) => joined.publish({ kind: 'exhibit', sessionId }),
     refresh: reconcile,
     health: (failing) => {
@@ -267,7 +300,7 @@ async function openStream(
         // The header's presence picks the branch; parsing only supplies the number (as in
         // `errorFromStatus`).
         const header = res.headers.get('retry-after');
-        if (header?.trim()) {
+        if (header?.trim() && !isStreamCap(res.headers)) {
           // Present but unreadable: use the backoff, never `sleep(0)`.
           const wait = retryAfterSeconds(header);
           // Limiter refusals count as failed connects; past the reporting threshold the backoff

@@ -41,35 +41,74 @@ export const USER_STREAM_KEY = '*';
 const DEDUPE_CAPACITY = 500;
 
 /**
- * What identifies a frame the service may send twice: job frames by job and ending, a question by
- * request and state, an artefact by id and revision. `null` for a frame that is not deduplicated.
+ * How long a connection must stay open after `stream_ready` before it counts as working. A service
+ * that opens the stream, says ready and then ends it with an `error` frame is not delivering, and
+ * must meet a growing backoff rather than an immediate retry.
  */
-export function frameKey(event: ChemclawEvent): string | null {
+export const USER_STREAM_HEALTHY_MS = 5_000;
+
+/**
+ * A frame's SSE id is `<event id>-<seq>`: the row's own id, and the launch count of its run (a run
+ * the service re-executes under the same job id reopens with a new seq). The string as a whole is
+ * not stable across replays (a resume re-sends rows under the cursor of the moment), so each half
+ * is used for what it identifies. `null` for an id of another shape or none.
+ */
+export function parseFrameId(
+  id: string | null | undefined,
+): { eventId: string; seq: string } | null {
+  const match = /^([0-9]{1,18})-([0-9]{1,18})$/.exec(id ?? '');
+  return match ? { eventId: match[1] as string, seq: match[2] as string } : null;
+}
+
+/**
+ * What identifies a frame the service may send twice. A job frame is one run's start or ending:
+ * job, conversation and seq, so a run re-executed under the same job id is not the earlier run's
+ * frame again. A question or an artefact is one row: its event id, so a question the service asks
+ * again under the same request id (a deterministic hash) after it expired or was answered is a new
+ * frame. A service that sends no usable id gets the coarser key it always had. `null` for a frame
+ * that is not deduplicated.
+ */
+export function frameKey(event: ChemclawEvent, frameId?: string | null): string | null {
+  const id = parseFrameId(frameId);
   switch (event.type) {
     case 'job_started':
     case 'job_completed':
     case 'job_failed':
-      return `${event.type}:${event.job_id}:${event.session_id ?? ''}`;
+      return `${event.type}:${event.job_id}:${event.session_id ?? ''}${id ? `:${id.seq}` : ''}`;
     case 'awaiting_answer':
-      return `awaiting:${event.request_id}:${event.state}`;
+      return id ? `awaiting:${id.eventId}` : `awaiting:${event.request_id}:${event.state}`;
     case 'exhibit':
-      return `exhibit:${event.exhibit_id}:${event.revision}`;
+      return id ? `exhibit:${id.eventId}` : `exhibit:${event.exhibit_id}:${event.revision}`;
     default:
       return null;
   }
 }
 
-/** A bounded memory of frame keys: `fresh(key)` is true the first time a key is seen. */
-export function createDeduper(capacity = DEDUPE_CAPACITY): { fresh: (key: string) => boolean } {
-  const seen = new Set<string>();
+/**
+ * A bounded memory of frame keys. A key is remembered only once its frame was handled
+ * (`remember`), so a frame whose handler failed is not also taken for done; `fresh` asks and
+ * remembers in one step.
+ */
+export function createDeduper(capacity = DEDUPE_CAPACITY): {
+  seen: (key: string) => boolean;
+  remember: (key: string) => void;
+  fresh: (key: string) => boolean;
+} {
+  const held = new Set<string>();
+  const remember = (key: string): void => {
+    held.delete(key);
+    held.add(key);
+    if (held.size > capacity) {
+      const oldest = held.values().next().value;
+      if (oldest !== undefined) held.delete(oldest);
+    }
+  };
   return {
+    seen: (key) => held.has(key),
+    remember,
     fresh(key) {
-      if (seen.has(key)) return false;
-      seen.add(key);
-      if (seen.size > capacity) {
-        const oldest = seen.values().next().value;
-        if (oldest !== undefined) seen.delete(oldest);
-      }
+      if (held.has(key)) return false;
+      remember(key);
       return true;
     },
   };
@@ -77,7 +116,10 @@ export function createDeduper(capacity = DEDUPE_CAPACITY): { fresh: (key: string
 
 /** What the stream hands the rest of the app, so it does not depend on the election's types. */
 export interface UserStreamSink {
-  job(event: JobTerminalEvent, sessionId: string): void;
+  /** A run ended; `seq` is its launch count when the frame's id carried one. */
+  job(event: JobTerminalEvent, sessionId: string, seq: string | null): void;
+  /** A run began (again): any ending this browser holds for that run is of an earlier launch. */
+  started(jobId: string, sessionId: string, seq: string | null): void;
   awaiting(event: AwaitingAnswerEvent): void;
   exhibit(sessionId: string, event: ExhibitEvent): void;
   /** Something started or changed that the snapshot should be asked about. */
@@ -93,11 +135,14 @@ export interface UserStreamMemory {
   /** The SSE id of the last frame read: where a reconnect resumes. */
   lastId: string | null;
   deduper: ReturnType<typeof createDeduper>;
+  /** Frames whose handler threw and that were dropped, so a poison frame is neither looped on nor silent. */
+  dropped: number;
 }
 
 export const newUserStreamMemory = (): UserStreamMemory => ({
   lastId: null,
   deduper: createDeduper(),
+  dropped: 0,
 });
 
 let absent = false;
@@ -176,10 +221,12 @@ export async function runUserStream(
 
       if (res.status === 429) {
         // As the per-conversation streams read it: a `Retry-After` is the limiter (honoured,
-        // counted as a failed connect); none is the stream cap, held elsewhere.
+        // counted as a failed connect); none, or the cap's own header, is the stream cap, held
+        // elsewhere.
         const header = res.headers.get('retry-after');
+        const cap = isStreamCap(res.headers);
         attempt += 1;
-        if (header?.trim()) {
+        if (header?.trim() && !cap) {
           const wait = retryAfterSeconds(header);
           failed('rate_limited', 429);
           if (failures >= USER_STREAM_FAILURES_BEFORE_REPORTING || wait === null) {
@@ -230,27 +277,56 @@ export async function runUserStream(
         continue;
       }
 
-      let sawFrame = false;
-      for await (const frame of readEventStream(res.body)) {
-        sawFrame = true;
+      let working = false;
+      let errored = false;
+      // `stream_ready` only says the service accepted the connection. It counts as working once the
+      // connection has stayed up for a while (or once a real frame arrives), not before.
+      let readyTimer: ReturnType<typeof setTimeout> | undefined;
+      const proven = (): void => {
+        working = true;
         attempt = 0;
         delivering();
-        const event = frame.event;
-        if (event) {
-          try {
-            handle(event, sent, memory, sink);
-          } catch {
-            // One bad frame is not worth dropping the stream.
+      };
+      try {
+        for await (const frame of readEventStream(res.body)) {
+          const event = frame.event;
+          const type = event?.type;
+          if (type === 'stream_ready') {
+            readyTimer ??= setTimeout(proven, USER_STREAM_HEALTHY_MS);
+          } else if (type === 'error') {
+            // The service is ending the stream (`storage_unavailable`): not evidence of health, and
+            // the next connect waits longer than the last.
+            errored = true;
+            clearTimeout(readyTimer);
+            readyTimer = undefined;
+          } else if (!working) {
+            // Any other frame, usable or not, is the service itself producing.
+            proven();
           }
+          if (event) {
+            try {
+              handle(event, sent, frame.id, memory, sink);
+            } catch (error) {
+              // One bad frame is not worth dropping the stream, nor reading it again on resume (it
+              // would fail again): counted and logged, and the cursor moves past it.
+              memory.dropped += 1;
+              logger.warn('userstream.frame_dropped', {
+                type: event.type,
+                dropped: memory.dropped,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            }
+          }
+          if (errored && type === 'error') failed('stream_error');
+          if (frame.id) memory.lastId = frame.id;
         }
-        // The position after this frame. Set after it is handled, so a crash in the handler
-        // re-reads the frame on resume rather than skipping it.
-        if (frame.id) memory.lastId = frame.id;
+      } finally {
+        clearTimeout(readyTimer);
       }
 
       if (signal.aborted) return 'ended';
       attempt += 1;
-      if (!sawFrame) failed('closed');
+      if (!working && !errored) failed('closed');
       await backoff(attempt, signal);
     } catch {
       if (signal.aborted) return 'ended';
@@ -262,10 +338,16 @@ export async function runUserStream(
   return 'ended';
 }
 
+/** Whether a 429 is the per-user stream cap rather than the request limiter. */
+export function isStreamCap(headers: Headers): boolean {
+  return headers.get('x-chemclaw-stream-cap') === '1' || !headers.get('retry-after')?.trim();
+}
+
 /** Route one frame. `sent` is the cursor this connection was opened with. */
 function handle(
   event: ChemclawEvent,
   sent: string | null,
+  frameId: string,
   memory: UserStreamMemory,
   sink: UserStreamSink,
 ): void {
@@ -276,22 +358,31 @@ function handle(
     memory.lastId = event.cursor;
     return;
   }
-  const key = frameKey(event);
-  if (key !== null && !memory.deduper.fresh(key)) return;
+  const key = frameKey(event, frameId);
+  if (key !== null && memory.deduper.seen(key)) return;
+  route(event, frameId, sink);
+  // Only once it was handled: a frame whose handler threw is not also taken for done.
+  if (key !== null) memory.deduper.remember(key);
+}
 
+function route(event: ChemclawEvent, frameId: string, sink: UserStreamSink): void {
+  const seq = parseFrameId(frameId)?.seq ?? null;
   switch (event.type) {
     case 'job_completed':
     case 'job_failed': {
       const sessionId = sessionIdOf(event);
       // A service that predates `session_id` on the frame: the snapshot knows where it belongs.
-      if (sessionId) sink.job(event, sessionId);
+      if (sessionId) sink.job(event, sessionId, seq);
       else sink.refresh();
       return;
     }
-    case 'job_started':
+    case 'job_started': {
       // A run begun in another tab or on another device: the snapshot has its kind and step.
+      const sessionId = sessionIdOf(event);
+      if (sessionId) sink.started(event.job_id, sessionId, seq);
       sink.refresh();
       return;
+    }
     case 'awaiting_answer':
       sink.awaiting(event);
       return;
@@ -300,10 +391,6 @@ function handle(
       if (sessionId) sink.exhibit(sessionId, event);
       return;
     }
-    case 'error':
-      // The service says the stream is ending (`storage_unavailable`); the body closing next
-      // reconnects. Nothing to render.
-      return;
     default:
       return;
   }

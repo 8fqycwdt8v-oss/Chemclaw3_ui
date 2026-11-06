@@ -7,8 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readActivity } from '../src/api/activity.ts';
 import { forgetLocalHistory, newConversation, useChatStore } from '../src/state/chatStore.ts';
 import { conversationStatus } from '../src/state/conversationStatus.ts';
-import { BACKLOG_AGE_MS, checkJob } from '../src/state/jobReconcile.ts';
+import { checkJob } from '../src/state/jobReconcile.ts';
 import { useActivitySnapshot, useKnownJobs } from '../src/state/knownJobs.ts';
+import { runKey } from '../src/state/runs.ts';
 import { usePrefsStore } from '../src/state/prefsStore.ts';
 import { useToasts } from '../src/state/toasts.ts';
 import type { StreamLeader } from '../src/state/jobStreamLeader.ts';
@@ -30,8 +31,20 @@ const job = (extra: Record<string, unknown>) => ({
   ],
 });
 
+/** The moment the person last looked at a conversation, set outright (`markViewed` only moves forward). */
+function lookedAt(id: string, at: number): void {
+  useChatStore.setState((s) => ({
+    conversations: {
+      ...s.conversations,
+      [id]: { ...(s.conversations[id] as never as object), lastViewedAt: at } as never,
+    },
+  }));
+}
+
 beforeEach(() => {
   useKnownJobs.getState().clear();
+  useActivitySnapshot.setState({ result: null, at: 0 });
+  useChatStore.setState({ conversations: {}, order: [], activeId: null, jobFeed: [] });
 });
 
 describe('a run whose start the service did not give', () => {
@@ -47,7 +60,7 @@ describe('a run whose start the service did not give', () => {
     if (!activity) throw new Error('unreadable');
     useKnownJobs.getState().ingestActivity(activity, 1_000);
     useKnownJobs.getState().ingestActivity(activity, 9_000);
-    expect(useKnownJobs.getState().jobs.j1?.startedAt).toBe(1_000);
+    expect(useKnownJobs.getState().jobs[runKey('j1', 's1')]?.startedAt).toBe(1_000);
   });
 
   it('never makes a conversation say it has run since 1970', () => {
@@ -81,24 +94,84 @@ describe('an ending found for a run that is long over', () => {
     summary: '',
   });
 
-  it('is published as backlog when the run began over six hours ago, and not otherwise', async () => {
-    const old = leader();
-    await checkJob(
-      old,
-      { jobId: 'j1', sessionId: 's1', startedAt: Date.now() - BACKLOG_AGE_MS - 1_000 },
-      async () => null,
-      done as never,
-    );
-    expect(old.notes[0]).toMatchObject({ backlog: true });
+  it('is backlog when it ended before the person last looked, and news when it ended after', async () => {
+    const id = useChatStore.getState().createConversation();
+    useChatStore.getState().setSessionId(id, 's1');
+    const looked = Date.now() - 60 * 60_000;
+    lookedAt(id, looked);
+    const startedAt = Date.now() - 20 * 60 * 60_000;
 
-    const recent = leader();
+    const seen = leader();
     await checkJob(
-      recent,
-      { jobId: 'j1', sessionId: 's1', startedAt: Date.now() - 60_000 },
+      seen,
+      { jobId: 'j1', sessionId: 's1', startedAt, endedAt: looked - 1_000 },
       async () => null,
       done as never,
     );
-    expect(recent.notes[0]).toMatchObject({ backlog: false });
+    expect(seen.notes[0]).toMatchObject({ backlog: true });
+
+    // Launched 20 hours ago, ended 30 minutes ago: unread, however old the launch.
+    const news = leader();
+    await checkJob(
+      news,
+      { jobId: 'j1', sessionId: 's1', startedAt, endedAt: looked + 30 * 60_000 },
+      async () => null,
+      done as never,
+    );
+    expect(news.notes[0]).toMatchObject({ backlog: false });
+  });
+
+  it('is news when launched in the evening and ended overnight, read the next morning', async () => {
+    const id = useChatStore.getState().createConversation();
+    useChatStore.getState().setSessionId(id, 's1');
+    const evening = Date.parse('2026-11-05T17:00:00Z');
+    // Looked at it just after launching; ended at 23:00; read at 09:00 the next day.
+    lookedAt(id, evening + 5 * 60_000);
+    useActivitySnapshot.setState({
+      result: {
+        state: 'ok',
+        activity: {
+          sessions: [],
+          generatedAt: null,
+          jobs: [
+            {
+              jobId: 'j1',
+              sessionId: 's1',
+              kind: 'calc',
+              planStep: null,
+              startedAt: evening,
+              running: false,
+              endedAt: Date.parse('2026-11-05T23:00:00Z'),
+            },
+          ],
+        },
+      },
+      at: 0,
+    });
+    vi.useFakeTimers({ now: Date.parse('2026-11-06T09:00:00Z') });
+    try {
+      const out = leader();
+      await checkJob(
+        out,
+        { jobId: 'j1', sessionId: 's1', startedAt: evening },
+        async () => null,
+        done as never,
+      );
+      expect(out.notes[0]).toMatchObject({ backlog: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never calls a run old for a launch of unknown time', async () => {
+    const out = leader();
+    await checkJob(
+      out,
+      { jobId: 'j1', sessionId: 's1', startedAt: 0 },
+      async () => null,
+      done as never,
+    );
+    expect(out.notes[0]).toMatchObject({ backlog: false });
   });
 
   it('is kept as seen, so it is neither unread nor announced', () => {

@@ -12,6 +12,7 @@ export const KIND_ICON: Record<ToastKind, React.ReactNode> = {
   answer_failed: <CircleX className="text-danger" />,
   job_completed: <FlaskConical className="text-ok" />,
   job_failed: <OctagonAlert className="text-danger" />,
+  job_ended: <FlaskConical className="text-warn" />,
 };
 
 /** What the icon says in words, for assistive tech and the history list. */
@@ -21,6 +22,7 @@ export const KIND_WORD: Record<ToastKind, string> = {
   answer_failed: 'Answer failed',
   job_completed: 'Calculation finished',
   job_failed: 'Calculation failed',
+  job_ended: 'Calculation ended',
 };
 
 export const EDGE: Record<ToastTone, string> = {

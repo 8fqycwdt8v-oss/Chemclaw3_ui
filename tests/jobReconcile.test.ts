@@ -172,6 +172,15 @@ describe('what the registry’s answer becomes', () => {
       job_id: 'j2',
       session_id: '',
       reason,
+      outcome: 'failed',
+    });
+  });
+
+  it('reads a cancelled run as the person’s own stop, not a failure', () => {
+    expect(terminalEventFrom(status({ job_id: 'j2', status: 'cancelled' }))).toMatchObject({
+      type: 'job_failed',
+      reason: 'cancelled',
+      outcome: 'cancelled',
     });
   });
 });

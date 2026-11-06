@@ -17,6 +17,7 @@ import type { TokenGetter } from '../api/client.ts';
 import { ApiError } from '../api/errors.ts';
 import { awaitedJobs, checkJob, type AwaitedJob } from './jobReconcile.ts';
 import { useKnownJobs } from './knownJobs.ts';
+import { closedBy, feedEndings, runKey } from './runs.ts';
 import type { ChatState } from './chatStore.ts';
 import type { StreamLeader } from './jobStreamLeader.ts';
 
@@ -88,12 +89,15 @@ export function createJobTracker(deps: JobTrackerDeps): JobTracker {
     const state = deps.getState();
     const byId = new Map<string, AwaitedJob>();
     for (const job of awaitedJobs(state, clock(), Number.POSITIVE_INFINITY)) {
-      byId.set(job.jobId, job);
+      byId.set(runKey(job.jobId, job.sessionId), job);
     }
-    const ended = new Set(state.jobFeed.map((item) => item.event.job_id));
+    const ended = feedEndings(state.jobFeed);
     for (const record of Object.values(useKnownJobs.getState().jobs)) {
-      if (byId.has(record.jobId) || ended.has(record.jobId)) continue;
-      byId.set(record.jobId, {
+      const key = runKey(record.jobId, record.sessionId);
+      // An ending seen after the launch closes it; one before it was an earlier run, and this one
+      // is still to be asked about.
+      if (byId.has(key) || closedBy(ended.get(key), record.startedAt)) continue;
+      byId.set(key, {
         jobId: record.jobId,
         sessionId: record.sessionId,
         startedAt: record.startedAt,
@@ -114,7 +118,7 @@ export function createJobTracker(deps: JobTrackerDeps): JobTracker {
   /** Bring the schedule in line with what is wanted: add new runs, drop the ones that ended. */
   function reconcile(): void {
     const now = clock();
-    const current = new Map(wanted().map((job) => [job.jobId, job]));
+    const current = new Map(wanted().map((job) => [runKey(job.jobId, job.sessionId), job]));
     for (const id of [...entries.keys()]) if (!current.has(id)) entries.delete(id);
     for (const [id, job] of current) {
       if (entries.has(id)) continue;
@@ -135,7 +139,7 @@ export function createJobTracker(deps: JobTrackerDeps): JobTracker {
   }
 
   async function readOne(entry: Entry): Promise<void> {
-    const id = entry.job.jobId;
+    const id = runKey(entry.job.jobId, entry.job.sessionId);
     inFlight.add(id);
     let notFound = false;
     let limited: number | null = null;
@@ -154,7 +158,7 @@ export function createJobTracker(deps: JobTrackerDeps): JobTracker {
     if (!running) return;
     if (result === 'ended') {
       entries.delete(id);
-      useKnownJobs.getState().forget(id);
+      useKnownJobs.getState().forget(entry.job.jobId, entry.job.sessionId);
       return;
     }
     entry.polls += 1;
@@ -170,7 +174,10 @@ export function createJobTracker(deps: JobTrackerDeps): JobTracker {
     const now = clock();
     if (now >= pausedUntil) {
       const due = [...entries.values()]
-        .filter((entry) => entry.nextAt <= now && !inFlight.has(entry.job.jobId))
+        .filter(
+          (entry) =>
+            entry.nextAt <= now && !inFlight.has(runKey(entry.job.jobId, entry.job.sessionId)),
+        )
         // Longest overdue first, so a backlog drains in the order it built up.
         .sort((a, b) => a.nextAt - b.nextAt)
         .slice(0, allowance(now));

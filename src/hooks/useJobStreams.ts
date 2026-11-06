@@ -131,8 +131,17 @@ function applyNote(note: Note): void {
   const store = useChatStore.getState();
   switch (note.kind) {
     case 'job':
-      // Idempotent on `job_id`, so duplicates across a takeover cost nothing.
-      store.pushJobFinished(note.event, note.sessionId, note.backlog === true);
+      // Idempotent on the run, so duplicates across a takeover cost nothing.
+      store.pushJobFinished(
+        note.event,
+        note.sessionId,
+        note.backlog === true,
+        note.seq ?? null,
+        note.relaunch === true,
+      );
+      return;
+    case 'job_started':
+      store.supersedeJob(note.jobId, note.sessionId, note.seq ?? null);
       return;
     case 'awaiting':
       store.noteAwaiting(note.event);
@@ -184,7 +193,8 @@ export function useJobStreams(): void {
    * created lazily so StrictMode's remount does not hold an election against itself.
    */
   const membership = useRef<StreamLeader | null>(null);
-  const tab = (): StreamLeader => (membership.current ??= createStreamLeader(applyNote));
+  const tab = (): StreamLeader =>
+    (membership.current ??= createStreamLeader(applyNote, useChatStore.getState().viewer));
   // Notifications for a run's ending come from this tab only while it leads.
   useEffect(() => {
     setLeaderCheck(() => membership.current?.isLeader() ?? true);

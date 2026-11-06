@@ -45,11 +45,14 @@ export function resetActivitySync(): void {
  */
 export function refreshActivity(auth: TokenGetter): Promise<ActivityResult> {
   inFlight ??= (async () => {
+    // Before the request goes out: a question a frame named after this moment may be newer than
+    // the answer, and is not the snapshot's to drop.
+    const readAt = Date.now();
     const result = await fetchActivity(auth, { since: lastGeneratedAt });
     if (result.state === 'ok') {
       // Only a read that is further on moves the mark, so a late answer cannot rewind it.
       if (result.activity.generatedAt) lastGeneratedAt = result.activity.generatedAt;
-      useKnownJobs.getState().ingestActivity(result.activity);
+      useKnownJobs.getState().ingestActivity(result.activity, Date.now(), readAt);
     }
     useActivitySnapshot.setState({ result, at: Date.now() });
     return result;

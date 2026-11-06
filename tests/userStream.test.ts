@@ -12,6 +12,7 @@ import {
   newUserStreamMemory,
   resetUserStreamProbe,
   runUserStream,
+  USER_STREAM_HEALTHY_MS,
   userStreamAbsent,
   type UserStreamSink,
 } from '../src/state/userStream.ts';
@@ -69,6 +70,10 @@ const status =
 
 interface Seen {
   jobs: [string, string][];
+  /** Each start, as `job:session:seq`. */
+  starts: string[];
+  /** The launch each ending named, parallel to `jobs`. */
+  seqs: (string | null)[];
   awaiting: string[];
   exhibits: string[];
   refreshes: number;
@@ -79,6 +84,8 @@ interface Seen {
 function sink(): { sink: UserStreamSink; seen: Seen } {
   const seen: Seen = {
     jobs: [],
+    starts: [],
+    seqs: [],
     awaiting: [],
     exhibits: [],
     refreshes: 0,
@@ -88,7 +95,11 @@ function sink(): { sink: UserStreamSink; seen: Seen } {
   return {
     seen,
     sink: {
-      job: (event, sessionId) => seen.jobs.push([event.job_id, sessionId]),
+      job: (event, sessionId, seq) => {
+        seen.jobs.push([event.job_id, sessionId]);
+        seen.seqs.push(seq);
+      },
+      started: (jobId, sessionId, seq) => seen.starts.push(`${jobId}:${sessionId}:${seq}`),
       awaiting: (event) => seen.awaiting.push(`${event.request_id}:${event.state}`),
       exhibit: (sessionId) => seen.exhibits.push(sessionId),
       refresh: () => (seen.refreshes += 1),
@@ -334,4 +345,198 @@ describe('the user stream', () => {
     await run;
     await watch;
   });
+});
+
+describe('what identifies a frame', () => {
+  const done = (seq: string) =>
+    frameKey({ type: 'job_completed', job_id: 'j', session_id: SID, summary: {} }, `5-${seq}`);
+
+  it('tells two launches of one run apart, and one launch seen twice apart from neither', () => {
+    expect(done('1')).not.toBe(done('2'));
+    // A resume re-sends the same rows under the cursor of the moment: only the seq half is stable.
+    const replay = frameKey(
+      { type: 'job_completed', job_id: 'j', session_id: SID, summary: {} },
+      '99-1',
+    );
+    expect(replay).toBe(done('1'));
+  });
+
+  it('keeps a job in two conversations as two runs', () => {
+    const at = (session: string) =>
+      frameKey({ type: 'job_completed', job_id: 'j', session_id: session, summary: {} }, '5-0');
+    expect(at(SID)).not.toBe(at('b'.repeat(32)));
+  });
+
+  it('keys a question by its row, so one asked again under the same request id is a new frame', () => {
+    const asked = (id: string) =>
+      frameKey({ type: 'awaiting_answer', request_id: 'r', state: 'waiting' } as never, id);
+    expect(asked('7-0')).not.toBe(asked('12-0'));
+    expect(asked('7-0')).toBe(asked('7-3'));
+  });
+
+  it('falls back to the coarse key for a service that sends no usable id', () => {
+    const q = { type: 'awaiting_answer', request_id: 'r', state: 'waiting' } as never;
+    expect(frameKey(q, '')).toBe(frameKey(q, 'not-a-cursor'));
+  });
+});
+
+describe('a run executed again under the same job id', () => {
+  const ending = (n: number, seq: number) =>
+    frame(`${n}-${seq}`, { type: 'job_completed', job_id: 'j1', session_id: SID, summary: {} });
+  const start = (n: number, seq: number) =>
+    frame(`${n}-${seq}`, { type: 'job_started', job_id: 'j1', kind: 'dft', session_id: SID });
+
+  it('hands both endings on, each with its launch, though the job id is the same', async () => {
+    const stop = new AbortController();
+    stubFetch(
+      [sse(ready('1-0') + start(2, 1) + ending(3, 1) + start(4, 2) + ending(5, 2), true)],
+      stop,
+    );
+    const { sink: s, seen } = sink();
+    const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
+    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2), { timeout: WAIT_MS });
+    expect(seen.seqs).toEqual(['1', '2']);
+    expect(seen.starts).toEqual([`j1:${SID}:1`, `j1:${SID}:2`]);
+    stop.abort();
+    await run;
+  });
+
+  it('still shows one launch’s ending once when it is replayed on a resume', async () => {
+    const stop = new AbortController();
+    stubFetch(
+      [sse(ready('1-0') + ending(3, 1)), sse(ready('3-1') + ending(3, 1) + ending(5, 2), true)],
+      stop,
+    );
+    const { sink: s, seen } = sink();
+    const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
+    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2), { timeout: WAIT_MS });
+    stop.abort();
+    await drive(run);
+    expect(seen.seqs).toEqual(['1', '2']);
+  });
+});
+
+describe('a question asked again', () => {
+  const ask = (id: string, state: string) =>
+    frame(id, { type: 'awaiting_answer', request_id: 'await-1', state, session_id: SID });
+
+  it('raises the person’s attention again, though the request id is the same', async () => {
+    const stop = new AbortController();
+    stubFetch(
+      [
+        sse(
+          ready('1-0') +
+            ask('2-0', 'waiting') +
+            ask('3-0', 'expired') +
+            // The service hashes the request into its id, so asking again reuses it.
+            ask('9-0', 'waiting') +
+            // And the same row again on a resume is the same frame.
+            ask('9-0', 'waiting'),
+          true,
+        ),
+      ],
+      stop,
+    );
+    const { sink: s, seen } = sink();
+    const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
+    await vi.waitFor(() => expect(seen.awaiting.length).toBeGreaterThanOrEqual(3), {
+      timeout: WAIT_MS,
+    });
+    expect(seen.awaiting).toEqual(['await-1:waiting', 'await-1:expired', 'await-1:waiting']);
+    stop.abort();
+    await run;
+  });
+});
+
+describe('a service that ends the stream with an error frame', () => {
+  const failing = () =>
+    sse(ready('5-0') + frame('', { type: 'error', message: 'storage_unavailable' }));
+
+  it('is met with a growing wait, not an immediate retry, and is reported failing', async () => {
+    const stop = new AbortController();
+    const calls = stubFetch(Array.from({ length: 40 }, failing), stop);
+    const { sink: s, seen } = sink();
+    const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
+    // A minute of the clock: an immediate retry loop would make dozens of connects; a backoff that
+    // doubles to its ceiling makes a handful.
+    await vi.advanceTimersByTimeAsync(60_000);
+    const connects = calls.length;
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(40_000);
+    await run;
+    expect(connects).toBeLessThanOrEqual(8);
+    expect(seen.health).toContain(true);
+  });
+
+  it('counts a connection that stayed up after its ready frame as working', async () => {
+    const stop = new AbortController();
+    stubFetch([sse(ready('5-0'), true)], stop);
+    const { sink: s, seen } = sink();
+    // Report failing first so the clearing is visible.
+    const memory = newUserStreamMemory();
+    const run = runUserStream(auth, stop.signal, memory, s);
+    await vi.advanceTimersByTimeAsync(USER_STREAM_HEALTHY_MS + 1_000);
+    expect(seen.health).toEqual([]);
+    stop.abort();
+    await run;
+  });
+});
+
+describe('a frame whose handler throws', () => {
+  it('is counted and passed over, without losing the frames after it or the cursor', async () => {
+    const stop = new AbortController();
+    const calls = stubFetch(
+      [sse(ready('1-0') + done(2, 'bad') + done(3, 'good')), sse(ready('3-0'), true)],
+      stop,
+    );
+    const { sink: base, seen } = sink();
+    const s: UserStreamSink = {
+      ...base,
+      job: (event, sessionId, seq) => {
+        if (event.job_id === 'bad') throw new Error('store write failed');
+        base.job(event, sessionId, seq);
+      },
+    };
+    const memory = newUserStreamMemory();
+    const run = runUserStream(auth, stop.signal, memory, s);
+    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: WAIT_MS });
+    expect(seen.jobs.map(([id]) => id)).toEqual(['good']);
+    expect(memory.dropped).toBe(1);
+    // Resumes after the frames read, not at the one that failed.
+    expect(calls[1]?.headers['last-event-id']).toBe('3-0');
+    // And the failed frame's key is not taken for handled: a replay would try it again.
+    expect(
+      memory.deduper.seen(
+        frameKey(
+          { type: 'job_completed', job_id: 'bad', session_id: SID, summary: {} },
+          '2-0',
+        ) as string,
+      ),
+    ).toBe(false);
+    stop.abort();
+    await run;
+  });
+});
+
+describe('a refusal of the stream', () => {
+  it('reads the cap’s own header as the cap, though a Retry-After came with it', async () => {
+    const stop = new AbortController();
+    const capped = status(429, { 'retry-after': '1', 'x-chemclaw-stream-cap': '1' });
+    stubFetch([capped, capped, capped], stop);
+    const { sink: s, seen } = sink();
+    await drive(runUserStream(auth, stop.signal, newUserStreamMemory(), s));
+    expect(seen.throttled).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each([404, 405, 501])(
+    'is absent on a %i, so the per-conversation streams take over',
+    async (code) => {
+      const stop = new AbortController();
+      const calls = stubFetch([status(code)], stop);
+      const outcome = await runUserStream(auth, stop.signal, newUserStreamMemory(), sink().sink);
+      expect(outcome).toBe('absent');
+      expect(userStreamAbsent()).toBe(true);
+      expect(calls).toHaveLength(1);
+    },
+  );
 });

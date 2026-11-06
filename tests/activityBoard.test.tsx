@@ -394,3 +394,27 @@ describe('reading the snapshot', () => {
     ok.restore();
   });
 });
+
+describe('a question listed with the runs', () => {
+  it('is not a run on the board', () => {
+    seed([conv('b', 'Waiting')]);
+    const activity: Activity = {
+      sessions: [],
+      jobs: [
+        {
+          jobId: 'q1',
+          sessionId: 'b'.padEnd(32, '0'),
+          kind: 'awaiting',
+          planStep: null,
+          startedAt: now - 60_000,
+          running: true,
+        },
+      ],
+      generatedAt: null,
+    };
+    const items = boardModel(useChatStore.getState(), null, activity, now).cards.flatMap((c) =>
+      c.lanes.running.concat(c.lanes.finished),
+    );
+    expect(items.flatMap((i) => i.runs)).toEqual([]);
+  });
+});

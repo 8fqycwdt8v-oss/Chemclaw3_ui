@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { exhibitPushed } from '../state/exhibitEvents.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { useChatStore } from '../state/chatStore.ts';
+import { logger } from '../lib/logger.ts';
 import { MAX_PARALLEL_TURNS, activityAt, interruptedKey } from '../state/turns.ts';
 import { hasOpenJobs } from '../state/conversationStatus.ts';
 import type { Conversation } from '../state/types.ts';
@@ -221,9 +222,17 @@ export function useJobStreams(): void {
     // path to first paint.
     let disposed = false;
     let stop: (() => void) | undefined;
-    void import('../state/leaderStreams.ts').then((m) => {
-      if (!disposed) stop = m.holdStreams(auth, joined);
-    });
+    void import('../state/leaderStreams.ts')
+      .then((m) => {
+        if (!disposed) stop = m.holdStreams(auth, joined);
+      })
+      .catch((error: unknown) => {
+        // A chunk that did not load (offline, a release in between) leaves this tab without the
+        // streams until the next load; the local view and the snapshot poll still work.
+        logger.warn('jobstream.chunk_failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
     return () => {
       disposed = true;
       stop?.();

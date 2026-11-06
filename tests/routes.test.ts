@@ -779,11 +779,11 @@ describe('the multi-project routes', () => {
     }
   });
 
-  it('marks the page’s own reads as background and only the user stream as capped', () => {
+  it('marks the page’s own reads as background and its two event streams as capped', () => {
     const at = (path: string) => resolveRoute('GET', path);
     expect(at('/api/events')).toMatchObject({ background: true, capped: true });
     expect(at('/api/activity')).toMatchObject({ background: true, capped: false });
-    expect(at(`/api/sessions/${SID}/events`)).toMatchObject({ background: true, capped: false });
+    expect(at(`/api/sessions/${SID}/events`)).toMatchObject({ background: true, capped: true });
     // A held turn is the person being there, and so is any ordinary request.
     expect(resolveRoute('POST', `/api/sessions/${SID}/messages`)).toMatchObject({
       background: false,
@@ -791,6 +791,29 @@ describe('the multi-project routes', () => {
     });
     expect(at(`/api/sessions/${SID}/turn/stream`)).toMatchObject({ background: false });
     expect(at('/api/sessions')).toMatchObject({ background: false });
+  });
+
+  it('lists every read the page repeats on a timer, each one background or pollable', () => {
+    // The page's periodic requests: if one is added, it is added here, and so decides whether it
+    // renews the idle clock.
+    const periodic: [string, 'background' | 'pollable'][] = [
+      ['/api/events', 'background'],
+      [`/api/sessions/${SID}/events`, 'background'],
+      ['/api/activity', 'background'],
+      [`/api/sessions/${SID}/queue`, 'pollable'],
+      [`/api/jobs/${'a'.repeat(32)}`, 'pollable'],
+    ];
+    for (const [path, kind] of periodic) {
+      const route = resolveRoute('GET', path);
+      expect(route, path).not.toBeNull();
+      expect(route?.background === true || route?.pollable === true, path).toBe(true);
+      expect(route?.[kind], path).toBe(true);
+    }
+    // The routes people use by hand never opt out of the idle clock on their own.
+    expect(resolveRoute('GET', '/api/sessions')).toMatchObject({
+      background: false,
+      pollable: false,
+    });
   });
 
   it('pages sessions by cursor and by project, and refuses other keys', () => {

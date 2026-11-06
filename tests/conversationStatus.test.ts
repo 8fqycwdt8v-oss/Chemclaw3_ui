@@ -284,13 +284,19 @@ describe('the states', () => {
     };
     const fromTrace = conversation({
       ...base,
-      messages: [{ id: 'u1', role: 'user' as const, text: 'q', at: 1 }, assistant({ endedAt: NOW - 150_000, trace: [row] })],
+      messages: [
+        { id: 'u1', role: 'user' as const, text: 'q', at: 1 },
+        assistant({ endedAt: NOW - 150_000, trace: [row] }),
+      ],
     });
     expect(conversationStatus(fromTrace, ctx()).state).toBe('stopped');
     const failedRow = { ...row, jobFailure: { jobId: 'j1', reason: 'boom' } };
     const failedConv = conversation({
       ...base,
-      messages: [{ id: 'u1', role: 'user' as const, text: 'q', at: 1 }, assistant({ endedAt: NOW - 150_000, trace: [failedRow] })],
+      messages: [
+        { id: 'u1', role: 'user' as const, text: 'q', at: 1 },
+        assistant({ endedAt: NOW - 150_000, trace: [failedRow] }),
+      ],
     });
     expect(conversationStatus(failedConv, ctx()).state).toBe('failed');
   });

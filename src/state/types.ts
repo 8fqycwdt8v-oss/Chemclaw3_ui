@@ -123,7 +123,7 @@ export interface TraceEntry {
     endedAt?: number;
   };
   /** `reason` may legitimately be empty; the service does not always have one. */
-  jobFailure?: { jobId: string; reason: string };
+  jobFailure?: { jobId: string; reason: string; cancelled?: boolean };
   question?: { question: string; options: string[] };
   note?: { noteId: string; reference: string };
   approval?: { prompt: string };

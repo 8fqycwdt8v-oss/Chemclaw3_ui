@@ -494,7 +494,11 @@ function traceEntryFor(event: ChemclawEvent): TraceEntry | null {
       return {
         ...base,
         kind: 'job_failed',
-        jobFailure: { jobId: event.job_id, reason: event.reason },
+        jobFailure: {
+          jobId: event.job_id,
+          reason: event.reason,
+          ...(outcomeOf(event) === 'cancelled' ? { cancelled: true } : {}),
+        },
       };
     case 'tool_failed':
       return {

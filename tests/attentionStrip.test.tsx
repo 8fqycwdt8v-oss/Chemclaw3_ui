@@ -125,6 +125,7 @@ describe('one taxonomy', () => {
       in_line: 'running',
       calculating: 'running',
       unread: 'new',
+      stopped: null,
       idle: null,
     };
     for (const [state, lane] of Object.entries(lanes)) {

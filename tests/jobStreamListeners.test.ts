@@ -100,6 +100,8 @@ function stubAlwaysFailing(): void {
 async function load() {
   const { useJobStreams } = await import('../src/hooks/useJobStreams.ts');
   const { useChatStore } = await import('../src/state/chatStore.ts');
+  // The hook loads the leader's streams on demand; loaded here so the load is not under fake timers.
+  await import('../src/state/leaderStreams.ts');
   useChatStore.setState({
     conversations: {
       c1: {

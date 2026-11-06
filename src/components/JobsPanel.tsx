@@ -14,7 +14,7 @@ import { useNewestRead } from '../hooks/useNewestRead.ts';
 import { queryClient, useApiInfiniteQuery } from '../api/queryClient.ts';
 import { jobsQuery } from '../api/queries.ts';
 import { relativeTime } from '../lib/format.ts';
-import { isTerminalJobStatus } from '../state/jobReconcile.ts';
+import { isTerminalJobStatus } from '../state/jobRules.ts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent } from '@/components/ui/sheet';

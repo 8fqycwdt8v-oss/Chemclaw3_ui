@@ -114,17 +114,26 @@ export function firstLoadFiles(html) {
  * radix-ui 1.7.0 fixes layers this app uses (a portalled layer inside a modal Dialog, which every
  * sheet is; Popover); holding it back to stay under the number would be the same ratchet. The
  * headroom is re-set to ~6%.
+ *
+ * **Re-set on 2026-11-06**, from 252,000 / 820,000, by the product again. `main` (`ff64902`) was
+ * already at 0.1% under both bounds, so any feature meant either a raise or a ratchet. What this
+ * change put into the first load, after moving everything that is not needed to paint into its own
+ * chunk (the welcome tour, the tab strip, the overview and the board's decision dialog are all
+ * lazy): the plan-decision store and its readers in the status model (a decided plan stops every
+ * row asking), the open-tab list and its sync (it must run on every page to keep tabs), the plan
+ * card's off-conversation mode, the sidebar entry. Measured 821,918 raw / 253,316 gzip. The
+ * headroom is re-set to ~6%.
  */
 export const BUDGET = {
-  firstLoadGzip: 252_000,
-  firstLoadRaw: 820_000,
+  firstLoadGzip: 270_000,
+  firstLoadRaw: 875_000,
 };
 
 /** The measurement this budget was set from, so the headroom is checkable rather than asserted. */
 export const MEASURED = {
-  at: '2026-10-17',
-  firstLoadGzip: 236_581,
-  firstLoadRaw: 770_745,
+  at: '2026-11-06',
+  firstLoadGzip: 253_316,
+  firstLoadRaw: 821_918,
 };
 
 const kb = (bytes) => `${(bytes / 1024).toFixed(1)} kB`;

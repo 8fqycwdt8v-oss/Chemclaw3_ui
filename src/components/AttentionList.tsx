@@ -6,6 +6,7 @@
  * first opened.
  */
 
+import { markConversationChosen } from '../state/menuFocus.ts';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useChatStore } from '../state/chatStore.ts';
@@ -109,8 +110,7 @@ export default function AttentionList({
   const open = (id: string): void => {
     void navigate(`/c/${id}`);
     announceStatus(`Opened ${useChatStore.getState().conversations[id]?.title ?? 'conversation'}.`);
-    // Where the next words go, once the route has rendered.
-    requestAnimationFrame(() => document.getElementById('composer-input')?.focus());
+    markConversationChosen();
   };
   return (
     <>

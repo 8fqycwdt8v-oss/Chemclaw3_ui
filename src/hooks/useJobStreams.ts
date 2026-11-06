@@ -33,14 +33,14 @@ import { setLeaderCheck } from '../state/notifyEvents.ts';
  * service's `service_max_event_streams_per_user` (default 5). The 429 path remains the backstop for
  * a tab that briefly believes it leads or a browser without `BroadcastChannel`.
  */
-const MAX_JOB_STREAMS = 3;
+export const MAX_JOB_STREAMS = 3;
 
 /**
  * The service's per-user cap on open event and watch streams (`service_max_event_streams_per_user`).
  * A reattach to a running turn (`GET /turn/stream`) takes one of these slots, so after a reload the
  * job streams make room for the turns about to be followed rather than racing them for the cap.
  */
-const SERVICE_STREAM_CAP = 5;
+export const SERVICE_STREAM_CAP = 5;
 
 /**
  * How many per-conversation job streams the account may hold: the usual few, fewer while turns are

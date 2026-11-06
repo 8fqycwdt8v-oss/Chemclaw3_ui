@@ -775,8 +775,10 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     //   poll.
     // - `stream`: only a real claim when a stream existed (`turnAccepted`).
     // - `stream_lagged`: the service says the turn runs on and reattaches are spent.
+    // - `stream_cap`: a reattach was refused for the account's open-stream cap; the turn runs on.
     const mayStillBeRunning =
       apiError.kind === 'network' ||
+      (watching && apiError.kind === 'stream_cap') ||
       (turnAccepted && (apiError.kind === 'stream' || apiError.kind === 'stream_lagged'));
     if (mayStillBeRunning) {
       const sessionId = useChatStore.getState().conversations[conversationId]?.sessionId;
@@ -1283,6 +1285,7 @@ async function followReloadedTurn(
       kind === 'network' ||
       kind === 'stream' ||
       kind === 'stream_lagged' ||
+      kind === 'stream_cap' ||
       kind === 'rate_limited' ||
       kind === 'unauthorized' ||
       kind === 'token_unavailable'

@@ -162,7 +162,7 @@ describe('notices read back from storage', () => {
 
   it('shows no icon or words for a kind it does not know', async () => {
     const { iconFor, wordFor } = await import('../src/components/toastIcons.tsx');
-    expect(iconFor('constructor')).toBeNull();
+    expect(iconFor('constructor')).toBeUndefined();
     expect(wordFor('constructor')).toBe('');
     expect(wordFor('answer')).toBe('Answer ready');
   });

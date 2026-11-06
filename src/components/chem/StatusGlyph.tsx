@@ -8,7 +8,7 @@
  * `index.css` freezes both without a second opt-out here.
  */
 
-import { CirclePause, FlaskConical, TriangleAlert } from 'lucide-react';
+import { Ban, CirclePause, FlaskConical, TriangleAlert } from 'lucide-react';
 import type { ConversationState } from '../../state/conversationStatus.ts';
 import { cn } from '@/lib/utils';
 
@@ -78,12 +78,7 @@ function Shape({
     case 'unread':
       return <span className="size-2.5 rounded-full bg-brand" />;
     case 'stopped':
-      return (
-        <svg viewBox="0 0 16 16" className="size-4 text-ink-subtle" fill="none">
-          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
-          <rect x="5.5" y="5.5" width="5" height="5" rx="0.75" fill="currentColor" />
-        </svg>
-      );
+      return <Ban className="size-4 text-ink-subtle" />;
     case 'failed':
       return <TriangleAlert className="size-4 text-danger" />;
     case 'interrupted':

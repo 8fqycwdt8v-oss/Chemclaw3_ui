@@ -19,7 +19,6 @@ import { useVisualViewport } from './hooks/useVisualViewport.ts';
 import { appShortcuts } from './hooks/appShortcuts.ts';
 import { setSwitcherOpener } from './state/switcherEvents.ts';
 import { useShortcuts, type Shortcut } from './hooks/useShortcuts.ts';
-import { ShortcutSheet } from './components/ShortcutSheet.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { MessageList } from './components/MessageList.tsx';
@@ -37,6 +36,10 @@ import { useMembers } from './components/MembersPanel.tsx';
 const Toasts = lazy(() => import('./components/Toasts.tsx').then((m) => ({ default: m.Toasts })));
 const JobFeed = lazy(() =>
   import('./components/JobFeed.tsx').then((m) => ({ default: m.JobFeed })),
+);
+
+const ShortcutSheet = lazy(() =>
+  import('./components/ShortcutSheet.tsx').then((m) => ({ default: m.ShortcutSheet })),
 );
 
 const loadQuickSwitcher = () => import('./components/QuickSwitcher.tsx');
@@ -375,6 +378,9 @@ export function AppShell({
 }): React.JSX.Element {
   const [rehydrateNonce, setRehydrateNonce] = useState(0);
   const [showingShortcuts, setShowingShortcuts] = useState(false);
+  // The sheet's chunk is fetched the first time it is asked for, and stays mounted after.
+  const [sheetLoaded, setSheetLoaded] = useState(false);
+  if (showingShortcuts && !sheetLoaded) setSheetLoaded(true);
   const navigate = useNavigate();
 
   // The switcher chunk loads the first time it is asked for; each opening starts from an empty
@@ -433,11 +439,15 @@ export function AppShell({
 
   return (
     <div className="relative flex h-full">
-      <ShortcutSheet
-        shortcuts={shortcuts}
-        open={showingShortcuts}
-        onOpenChange={setShowingShortcuts}
-      />
+      {sheetLoaded && (
+        <Suspense fallback={null}>
+          <ShortcutSheet
+            shortcuts={shortcuts}
+            open={showingShortcuts}
+            onOpenChange={setShowingShortcuts}
+          />
+        </Suspense>
+      )}
       {switcher.loaded && (
         <Suspense fallback={null}>
           <QuickSwitcher

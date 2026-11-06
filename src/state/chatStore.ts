@@ -1322,50 +1322,18 @@ export function flushChatPersistence(): void {
 
 /**
  * Written by the tab that forgets the history, so every other tab of this browser forgets its own
- * copy too: a tab left open on the account would otherwise write it back on its next flush.
+ * copy too (`crossTab.ts` listens): a tab left open on the account would otherwise write it back.
  */
-const FORGOTTEN_KEY = 'chemclaw3.forgotten';
+export const FORGOTTEN_KEY = 'chemclaw3.forgotten';
 
-/**
- * Take a newer `lastViewedAt` from what another tab wrote, so reading a conversation in one tab
- * clears its "new" mark in the others without a reload. Nothing else is taken from it.
- */
-function adoptViewedFrom(raw: string): void {
-  try {
-    const stored = (JSON.parse(raw) as StorageValue<PersistedState>).state;
-    if (!stored?.conversations) return;
-    const now = Date.now();
-    useChatStore.setState((s) => {
-      let conversations: Record<string, Conversation> | null = null;
-      for (const [id, theirs] of Object.entries(stored.conversations)) {
-        const ours = Object.hasOwn(s.conversations, id) ? s.conversations[id] : undefined;
-        const at =
-          typeof theirs?.lastViewedAt === 'number' ? Math.min(theirs.lastViewedAt, now) : 0;
-        if (ours && at > (ours.lastViewedAt ?? 0)) {
-          conversations ??= { ...s.conversations };
-          conversations[id] = { ...ours, lastViewedAt: at };
-        }
-      }
-      return conversations ? { conversations } : {};
-    });
-  } catch {
-    // Not ours to parse: nothing to adopt.
-  }
+/** Another tab may have written the key: the next write reads the disk before it merges. */
+export function markDiskChanged(): void {
+  diskChanged = true;
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key === FORGOTTEN_KEY) {
-      if (event.newValue) forgetLocalHistory({ remote: true });
-      return;
-    }
-    if (event.key !== null && !event.key.startsWith(`${CHAT_STORAGE_BASE}.`)) return;
-    diskChanged = true;
-    const raw = event.newValue;
-    if (raw && event.key === useChatStore.persist.getOptions().name) {
-      setTimeout(() => adoptViewedFrom(raw), 0);
-    }
-  });
+  // Off the first load: the listener is needed only once a second tab exists.
+  void import('./crossTab.ts');
   window.addEventListener('pagehide', flushChatPersistence);
   window.addEventListener('beforeunload', flushChatPersistence);
   window.addEventListener('pagehide', abandonTurnOnUnload);

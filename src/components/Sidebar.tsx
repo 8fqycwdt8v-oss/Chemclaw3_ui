@@ -7,7 +7,6 @@
  */
 
 import { focusSoon } from '../lib/focus.ts';
-import { useServiceDown } from '../hooks/useServiceDown.ts';
 import {
   createContext,
   lazy,
@@ -920,7 +919,10 @@ function useProjectsLoaded(): void {
 export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.JSX.Element {
   const navigate = useNavigate();
   const activeId = useChatStore((s) => s.activeId);
-  const serviceDown = useServiceDown();
+  // Reads the top bar's health probe; it starts none of its own.
+  const serviceDown =
+    useApiQuery({ queryKey: keys.health, queryFn: () => Promise.resolve(true), enabled: false })
+      .data === false;
   const { health: degraded, more: loadMoreSessions, loadingMore, moreFailed } = useServerSessions();
   // Either this tab or the leader tab hit the stream cap; followers only see the latter.
   const throttled = useChatStore((s) => s.jobStreamsThrottled || s.jobStreamsThrottledElsewhere);

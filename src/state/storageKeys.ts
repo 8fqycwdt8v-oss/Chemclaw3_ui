@@ -14,15 +14,16 @@ export const SIDEBAR_COLLAPSED_KEY = 'chemclaw.sidebar.collapsed';
 export const sidebarCollapsedKey = (account: string | null | undefined): string =>
   `${SIDEBAR_COLLAPSED_KEY}.${account || 'anon'}`;
 
-/** Remove every account's folded-groups entry, and the unscoped one an earlier build wrote. */
-export function forgetSidebarCollapsed(): void {
+/** Remove `base` and every per-account entry under it (`<base>.<account>`). */
+export function forgetKeysUnder(base: string): void {
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key === SIDEBAR_COLLAPSED_KEY || key.startsWith(`${SIDEBAR_COLLAPSED_KEY}.`)) {
-        localStorage.removeItem(key);
-      }
+      if (key === base || key.startsWith(`${base}.`)) localStorage.removeItem(key);
     }
   } catch {
     // Blocked storage holds nothing to forget.
   }
 }
+
+/** Remove every account's folded-groups entry, and the unscoped one an earlier build wrote. */
+export const forgetSidebarCollapsed = (): void => forgetKeysUnder(SIDEBAR_COLLAPSED_KEY);

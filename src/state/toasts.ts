@@ -9,6 +9,7 @@
  */
 
 import { create } from 'zustand';
+import { forgetKeysUnder } from './storageKeys.ts';
 
 export const TOAST_TONES = ['ok', 'warn', 'danger'] as const;
 export type ToastTone = (typeof TOAST_TONES)[number];
@@ -53,21 +54,16 @@ const CONVERSATION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Whether a stored value is a notice this build could have written. */
 export function isToast(value: unknown): value is Toast {
-  const t = value as Partial<Record<keyof Toast, unknown>> | null;
+  const t = value as Record<string, unknown> | null;
+  const text = (key: string): boolean => typeof t?.[key] === 'string';
   return (
-    typeof t === 'object' &&
-    t !== null &&
-    typeof t.id === 'string' &&
-    typeof t.title === 'string' &&
-    typeof t.body === 'string' &&
-    typeof t.at === 'number' &&
-    Number.isFinite(t.at) &&
-    typeof t.kind === 'string' &&
-    (TOAST_KINDS as readonly string[]).includes(t.kind) &&
-    typeof t.tone === 'string' &&
-    (TOAST_TONES as readonly string[]).includes(t.tone) &&
-    typeof t.conversationId === 'string' &&
-    CONVERSATION_ID.test(t.conversationId)
+    text('id') &&
+    text('title') &&
+    text('body') &&
+    Number.isFinite(t?.at) &&
+    (TOAST_KINDS as readonly unknown[]).includes(t?.kind) &&
+    (TOAST_TONES as readonly unknown[]).includes(t?.tone) &&
+    CONVERSATION_ID.test(String(t?.conversationId))
   );
 }
 
@@ -133,13 +129,7 @@ export const useToasts = create<ToastState>()((set) => ({
     set({ ...readKept(account), items: [], account: account ?? null });
   },
   clear() {
-    try {
-      for (const key of Object.keys(localStorage)) {
-        if (key.startsWith(`${NOTICES_KEY}.`)) localStorage.removeItem(key);
-      }
-    } catch {
-      // Blocked storage holds nothing to forget.
-    }
+    forgetKeysUnder(NOTICES_KEY);
     set({ items: [], history: [], seenAt: 0 });
   },
 }));

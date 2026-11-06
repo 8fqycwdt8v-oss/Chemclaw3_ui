@@ -8,7 +8,7 @@
  * an empty lane reads "–", not a zero nobody has checked.
  */
 
-import { CloudOff } from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
 import { focusComposerAfterChoice } from '../state/menuFocus.ts';
 import { lazy, Suspense } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
@@ -170,13 +170,12 @@ export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JS
       id="attention"
       tabIndex={-1}
       aria-label="What needs attention"
-      title={stale ? STALE : undefined}
       className="flex items-center gap-0.5"
     >
       {/* Staleness is a mark and words, not a fade: faded text fails contrast. */}
       {stale && (
         <span className="inline-flex items-center gap-1 pr-1 text-xs text-warn-ink">
-          <CloudOff aria-hidden className="size-3.5" />
+          <TriangleAlert aria-hidden className="size-3.5" />
           <span className="hidden sm:inline">last known</span>
           <span className="sr-only-live">{STALE}</span>
         </span>

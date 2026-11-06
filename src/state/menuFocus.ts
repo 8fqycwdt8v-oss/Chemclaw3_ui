@@ -3,6 +3,8 @@
  * that opened the menu (Radix would return it there, and the next keystrokes would go nowhere).
  */
 
+import { focusSoon } from '../lib/focus.ts';
+
 let chosen = false;
 
 /** An item that opens a conversation was picked; the menu's close then focuses the composer. */
@@ -16,5 +18,5 @@ export function focusComposerAfterChoice(event: Event): void {
   chosen = false;
   event.preventDefault();
   // Once the route has rendered.
-  requestAnimationFrame(() => document.getElementById('composer-input')?.focus());
+  focusSoon('#composer-input');
 }

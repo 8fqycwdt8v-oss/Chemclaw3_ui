@@ -128,3 +128,8 @@ export function kindLabel(kind: string): string {
       : first.charAt(0).toUpperCase() + first.slice(1);
   return [lead, ...rest].join(' ');
 }
+
+/** Four significant figures, trailing zeros dropped — the precision these models report to. */
+export function sig(value: number, digits = 4): string {
+  return Number(value.toPrecision(digits)).toString();
+}

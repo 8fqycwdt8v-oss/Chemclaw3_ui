@@ -5,8 +5,15 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChatStore } from '../src/state/chatStore.ts';
+import { MAX_PARALLEL_TURNS } from '../src/state/turns.ts';
 import { sendMessage } from '../src/state/sendMessage.ts';
-import { MAX_HELD_ATTEMPTS, holdSend, release } from '../src/state/heldSends.ts';
+import {
+  MAX_HELD_ATTEMPTS,
+  cancelHeldSend,
+  configureHeldSender,
+  holdSend,
+  release,
+} from '../src/state/heldSends.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
 import { sseFrames, stubFetch } from './helpers.ts';
 
@@ -75,7 +82,7 @@ describe('a message released from the hold', () => {
     expect(useChatStore.getState().drafts[id]).toBe('raced');
   });
 
-  it('does not overwrite a newer draft', () => {
+  it('keeps the held words above a newer draft instead of dropping either', () => {
     const id = useChatStore.getState().createConversation();
     useChatStore.getState().setDraft(id, 'typed since');
     holdSend({ conversationId: id, text: 'older', auth });
@@ -83,7 +90,53 @@ describe('a message released from the hold', () => {
 
     release();
 
-    expect(useChatStore.getState().drafts[id]).toBe('typed since');
+    expect(useChatStore.getState().drafts[id]).toBe('older\n\ntyped since');
+  });
+
+  it('keeps both when the person cancels a held message after typing a new one', () => {
+    const id = useChatStore.getState().createConversation();
+    holdSend({ conversationId: id, text: 'held words', auth });
+    useChatStore.getState().setDraft(id, 'new words');
+
+    cancelHeldSend(id);
+
+    expect(useChatStore.getState().drafts[id]).toBe('held words\n\nnew words');
+  });
+
+  it('keeps both after the allowed tries when a draft was typed meanwhile', () => {
+    const id = useChatStore.getState().createConversation();
+    useChatStore.getState().setDraft(id, 'new words');
+
+    holdSend({ conversationId: id, text: 'held', auth, heldAttempts: MAX_HELD_ATTEMPTS }, 1);
+
+    expect(useChatStore.getState().drafts[id]).toBe('held\n\nnew words');
+  });
+
+  it('hands the words back with an info banner when a turn already runs in that conversation', () => {
+    const id = useChatStore.getState().createConversation();
+    holdSend({ conversationId: id, text: 'queued', auth });
+    useChatStore.getState().setTurn(id, {
+      conversationId: id,
+      messageId: 'm',
+      abort: new AbortController(),
+      stop: () => undefined,
+      abandon: () => undefined,
+      startedAt: 1,
+    });
+
+    release();
+
+    expect(useChatStore.getState().drafts[id]).toBe('queued');
+    expect(useChatStore.getState().banners[id]).toMatchObject({ kind: 'info' });
+  });
+
+  it('does not recreate a draft for a conversation deleted meanwhile', async () => {
+    const id = useChatStore.getState().createConversation();
+    useChatStore.getState().deleteConversation(id);
+
+    await sendMessage({ conversationId: id, text: 'late', auth, heldSince: 1 });
+
+    expect(Object.hasOwn(useChatStore.getState().drafts, id)).toBe(false);
   });
 });
 
@@ -139,6 +192,56 @@ describe('a message the service keeps turning away', () => {
       lastActivityAt: 100,
     });
     expect(useChatStore.getState().heldSends[id]).toBeDefined();
+  });
+});
+
+describe('releasing several held messages', () => {
+  const run = (id: string, n: number): void =>
+    useChatStore.getState().setTurn(id, {
+      conversationId: id,
+      messageId: `m${n}`,
+      abort: new AbortController(),
+      stop: () => undefined,
+      abandon: () => undefined,
+      startedAt: 1,
+    });
+  const spy = (): string[] => {
+    const sent: string[] = [];
+    configureHeldSender(async (o) => {
+      sent.push(o.text);
+      // As the real sender: starting takes the conversation's slot at once.
+      run(o.conversationId, sent.length);
+    });
+    return sent;
+  };
+  afterEach(() => configureHeldSender(sendMessage));
+
+  it('sends the oldest first, one per free slot, and none when the cap is full', () => {
+    const sent = spy();
+    const a = useChatStore.getState().createConversation();
+    const b = useChatStore.getState().createConversation();
+    const c = useChatStore.getState().createConversation();
+    holdSend({ conversationId: b, text: 'second', auth, heldSince: 20 });
+    holdSend({ conversationId: a, text: 'first', auth, heldSince: 10 });
+    holdSend({ conversationId: c, text: 'third', auth, heldSince: 30 });
+    const busy = Array.from({ length: MAX_PARALLEL_TURNS }, (_, i) => `busy${i}`);
+    busy.forEach((id, i) => run(id, i));
+    release();
+    expect(sent).toEqual([]);
+
+    useChatStore.getState().setTurn('busy0', null);
+    expect(sent).toEqual(['first']);
+  });
+
+  it('skips a message still waiting out its own delay and sends the next one', () => {
+    const sent = spy();
+    const a = useChatStore.getState().createConversation();
+    const b = useChatStore.getState().createConversation();
+    holdSend({ conversationId: a, text: 'waiting', auth, heldSince: 10 }, 600);
+    holdSend({ conversationId: b, text: 'ready', auth, heldSince: 20 });
+    release();
+    expect(sent).toEqual(['ready']);
+    expect(Object.keys(useChatStore.getState().heldSends)).toEqual([a]);
   });
 });
 

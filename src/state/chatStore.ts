@@ -4,6 +4,7 @@
  * selector-scoped subscriptions keep the composer and sidebar out of the per-token render path.
  */
 
+import { mergeReturned } from './draftMerge.ts';
 import { create } from 'zustand';
 import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 import {
@@ -2381,7 +2382,7 @@ export const useChatStore = create<ChatState>()(
         for (const [id, held] of Object.entries(state.heldSends)) {
           if (!conversations[id]) continue;
           const typed = drafts[id];
-          drafts[id] = !typed || typed === held.text ? held.text : `${held.text}\n\n${typed}`;
+          drafts[id] = mergeReturned(held.text, typed);
         }
 
         return {

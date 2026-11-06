@@ -119,8 +119,11 @@ test('a stream that drops resumes from the last frame it read, and misses nothin
     },
   });
   await expect(page).toHaveTitle(/^\(1 new\) Chemclaw/, { timeout: 20_000 });
+  // The reconnect is recorded when it arrives, which may be a moment after the frame it carried.
+  await expect
+    .poll(async () => (await fixtureState(request)).userStreamResumes.slice(before).length)
+    .toBeGreaterThanOrEqual(2);
   const resumes = (await fixtureState(request)).userStreamResumes.slice(before);
-  expect(resumes.length).toBeGreaterThanOrEqual(2);
   expect(resumes.at(-1)).toMatch(/^\d+-0$/);
 });
 

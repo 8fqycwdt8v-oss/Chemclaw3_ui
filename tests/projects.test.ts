@@ -227,6 +227,22 @@ describe('filing a conversation', () => {
     expect(useChatStore.getState().conversations[id]?.projectPending).toBeUndefined();
   });
 
+  it('keeps a placement pending on an answer that asks for another try', async () => {
+    ready();
+    for (const status of [401, 408, 429, 500]) {
+      const id = seedConversation(null);
+      await moveToProject(auth, id, 'p1');
+      useChatStore.getState().setSessionId(id, 't'.repeat(32));
+      vi.stubGlobal('fetch', respond(status));
+      expect(await flushPlacements(auth)).toBeGreaterThan(0);
+      expect(useChatStore.getState().conversations[id]).toMatchObject({
+        projectId: 'p1',
+        projectPending: true,
+      });
+      useChatStore.getState().deleteConversation(id);
+    }
+  });
+
   it('ignores ids that are not conversations held here', async () => {
     ready();
     useChatStore.setState({ conversations: {}, order: [] });

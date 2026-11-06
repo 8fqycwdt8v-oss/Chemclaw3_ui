@@ -418,6 +418,10 @@
    give the transcript a navigable outline without adding visual noise. */
 @utility sr-only-live {
   position: absolute;
+  /* Pinned to the corner of its containing block, not left where it falls in the flow: an
+     absolutely positioned box far down a scroller otherwise extends the page's own scroll. */
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   padding: 0;

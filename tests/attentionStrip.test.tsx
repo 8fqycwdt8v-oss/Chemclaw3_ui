@@ -189,7 +189,8 @@ describe('the strip', () => {
       key: 'Enter',
     });
     expect(await screen.findByRole('menuitem', { name: /^Question/ })).toBeTruthy();
-    expect(screen.getAllByRole('menuitem')).toHaveLength(3);
+    // "Go to next", then the three conversations.
+    expect(screen.getAllByRole('menuitem')).toHaveLength(4);
     fireEvent.keyDown(document.activeElement ?? group, { key: 'Escape' });
 
     // A lane with nothing in it is stated, not offered.
@@ -199,6 +200,67 @@ describe('the strip', () => {
     expect(within(group).queryByRole('button', { name: /running/ })).toBeNull();
     expect(within(group).getByText('0 running')).toBeTruthy();
     void ids;
+  });
+
+  it('says its words beside each count, and a lane’s title and its longest wait when opened', async () => {
+    const ids = seed();
+    render(
+      <MemoryRouter>
+        <AttentionStrip />
+      </MemoryRouter>,
+    );
+    const group = screen.getByRole('group', { name: 'What needs attention' });
+    // The words are drawn from `sm` up; the accessible name stays the full sentence.
+    expect(within(group).getByRole('button', { name: '3 need you' }).textContent).toBe('3need you');
+    expect(within(group).getByRole('button', { name: '1 new result' }).textContent).toBe('1new');
+
+    fireEvent.keyDown(within(group).getByRole('button', { name: '3 need you' }), {
+      key: 'Enter',
+    });
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByText('Needs you')).toBeTruthy();
+    const next = within(menu).getByRole('menuitem', { name: /^Go to next/ });
+    expect(next.textContent).toMatch(/oldest · /);
+    void ids;
+  });
+
+  it('shows the result’s headline under a new result, as plain text', async () => {
+    seed();
+    const fresh = Object.values(useChatStore.getState().conversations).find(
+      (c) => c.title === 'Fresh',
+    ) as Conversation;
+    const answer = fresh.messages[1] as AssistantMessage;
+    answer.finalText = '**Yield** is <b>82 %</b> with Pd/SPhos.\n\nMore detail.';
+    render(
+      <MemoryRouter>
+        <AttentionStrip />
+      </MemoryRouter>,
+    );
+    fireEvent.keyDown(screen.getByRole('button', { name: '1 new result' }), { key: 'Enter' });
+    const item = await screen.findByRole('menuitem', { name: /^Fresh/ });
+    // Markdown marks are stripped, and markup is shown as the text it is, never parsed.
+    expect(item.textContent).toContain('Yield is');
+    expect(item.textContent).toContain('82 %');
+    expect(item.textContent).not.toContain('**');
+    expect(item.querySelector('b')).toBeNull();
+  });
+
+  it('does not assert a zero while the service is unreachable', () => {
+    seed();
+    render(
+      <MemoryRouter>
+        <AttentionStrip stale />
+      </MemoryRouter>,
+    );
+    const group = screen.getByRole('group', { name: 'What needs attention' });
+    expect(
+      within(group).getByText(/Can’t reach the service — counts may be out of date/),
+    ).toBeTruthy();
+    act(() => {
+      useChatStore.setState((st) => ({ turns: {}, conversations: st.conversations }));
+    });
+    // The empty lane reads as unknown, not as a checked zero.
+    expect(within(group).getByText('–')).toBeTruthy();
   });
 
   it('follows the store: a lane empties when its conversation is read', () => {

@@ -87,6 +87,7 @@ import {
 } from '../state/sidebarLayout.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { projectIdOf } from '../api/projects.ts';
+import { resultHeadline } from '../state/notifyEvents.ts';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 /**
@@ -436,6 +437,11 @@ export function ConversationRow({
   // While a turn runs the status line is the story; the clock for an idle row is read at rest.
   const touched = useChatStore((s) => (s.turns[id] ? 0 : (s.conversations[id]?.updatedAt ?? 0)));
   const status = useConversationStatus(id);
+  // What came out, for a row that holds news; empty (and free) for every other.
+  const headline = useChatStore((s) => {
+    const conv = s.conversations[id];
+    return status.state === 'unread' && conv ? resultHeadline(conv, s.jobFeed) : '';
+  });
   const enabled = useProjects(projectsEnabled);
   const projectId = useChatStore((s) => s.conversations[id]?.projectId ?? null);
   const project = useProjects((s) =>
@@ -532,6 +538,9 @@ export function ConversationRow({
                 fallback={`${touched ? relativeTime(touched) : ''}${owner ? ` · from ${owner}` : ''}`}
               />
             </span>
+            {headline && (
+              <span className="mt-0.5 block truncate text-xs text-ink-muted">{headline}</span>
+            )}
           </span>
         </button>
       )}

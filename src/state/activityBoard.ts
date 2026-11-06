@@ -211,12 +211,17 @@ export function boardModel(
   return { needs, away, cards: ranked.map((x) => x.c) };
 }
 
-/** Totals across the board, for the page's summary line. */
-export function boardTotals(model: BoardModel): Record<Lane, number> {
-  const totals: Record<Lane, number> = {
+/**
+ * Totals across the board, for the page's summary line. `needs`, `running` and `fresh` are the
+ * capsules' counts (`conversationStatus.ts`'s table); `finished` is only what was already looked
+ * at today, so the two words never name the same conversations.
+ */
+export function boardTotals(model: BoardModel): Record<Lane | 'fresh', number> {
+  const totals: Record<Lane | 'fresh', number> = {
     needs: model.needs.length,
     running: 0,
-    finished: model.away.length,
+    fresh: model.away.length,
+    finished: 0,
   };
   for (const c of model.cards) {
     totals.running += c.lanes.running.length;

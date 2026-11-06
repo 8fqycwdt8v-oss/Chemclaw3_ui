@@ -120,6 +120,32 @@ describe('a service without projects', () => {
 });
 
 describe('a service with projects', () => {
+  it('does not call a group empty when its conversation is waiting in the strip above', async () => {
+    serve(PROJECTS);
+    const { a } = seed();
+    // `a` asks the person a question, so it is listed under "Needs you" and not in its group.
+    const conv = useChatStore.getState().conversations[a];
+    const answer = conv?.messages[1];
+    if (conv && answer?.role === 'assistant') {
+      answer.trace = [
+        {
+          id: 'q',
+          at: Date.now() - 12_000,
+          kind: 'question',
+          question: { question: 'Which?', options: [] },
+        },
+      ];
+      useChatStore.setState({ conversations: { ...useChatStore.getState().conversations } });
+    }
+    renderSidebar();
+    const group = await screen.findByRole('list', { name: 'Suzuki' });
+    expect(within(group).getByText('1 is in Needs you above.')).toBeTruthy();
+    expect(within(group).queryByText(/^Empty/)).toBeNull();
+    // A group with nothing anywhere still names both ways to file something in it.
+    const other = await screen.findByRole('list', { name: 'Buchwald' });
+    expect(within(other).getByText(/Move to project… on a conversation, or drag one/)).toBeTruthy();
+  });
+
   it('groups conversations under collapsible headings with a one-line aggregate', async () => {
     serve(PROJECTS);
     seed();
@@ -257,6 +283,17 @@ describe('the Activity link', () => {
     expect(within(link).getByLabelText('1 running')).toBeTruthy();
   });
 
+  it('counts a message waiting for a free slot, as the top bar does', async () => {
+    serve(null);
+    const { b } = seed();
+    useChatStore.setState({
+      heldSends: { [b]: { text: 'next', since: Date.now() - 1_000, retryAt: null, attempts: 0 } },
+    });
+    renderSidebar();
+    const link = await screen.findByRole('button', { name: /^Activity/ });
+    expect(within(link).getByLabelText('1 running')).toBeTruthy();
+  });
+
   it('has no badge while nothing runs', async () => {
     serve(null);
     seed();
@@ -276,6 +313,18 @@ describe('a row’s status', () => {
     expect(row.querySelector('.font-semibold')?.textContent).toBe('Ligand screen');
     expect(row.getAttribute('aria-label')).toBeNull();
     expect(row.textContent).toContain(STATE_LABEL.unread);
+  });
+
+  it('shows what came out under a row that holds news, and nothing under one that does not', async () => {
+    serve(null);
+    const { b } = seed();
+    renderSidebar();
+    const row = await screen.findByRole('button', { name: /^Ligand screen/ });
+    // The answer's first line, as plain text.
+    expect(row.textContent).toContain('Done.');
+    const quiet = screen.getByRole('button', { name: /^Base screen/ });
+    expect(quiet.textContent).not.toContain('Done.');
+    void b;
   });
 });
 

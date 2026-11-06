@@ -30,6 +30,8 @@ export interface SidebarGroup {
    */
   running: number;
   news: number;
+  /** Members of this group that sit in the "Needs you" strip instead of in `ids`. */
+  hoisted: number;
 }
 
 export interface SidebarLayout {
@@ -37,7 +39,7 @@ export interface SidebarLayout {
   groups: SidebarGroup[];
   /** Conversations matching the search, whatever group they are in. */
   matches: number;
-  /** Answers and calculations running anywhere, for the footer link. */
+  /** Conversations in the `running` lane, the number the capsule and the board give, for the footer link. */
   working: number;
 }
 
@@ -64,6 +66,7 @@ export function sidebarLayout(
         ids: [],
         running: 0,
         news: 0,
+        hoisted: 0,
       };
       groups.set(key, g);
     }
@@ -98,7 +101,7 @@ export function sidebarLayout(
     const status = conversationStatus(conv, statusContext(s, id, viewing));
     const lane = laneOf(status.state);
     states.set(id, { lane, running: lane === 'running' || status.runningJobs > 0 });
-    working += (s.turns[id] ? 1 : 0) + status.runningJobs;
+    if (lane === 'running') working += 1;
   }
   for (const id of visible) {
     const where = placed(id);
@@ -106,6 +109,7 @@ export function sidebarLayout(
     const state = states.get(id);
     if (state?.lane === 'needs') {
       strip.push(id);
+      if (where.projectId) group(where.key, where.projectId).hoisted += 1;
       continue;
     }
     const g = group(where.key, where.projectId);

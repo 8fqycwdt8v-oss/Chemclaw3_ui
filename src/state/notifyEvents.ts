@@ -17,6 +17,7 @@ import { usePrefsStore } from './prefsStore.ts';
 import { useProjects } from './projects.ts';
 import { planDecisionLock } from './planDecision.ts';
 import { useToasts, type ToastTone } from './toasts.ts';
+import { viewedAt } from './turns.ts';
 import type { AssistantMessage, Conversation } from './types.ts';
 
 export type NotifyKind =
@@ -74,6 +75,25 @@ export function summaryLine(summary: Record<string, unknown> | undefined): strin
   }
   if (fields.converged === false) return 'Did not converge';
   return '';
+}
+
+/**
+ * What came out of the news in a conversation, as plain text for a row's second line: the headline
+ * of the run that finished after the person last looked (when it is newer than the answer), else
+ * the first line of the answer. Empty when there is nothing to say.
+ */
+export function resultHeadline(conv: Conversation, feed: readonly JobFeedItem[]): string {
+  const viewed = viewedAt(conv);
+  const last = conv.messages.findLast?.((m): m is AssistantMessage => m.role === 'assistant');
+  const answerAt = last?.status === 'done' ? (last.endedAt ?? 0) : 0;
+  for (const item of feed) {
+    if (item.conversationId !== conv.id || item.dismissed || item.seen) continue;
+    if (item.event.type !== 'job_completed' || item.receivedAt <= viewed) continue;
+    if (item.receivedAt < answerAt) continue;
+    const line = summaryLine(item.event.summary);
+    if (line) return line;
+  }
+  return last?.status === 'done' ? firstLine(last.finalText ?? '') : '';
 }
 
 /**

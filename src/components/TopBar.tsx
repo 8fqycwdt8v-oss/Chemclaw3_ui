@@ -216,7 +216,7 @@ export function TopBar({
         {/* Always there: what needs the person, is running, or is new. On a phone it takes the
             row beneath, so no control has to give up its place for it. */}
         <div className="order-last basis-full sm:order-none sm:basis-auto">
-          <AttentionStrip />
+          <AttentionStrip stale={health === 'down'} />
         </div>
 
         <div className="ml-auto flex min-w-0 items-center gap-1">

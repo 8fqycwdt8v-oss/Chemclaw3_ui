@@ -1,19 +1,38 @@
 /**
  * The conversations behind one attention capsule, as menu items: the glyph, the title and the live
- * line (elapsed time, and "still running 42 min" for an answer that has overrun). Loaded when a
- * capsule is first opened.
+ * line (elapsed time, and "still running 42 min" for an answer that has overrun), under the lane's
+ * title. Where something waits for the person, "Go to next" opens the one that has waited longest
+ * and says for how long; a new result shows its headline under the line. Loaded when a capsule is
+ * first opened.
  */
 
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useChatStore } from '../state/chatStore.ts';
-import { idsInLane, type Lane } from '../state/conversationStatus.ts';
+import {
+  conversationStatus,
+  idsInLane,
+  statusContext,
+  type Lane,
+} from '../state/conversationStatus.ts';
+import { resultHeadline } from '../state/notifyEvents.ts';
+import { relativeTime } from '../lib/format.ts';
 import { announceStatus } from '../state/announce.ts';
 import { useConversationStatus } from '../hooks/useConversationStatus.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { LiveLine } from './LiveLine.tsx';
 import { StatusGlyph, STATE_LABEL } from './chem/StatusGlyph.tsx';
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu';
+
+const TITLE: Record<Lane, string> = {
+  needs: 'Needs you',
+  running: 'Running',
+  new: 'New results',
+};
 
 const EMPTY: Record<Lane, string> = {
   needs: 'Nothing needs you.',
@@ -21,9 +40,21 @@ const EMPTY: Record<Lane, string> = {
   new: 'No new results.',
 };
 
-function Entry({ id, onOpen }: { id: string; onOpen: (id: string) => void }): React.JSX.Element {
+function Entry({
+  id,
+  lane,
+  onOpen,
+}: {
+  id: string;
+  lane: Lane;
+  onOpen: (id: string) => void;
+}): React.JSX.Element {
   const title = useChatStore((s) => s.conversations[id]?.title ?? '');
   const status = useConversationStatus(id);
+  const headline = useChatStore((s) => {
+    const conv = s.conversations[id];
+    return lane === 'new' && conv ? resultHeadline(conv, s.jobFeed) : '';
+  });
   return (
     <DropdownMenuItem onSelect={() => onOpen(id)} className="items-start gap-2">
       <StatusGlyph
@@ -37,6 +68,7 @@ function Entry({ id, onOpen }: { id: string; onOpen: (id: string) => void }): Re
         <span className="block max-w-64 truncate text-2xs text-ink-subtle">
           <LiveLine status={status} fallback="" />
         </span>
+        {headline && <span className="block max-w-64 truncate text-xs">{headline}</span>}
       </span>
       <span className="sr-only-live">{STATE_LABEL[status.state]}</span>
     </DropdownMenuItem>
@@ -59,20 +91,48 @@ export default function AttentionList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [lane, visible, revision],
   );
+  // Who has waited longest, for "Go to next": a state's own start, so a question counts from when
+  // it was asked and a failure from when it failed.
+  const oldest = useMemo(() => {
+    if (lane === 'running') return null;
+    const s = useChatStore.getState();
+    let found: { id: string; since: number } | null = null;
+    for (const id of ids) {
+      const conv = s.conversations[id];
+      const since = conv ? conversationStatus(conv, statusContext(s, id, visible)).since : null;
+      if (since !== null && (found === null || since < found.since)) found = { id, since };
+    }
+    return found;
+  }, [lane, visible, ids]);
   const open = (id: string): void => {
     void navigate(`/c/${id}`);
     announceStatus(`Opened ${useChatStore.getState().conversations[id]?.title ?? 'conversation'}.`);
     // Where the next words go, once the route has rendered.
     requestAnimationFrame(() => document.getElementById('composer-input')?.focus());
   };
-  if (ids.length === 0) {
-    return <p className="px-2 py-1.5 text-xs text-ink-muted">{EMPTY[lane]}</p>;
-  }
   return (
     <>
-      {ids.map((id) => (
-        <Entry key={id} id={id} onOpen={open} />
-      ))}
+      <DropdownMenuLabel>{TITLE[lane]}</DropdownMenuLabel>
+      {ids.length === 0 ? (
+        <p className="px-2 py-1.5 text-xs text-ink-muted">{EMPTY[lane]}</p>
+      ) : (
+        <>
+          {oldest && (
+            <>
+              <DropdownMenuItem onSelect={() => open(oldest.id)} className="font-medium">
+                Go to next
+                <span className="ml-auto text-2xs font-normal text-ink-subtle">
+                  {`oldest · ${relativeTime(oldest.since)}`}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          {ids.map((id) => (
+            <Entry key={id} id={id} lane={lane} onOpen={open} />
+          ))}
+        </>
+      )}
     </>
   );
 }

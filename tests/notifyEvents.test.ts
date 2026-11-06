@@ -212,7 +212,7 @@ describe('what an ended run means', () => {
       eventForJob(item({ type: 'job_completed', job_id: 'j1', summary: { headline: 'Done' } })),
     ).toMatchObject({
       kind: 'job_completed',
-      tag: 'j1',
+      tag: `j1:s:1`,
       detail: 'Done',
       local: false,
     });
@@ -222,6 +222,15 @@ describe('what an ended run means', () => {
       kind: 'job_failed',
       detail: 'Out of memory',
     });
+  });
+
+  it('tells the same job id apart across conversations and across launches without a seq', () => {
+    const ended = { type: 'job_completed', job_id: 'j1', summary: {} } as const;
+    const at = (over: Partial<JobFeedItem>): string =>
+      eventForJob({ ...item(ended), ...over })?.tag ?? '';
+    expect(at({ sessionId: 's1' })).not.toBe(at({ sessionId: 's2' }));
+    expect(at({ receivedAt: 1 })).not.toBe(at({ receivedAt: 2 }));
+    expect(at({ seq: '5-1', receivedAt: 1 })).toBe(at({ seq: '5-1', receivedAt: 99 }));
   });
 
   it('puts the project and the title before the detail', () => {

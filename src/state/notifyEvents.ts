@@ -172,8 +172,12 @@ export function eventForJob(item: JobFeedItem): NotifyEvent | null {
   return {
     kind,
     conversationId: typeof item.conversationId === 'string' ? item.conversationId : null,
-    // One tag per launch, so a run the service executed again is told again.
-    tag: typeof jobId === 'string' ? (item.seq ? `${jobId}:${item.seq}` : jobId) : '',
+    // One tag per launch of a run in its conversation: a job id alone repeats across
+    // conversations, and an ending read back without a `seq` is told by when it arrived.
+    tag:
+      typeof jobId === 'string'
+        ? `${jobId}:${typeof item.sessionId === 'string' ? item.sessionId : ''}:${item.seq ?? item.receivedAt}`
+        : '',
     title: TITLE[kind],
     detail,
     local: false,

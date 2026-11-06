@@ -41,6 +41,8 @@ export interface Core {
   openStreams: number;
   /** Hold every answer this long (ms). */
   delayMs: number;
+  /** Keep a turn stream (`POST …/messages`) going until the browser hangs up, as a long run does. */
+  holdTurns: boolean;
   close: () => Promise<void>;
 }
 
@@ -52,6 +54,7 @@ async function startCore(idp: () => FixtureOidc): Promise<Core> {
     refused: new Set<string>(),
     openStreams: 0,
     delayMs: 0,
+    holdTurns: false,
     close: () => Promise.resolve(),
   };
   const server = http.createServer((req, res) => {
@@ -99,7 +102,7 @@ async function startCore(idp: () => FixtureOidc): Promise<Core> {
           const timer = setInterval(() => {
             n += 1;
             res.write(`event: token\ndata: {"type":"token","text":"t${n}"}\n\n`);
-            if (n === 3) {
+            if (n === 3 && !core.holdTurns) {
               clearInterval(timer);
               res.end();
             }

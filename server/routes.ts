@@ -163,6 +163,9 @@ const SESSION_CURSOR = /^[A-Za-z0-9_-]{1,200}$/;
 /** A user-stream cursor: `<event id>-<launch seq>`, both up to 18 digits (`_CURSOR` upstream). */
 const EVENTS_CURSOR = /^[0-9]{1,18}-[0-9]{1,18}$/;
 
+/** A route that takes no query at all: any key is refused, not forwarded for the service to ignore. */
+const noQuery = onlyKeys({});
+
 const activityQuery = onlyKeys({ since: ISO_INSTANT });
 const eventsQuery = onlyKeys({ after: EVENTS_CURSOR });
 const projectsQuery = onlyKeys({ include_archived: /^(?:true|false)$/ });
@@ -198,6 +201,18 @@ export interface Route {
    * is forwarded for the service to validate.
    */
   query?: (search: string) => boolean;
+  /**
+   * True for a read the page makes on its own schedule, whether or not the person is doing
+   * anything (the user stream, the activity poll, a conversation's job stream): it neither renews
+   * the session's idle clock nor keeps it renewed while it is held open. Otherwise an open tab
+   * would never let a session idle out.
+   */
+  background?: boolean;
+  /**
+   * True for the streams held per signed-in session without limit from the service's side: the
+   * BFF counts them and refuses the one past `MAX_EVENT_STREAMS_PER_SESSION`.
+   */
+  capped?: boolean;
 }
 
 export const ROUTES: readonly Route[] = [
@@ -234,6 +249,7 @@ export const ROUTES: readonly Route[] = [
     method: 'PATCH',
     pattern: new RegExp(`^/api/sessions/${SID}$`),
     target: (m) => `/sessions/${m[1]}`,
+    query: noQuery,
     sse: false,
   },
   // Added by the companion backend change: read a transcript back after a reload.
@@ -299,6 +315,7 @@ export const ROUTES: readonly Route[] = [
     pattern: new RegExp(`^/api/sessions/${SID}/events$`),
     target: (m) => `/sessions/${m[1]}/events`,
     sse: true,
+    background: true,
   },
   // The ONE per-user event stream: every conversation's job starts and endings, open questions and
   // artefact writes, read by cursor and claiming nothing. SSE, and holds one of the same per-user
@@ -309,6 +326,8 @@ export const ROUTES: readonly Route[] = [
     target: () => '/events',
     query: eventsQuery,
     sse: true,
+    background: true,
+    capped: true,
   },
   // What the caller's conversations are doing now, in one answer.
   {
@@ -317,6 +336,7 @@ export const ROUTES: readonly Route[] = [
     target: () => '/activity',
     query: activityQuery,
     sse: false,
+    background: true,
   },
   // The caller's projects: their own folders for conversations.
   {
@@ -326,11 +346,18 @@ export const ROUTES: readonly Route[] = [
     query: projectsQuery,
     sse: false,
   },
-  { method: 'POST', pattern: /^\/api\/projects$/, target: () => '/projects', sse: false },
+  {
+    method: 'POST',
+    pattern: /^\/api\/projects$/,
+    target: () => '/projects',
+    query: noQuery,
+    sse: false,
+  },
   {
     method: 'PATCH',
     pattern: new RegExp(`^/api/projects/${PID}$`),
     target: (m) => `/projects/${m[1]}`,
+    query: noQuery,
     sse: false,
   },
   // Its conversations are unplaced, never deleted.
@@ -338,6 +365,7 @@ export const ROUTES: readonly Route[] = [
     method: 'DELETE',
     pattern: new RegExp(`^/api/projects/${PID}$`),
     target: (m) => `/projects/${m[1]}`,
+    query: noQuery,
     sse: false,
   },
   {
@@ -613,6 +641,10 @@ export interface ResolvedRoute {
   upload: boolean;
   /** See `Route.public`. */
   public: boolean;
+  /** See `Route.background`. */
+  background: boolean;
+  /** See `Route.capped`. */
+  capped: boolean;
   /**
    * The route's shape (`/sessions/{id}/messages`), used as the log/metrics label so ids never
    * become series.
@@ -661,6 +693,8 @@ export function resolveRoute(method: string, path: string, search = ''): Resolve
         sse: route.sse,
         upload: route.upload === true,
         public: route.public === true,
+        background: route.background === true,
+        capped: route.capped === true,
         template: route.target(templateGroups(route)),
       };
     }

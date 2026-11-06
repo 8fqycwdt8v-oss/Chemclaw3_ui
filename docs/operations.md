@@ -561,10 +561,18 @@ users share one address.
 
 **Live requests end with their session.** Sign-out, expiry, eviction and a refused refresh end
 every request still running under the session — an open job stream included — and the request to
-the service is destroyed with it; a request not yet answered gets 401 `session_expired` (and the session cookie is cleared). An open
-stream counts as use of the session — it is touched while the stream runs — so a person whose only
-traffic is a job stream is not idled out under it. Sessions are capped in number
-(`SESSION_MAX_SESSIONS`) but not per account (`ISSUES.md` Issue 27).
+the service is destroyed with it; a request not yet answered gets 401 `session_expired` (and the session cookie is cleared). A turn
+stream counts as use of the session — it is touched while the stream runs — so a long answer is
+not idled out under the person waiting for it. The page's own background reads do not: `GET /events`,
+`GET /activity` and a conversation's `GET …/events` neither touch the session nor keep it touched, so
+an open tab that nobody is using idles out like a closed one (`Route.background` in
+`server/routes.ts`). Sessions are capped in number (`SESSION_MAX_SESSIONS`) but not per account
+(`ISSUES.md` Issue 27).
+
+**The user stream is capped per session.** The BFF holds at most six `GET /events` streams per
+signed-in session (`MAX_EVENT_STREAMS_PER_SESSION`) and answers the seventh 429 with the header
+`X-Chemclaw-Stream-Cap: 1` and no `Retry-After` (that is the request limiter's word, which a client
+waits on); the slot comes back when the response closes, however it ends.
 
 ### Network
 

@@ -542,7 +542,9 @@ export function ProjectGroups({
                 ))}
                 {!group.ids.length && project && (
                   <li className="px-2.5 py-1 text-2xs text-ink-subtle">
-                    Empty. Drag a conversation onto the heading.
+                    {group.hoisted > 0
+                      ? `${group.hoisted} ${group.hoisted === 1 ? 'is' : 'are'} in Needs you above.`
+                      : 'Empty. Use ⋯ → Move to project… on a conversation, or drag one onto the heading.'}
                   </li>
                 )}
               </ul>

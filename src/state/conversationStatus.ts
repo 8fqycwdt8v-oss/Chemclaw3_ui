@@ -314,21 +314,22 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
 }
 
 /**
- * ONE TAXONOMY. Every surface that sorts conversations by what they ask of the person (the
- * sidebar's strip and group counts, the top bar's capsules, the switcher's `is:` filters, the
- * activity board's lanes, the tab title and the icon dot, and which events notify) reads it from
- * here, so they cannot disagree:
+ * ONE TAXONOMY. Every surface that sorts conversations by what they ask of the person reads it
+ * from here, so they cannot disagree. A conversation is counted once, in the lane its winning
+ * state (the priority above) puts it in; a conversation that needs the person and also has a run
+ * open is in `needs`, and its open runs are still reported by `runningJobs`.
  *
- * - `needs`: the person has to act or look: a question, a plan awaiting a decision, a failure
- *   (answer or calculation), or an answer a reload cut off and nothing has resumed.
- * - `running`: work in flight for them: answering, waiting for a slot, or calculating.
- * - `new`: a result they have not looked at.
- * - none: idle.
+ * | lane      | states                                  | what it counts       | words                 |
+ * | --------- | --------------------------------------- | -------------------- | --------------------- |
+ * | `needs`   | needs_you, failed, interrupted          | conversations        | "need you"            |
+ * | `running` | answering, in_line, calculating         | conversations        | "running"             |
+ * | `new`     | unread                                  | conversations        | "new" / "new results" |
  *
- * The state that wins a conversation (the priority above) decides its lane; a conversation that
- * needs the person and also has a calculation open is in `needs`, and its open runs are still
- * reported by `runningJobs`. Notifications follow the same split: `needs_you`, `answer_failed` and
- * `job_failed` are `needs`, `answer` and `job_completed` are `new`.
+ * Read from here: the top bar's capsules, the sidebar's strip and group counts and the Activity
+ * link's badge (the `running` count), the switcher's `is:` filters, the board's sections, the tab
+ * title and icon dot, and which events notify (`needs_you`, `answer_failed` and `job_failed` are
+ * `needs`; `answer` and `job_completed` are `new`). The board adds one measure of its own, "finished
+ * today": results from today that were already looked at, so it is never the same words as "new".
  */
 export type Lane = 'needs' | 'running' | 'new';
 

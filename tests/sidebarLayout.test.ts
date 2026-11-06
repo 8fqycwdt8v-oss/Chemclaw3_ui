@@ -4,6 +4,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useChatStore } from '../src/state/chatStore.ts';
+import { laneCountsKey } from '../src/state/conversationStatus.ts';
 import {
   parseSidebarLayout,
   sidebarLayout,
@@ -191,6 +192,41 @@ describe('the sidebar layout with projects', () => {
     expect(l.groups.find((g) => g.key === 'project:p2')).toMatchObject({ running: 0, news: 0 });
     expect(l.working).toBe(1);
     expect(aggregate(p1 as NonNullable<typeof p1>)).toBe('1 running, 1 new');
+  });
+
+  it('counts running conversations the way the top bar does: a held send counts, two turns of one conversation do not add up', () => {
+    seed([conv('a'), conv('b'), conv('c')], { a: live('a'), b: live('b') });
+    useChatStore.setState({
+      heldSends: { c: { text: 'next', since: now - 1_000, retryAt: null, attempts: 0 } },
+    });
+    const l = layout(null);
+    // Two answering and one waiting for a slot: the capsule, the board and this badge say three.
+    expect(l.working).toBe(3);
+    const [, running] = laneCountsKey(useChatStore.getState(), false).split('.').map(Number);
+    expect(l.working).toBe(running);
+  });
+
+  it('says how many of a group sit in the strip, so an emptied group is not called empty', () => {
+    seed([
+      conv('a', {
+        projectId: 'p1',
+        messages: [
+          { id: 'u1', role: 'user', text: 'q', at: now - 10_000 },
+          assistant({
+            trace: [
+              {
+                id: 'q',
+                at: now - 6_000,
+                kind: 'question',
+                question: { question: 'Which?', options: [] },
+              },
+            ],
+          }),
+        ],
+      }),
+    ]);
+    const l = layout([project('p1')]);
+    expect(l.groups.find((g) => g.key === 'project:p1')).toMatchObject({ ids: [], hoisted: 1 });
   });
 
   it('searches within the same arrangement and counts the matches', () => {

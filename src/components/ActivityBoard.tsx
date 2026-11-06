@@ -100,9 +100,11 @@ function ItemRow({
         />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
+            {/* The title keeps its width (up to three quarters of the row); the project name, which
+                the monogram already stands for, gives way first. */}
             <span
               className={cn(
-                'truncate text-sm',
+                'max-w-[75%] shrink-0 truncate text-sm',
                 item.unread || item.lane === 'needs' ? 'font-semibold' : 'font-medium',
               )}
             >
@@ -111,7 +113,11 @@ function ItemRow({
             {showProject && item.project && (
               <>
                 <ProjectMonogram name={item.project.name} color={item.project.color} />
-                <span aria-hidden className="hidden truncate text-2xs text-ink-muted sm:inline">
+                <span
+                  aria-hidden
+                  title={item.project.name}
+                  className="hidden min-w-0 truncate text-2xs text-ink-muted sm:inline"
+                >
                   {item.project.name}
                 </span>
               </>
@@ -371,7 +377,8 @@ export function ActivityBoard(): React.JSX.Element {
             {[
               totals.needs > 0 && `${totals.needs} ${totals.needs === 1 ? 'needs' : 'need'} you`,
               totals.running > 0 && `${totals.running} running`,
-              totals.finished > 0 && `${totals.finished} finished today`,
+              totals.fresh > 0 && `${totals.fresh} new`,
+            totals.finished > 0 && `${totals.finished} finished today`,
             ]
               .filter(Boolean)
               .join(' · ')}

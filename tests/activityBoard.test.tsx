@@ -145,7 +145,7 @@ describe('the board model', () => {
     expect(cards[0]?.lanes.running.map((i) => i.id)).toEqual(['r']);
     expect(model.away.map((i) => i.id)).toEqual(['d']);
     expect(model.away[0]).toMatchObject({ unread: true, summary: 'The yield is 82 %.' });
-    expect(boardTotals(model)).toEqual({ needs: 2, running: 1, finished: 1 });
+    expect(boardTotals(model)).toEqual({ needs: 2, running: 1, fresh: 1, finished: 0 });
     expect(startOfDay(now)).toBeLessThanOrEqual(now);
   });
 

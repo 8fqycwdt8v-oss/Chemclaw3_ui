@@ -11,7 +11,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import { Undo2, X } from 'lucide-react';
 import { useNavigate } from 'react-router';
+import { outcomeOf } from '../../shared/events.ts';
 import { useChatStore } from '../state/chatStore.ts';
+import { endingOf } from '../state/conversationStatus.ts';
 import { relativeTime } from '../lib/format.ts';
 import { cn } from '../lib/cn.ts';
 import { JobFailureCard, JobResultCard } from './JobResultCard.tsx';
@@ -34,7 +36,7 @@ export function JobFeed(): React.JSX.Element | null {
   const titles = useChatStore(useShallow(jobFeedTitles));
   const dismiss = useChatStore((s) => s.dismissJobItem);
   const restore = useChatStore((s) => s.restoreJobItem);
-  const [undoable, setUndoable] = useState<string | null>(null);
+  const [undoable, setUndoable] = useState<{ jobId: string; sessionId: string } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navigate = useNavigate();
 
@@ -42,9 +44,9 @@ export function JobFeed(): React.JSX.Element | null {
 
   const visible = jobFeed.filter((j) => !j.dismissed).sort((a, b) => b.receivedAt - a.receivedAt);
 
-  const onDismiss = (jobId: string): void => {
-    dismiss(jobId);
-    setUndoable(jobId);
+  const onDismiss = (jobId: string, sessionId: string): void => {
+    dismiss(jobId, sessionId);
+    setUndoable({ jobId, sessionId });
     if (undoTimer.current) clearTimeout(undoTimer.current);
     undoTimer.current = setTimeout(() => setUndoable(null), 8000);
   };
@@ -69,7 +71,7 @@ export function JobFeed(): React.JSX.Element | null {
               variant="ghost"
               size="xs"
               onClick={() => {
-                restore(undoable);
+                restore(undoable.jobId, undoable.sessionId);
                 setUndoable(null);
               }}
             >
@@ -86,12 +88,12 @@ export function JobFeed(): React.JSX.Element | null {
               const title = item.conversationId ? titles[item.conversationId] : undefined;
               return (
                 <li
-                  key={item.event.job_id}
+                  key={`${item.event.job_id}:${item.sessionId}`}
                   className={cn(
                     'relative rounded-lg border p-3 pr-8 shadow-xs',
                     // Tinted at the card level, not just in the text: a failure and a success in
                     // the same row of cards have to be distinguishable before either is read.
-                    item.event.type === 'job_failed'
+                    endingOf(item) === 'failed'
                       ? 'border-danger/40 bg-danger-soft'
                       : 'border-border-subtle bg-surface-raised',
                   )}
@@ -101,7 +103,7 @@ export function JobFeed(): React.JSX.Element | null {
                       <Button
                         variant="ghost"
                         size="icon-xs"
-                        onClick={() => onDismiss(item.event.job_id)}
+                        onClick={() => onDismiss(item.event.job_id, item.sessionId)}
                         aria-label={`Dismiss job ${item.event.job_id}`}
                         className="tap-target absolute top-1.5 right-1.5"
                       >
@@ -112,7 +114,11 @@ export function JobFeed(): React.JSX.Element | null {
                   </Tooltip>
 
                   {item.event.type === 'job_failed' ? (
-                    <JobFailureCard jobId={item.event.job_id} reason={item.event.reason} />
+                    <JobFailureCard
+                      jobId={item.event.job_id}
+                      reason={item.event.reason}
+                      outcome={outcomeOf(item.event)}
+                    />
                   ) : (
                     <JobResultCard
                       jobId={item.event.job_id}
@@ -126,7 +132,7 @@ export function JobFeed(): React.JSX.Element | null {
                     className={cn(
                       'mt-2 flex flex-wrap items-center gap-x-2 text-2xs',
                       // On the tinted card the quiet grey falls short of 4.5:1 in the dark theme.
-                      item.event.type === 'job_failed' ? 'text-danger-ink' : 'text-ink-subtle',
+                      endingOf(item) === 'failed' ? 'text-danger-ink' : 'text-ink-subtle',
                     )}
                   >
                     {/* "Seen", not "finished": the backend sends no completion time, and a job may

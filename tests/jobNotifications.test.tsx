@@ -154,7 +154,7 @@ describe('a turn that ends while the person is elsewhere', () => {
     act(() => useChatStore.getState().setTurn('c9', null));
     expect(constructed.map((n) => n.tag)).toEqual(['answer:a9']);
     // Generic: the answer's words stay out of a notification unless details were opted in.
-    expect(constructed[0]?.body).toBe('Answer ready in Ligand screen');
+    expect(constructed[0]?.body).toBe('Answer ready');
     unmount();
   });
 });

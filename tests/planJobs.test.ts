@@ -31,7 +31,8 @@ const feedItem = (jobId: string, type: 'job_completed' | 'job_failed'): JobFeedI
       : { type, job_id: jobId, reason: 'boom' },
   sessionId: 's1',
   conversationId: null,
-  receivedAt: 0,
+  // After every launch in the trace below, whose times count up from 1.
+  receivedAt: 1_000_000,
   seen: false,
   dismissed: false,
 });

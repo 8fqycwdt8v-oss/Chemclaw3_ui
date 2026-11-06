@@ -144,7 +144,9 @@ describe('a question waiting in a conversation', () => {
   it('takes the review queue’s list as the authority over what frames said', () => {
     useKnownJobs.getState().noteAwaitingRequest('await-gone', SID, true);
     useKnownJobs.getState().setAwaitingRequests([{ request_id: 'await-2', session_id: SID }]);
-    expect(useKnownJobs.getState().awaitingRequests).toEqual({ 'await-2': SID });
+    expect(useKnownJobs.getState().awaitingRequests).toEqual({
+      'await-2': { sessionId: SID, at: expect.any(Number) },
+    });
   });
 
   it('ignores a frame that names no conversation', () => {
@@ -242,5 +244,36 @@ describe('the event mirror', () => {
     expect(normalizeEvent({ type: 'job_completed', job_id: 'j', summary: {} })).toMatchObject({
       session_id: '',
     });
+  });
+});
+
+describe('a question another device answered', () => {
+  const ask = (requestId: string, at?: number) =>
+    useKnownJobs.getState().noteAwaitingRequest(requestId, SID, true, at);
+  const awaiting = () => remoteStateOf(useKnownJobs.getState(), SID).awaiting;
+
+  it('stops reading as waiting once a snapshot that began after the frame does not count it', () => {
+    ask('await-1', 1_000);
+    expect(awaiting()).toBe(1);
+    // The snapshot is the authority: it began after the frame and counts nothing waiting.
+    useKnownJobs.getState().ingestActivity(readActivity(snapshot([session({})]))!, 5_000, 4_000);
+    expect(awaiting()).toBe(0);
+  });
+
+  it('keeps a frame that arrived after the snapshot read began, until the next one', () => {
+    ask('await-1', 4_500);
+    useKnownJobs.getState().ingestActivity(readActivity(snapshot([session({})]))!, 5_000, 4_000);
+    expect(awaiting()).toBe(1);
+    useKnownJobs.getState().ingestActivity(readActivity(snapshot([session({})]))!, 9_000, 8_000);
+    expect(awaiting()).toBe(0);
+  });
+
+  it('counts what the snapshot says, however many frames named', () => {
+    ask('await-1', 1_000);
+    ask('await-2', 1_000);
+    useKnownJobs
+      .getState()
+      .ingestActivity(readActivity(snapshot([session({ awaiting: 1 })]))!, 5_000, 4_000);
+    expect(awaiting()).toBe(1);
   });
 });

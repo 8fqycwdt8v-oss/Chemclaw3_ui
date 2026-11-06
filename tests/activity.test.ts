@@ -55,6 +55,7 @@ describe('readActivity', () => {
         planStep: 'Optimise',
         startedAt: Date.parse('2026-11-05T10:30:00Z'),
         running: true,
+        endedAt: null,
       },
       {
         jobId: 'j2',
@@ -63,6 +64,7 @@ describe('readActivity', () => {
         planStep: null,
         startedAt: Date.parse('2026-11-05T09:00:00Z'),
         running: false,
+        endedAt: Date.parse('2026-11-05T10:45:00Z'),
       },
     ]);
   });
@@ -92,10 +94,13 @@ describe('readActivity', () => {
     expect(readActivity('<html>')).toBeNull();
     expect(readActivity(null)).toBeNull();
     expect(readActivity([])).toBeNull();
+    // No list of conversations at all is not a snapshot either: an empty object must not read as
+    // "nothing is running".
+    expect(readActivity({})).toBeNull();
   });
 
-  it('defaults a snapshot that names nothing to empty lists', () => {
-    expect(readActivity({})).toEqual({ sessions: [], jobs: [], generatedAt: null });
+  it('defaults a snapshot that lists no conversations to empty lists', () => {
+    expect(readActivity({ sessions: [] })).toEqual({ sessions: [], jobs: [], generatedAt: null });
   });
 });
 

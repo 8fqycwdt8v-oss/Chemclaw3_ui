@@ -12,13 +12,15 @@
 import { openPath } from '../lib/navigateRef.ts';
 import { announceStatus } from './announce.ts';
 import { useChatStore, type JobFeedItem } from './chatStore.ts';
+import { endingOf } from './conversationStatus.ts';
 import { usePrefsStore } from './prefsStore.ts';
 import { useProjects } from './projects.ts';
 import { planDecisionLock } from './planDecision.ts';
 import { useToasts, type ToastTone } from './toasts.ts';
 import type { AssistantMessage, Conversation } from './types.ts';
 
-export type NotifyKind = 'answer' | 'needs_you' | 'answer_failed' | 'job_completed' | 'job_failed';
+export type NotifyKind =
+  'answer' | 'needs_you' | 'answer_failed' | 'job_completed' | 'job_failed' | 'job_ended';
 
 export interface NotifyEvent {
   kind: NotifyKind;
@@ -39,6 +41,7 @@ const TITLE: Record<NotifyKind, string> = {
   answer_failed: 'Answer failed',
   job_completed: 'Calculation finished',
   job_failed: 'Calculation failed',
+  job_ended: 'Calculation ended',
 };
 
 const TONE: Record<NotifyKind, ToastTone> = {
@@ -47,6 +50,7 @@ const TONE: Record<NotifyKind, ToastTone> = {
   answer_failed: 'danger',
   job_completed: 'ok',
   job_failed: 'danger',
+  job_ended: 'warn',
 };
 
 /** The first line worth showing of some text, cut at `max` characters. */
@@ -120,29 +124,36 @@ export function eventForTurn(conv: Conversation, messageId: string): NotifyEvent
 const FAILURE_DETAIL_MAX = 90;
 
 /**
- * A run's ending as an event. The feed item may have crossed tabs, so what is read from it is
- * checked, not assumed: a malformed note says nothing rather than throwing.
+ * A run's ending as an event, or `null` for one that says nothing: the person's own stop. The feed
+ * item may have crossed tabs, so what is read from it is checked, not assumed: a malformed note
+ * says nothing rather than throwing.
  */
-export function eventForJob(item: JobFeedItem): NotifyEvent {
-  const failed = item.event.type === 'job_failed';
-  const kind = failed ? 'job_failed' : 'job_completed';
+export function eventForJob(item: JobFeedItem): NotifyEvent | null {
+  const ending = endingOf(item);
+  if (ending === 'cancelled') return null;
+  const kind: NotifyKind =
+    ending === 'failed' ? 'job_failed' : ending === 'unknown' ? 'job_ended' : 'job_completed';
   const reason = (item.event as { reason?: unknown }).reason;
   const summary = (item.event as { summary?: unknown }).summary;
-  const detail = failed
-    ? firstLine(
-        typeof reason === 'string' && reason ? reason : 'The run failed',
-        FAILURE_DETAIL_MAX,
-      )
-    : summaryLine(
-        typeof summary === 'object' && summary !== null
-          ? (summary as Record<string, unknown>)
-          : undefined,
-      );
+  const detail =
+    ending === 'failed'
+      ? firstLine(
+          typeof reason === 'string' && reason ? reason : 'The run failed',
+          FAILURE_DETAIL_MAX,
+        )
+      : ending === 'unknown'
+        ? 'No result recorded'
+        : summaryLine(
+            typeof summary === 'object' && summary !== null
+              ? (summary as Record<string, unknown>)
+              : undefined,
+          );
   const jobId = (item.event as { job_id?: unknown }).job_id;
   return {
     kind,
     conversationId: typeof item.conversationId === 'string' ? item.conversationId : null,
-    tag: typeof jobId === 'string' ? jobId : '',
+    // One tag per launch, so a run the service executed again is told again.
+    tag: typeof jobId === 'string' ? (item.seq ? `${jobId}:${item.seq}` : jobId) : '',
     title: TITLE[kind],
     detail,
     local: false,
@@ -154,10 +165,12 @@ export function eventForJob(item: JobFeedItem): NotifyEvent {
  * thing, never the content. A notification shows on a locked screen and in screen shares.
  */
 export function genericBodyOf(event: NotifyEvent): string {
-  const title = event.conversationId
-    ? useChatStore.getState().conversations[event.conversationId]?.title
+  const conv = event.conversationId
+    ? useChatStore.getState().conversations[event.conversationId]
     : undefined;
-  const where = title ? ` in ${title}` : '';
+  // A title defaults to the first words of the person's own question, so it is content. One they
+  // chose themselves (renamed) is theirs to have put on a lock screen.
+  const where = conv?.customTitle && conv.title ? ` in ${conv.title}` : '';
   switch (event.kind) {
     case 'answer':
       return `Answer ready${where}`;
@@ -169,6 +182,8 @@ export function genericBodyOf(event: NotifyEvent): string {
       return 'Calculation finished';
     case 'job_failed':
       return 'Calculation failed';
+    case 'job_ended':
+      return 'Calculation ended';
   }
 }
 
@@ -205,9 +220,11 @@ export function osNotificationsAllowed(): boolean {
  * person is a row in the sidebar's strip while the sidebar is a column (not a closed drawer).
  */
 function shownElsewhere(event: NotifyEvent): boolean {
-  const run = event.kind === 'job_completed' || event.kind === 'job_failed';
+  const run =
+    event.kind === 'job_completed' || event.kind === 'job_failed' || event.kind === 'job_ended';
   if (run && useChatStore.getState().screenId !== null) return true;
-  const needsYou = event.kind !== 'answer' && event.kind !== 'job_completed';
+  const needsYou =
+    event.kind !== 'answer' && event.kind !== 'job_completed' && event.kind !== 'job_ended';
   return (
     needsYou &&
     typeof window.matchMedia === 'function' &&

@@ -35,6 +35,8 @@ export interface ActivityJob {
   startedAt: number | null;
   /** Whether the run is still open: it came under `jobs_running`, not `jobs_finished`. */
   running: boolean;
+  /** Epoch milliseconds the run ended, for a finished one the service dated. */
+  endedAt?: number | null;
 }
 
 export interface Activity {
@@ -49,7 +51,10 @@ export interface Activity {
 
 /** `absent`: the service has no such route (404, 405, 501). `failed`: it has one and it errored. */
 export type ActivityResult =
-  { state: 'ok'; activity: Activity } | { state: 'absent' } | { state: 'failed' };
+  | { state: 'ok'; activity: Activity }
+  /** `nonDurable`: the service answered, and said it keeps no durable record to report from. */
+  | { state: 'absent'; nonDurable?: true }
+  | { state: 'failed' };
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -76,6 +81,9 @@ const rows = <T>(value: unknown): Partial<T>[] =>
 export function readActivity(raw: unknown): Activity | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const body = raw as Partial<ActivityOut>;
+  // Without a list of conversations it is not a snapshot, and an empty object must not read as
+  // "nothing is running".
+  if (!Array.isArray(body.sessions)) return null;
   const sessions: ActivitySession[] = [];
   const jobs: ActivityJob[] = [];
   for (const row of rows<SessionActivityOut>(body.sessions)) {
@@ -105,6 +113,7 @@ export function readActivity(raw: unknown): Activity | null {
           planStep: str(job.plan_step) || null,
           startedAt: millis(job.started_at),
           running: open,
+          endedAt: open ? null : millis(job.ended_at),
         });
       }
     }
@@ -151,7 +160,13 @@ export async function fetchActivity(
       return { state: 'absent' };
     }
     if (!res.ok) return { state: 'failed' };
-    const activity = readActivity(await res.json());
+    const body: unknown = await res.json();
+    // A service that keeps no durable record has nothing to report from, whatever it lists.
+    if ((body as { durable?: unknown } | null)?.durable === false) {
+      absentUntil = now + ABSENT_RECHECK_MS;
+      return { state: 'absent', nonDurable: true };
+    }
+    const activity = readActivity(body);
     if (!activity) {
       // A 200 that is not a snapshot (a proxy's page, an older shape): the route is not usable.
       absentUntil = now + ABSENT_RECHECK_MS;

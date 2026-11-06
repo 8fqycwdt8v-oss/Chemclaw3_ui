@@ -18,6 +18,7 @@
  */
 
 import type { JobFeedItem } from './chatStore.ts';
+import { endingOf } from './conversationStatus.ts';
 import type { TraceEntry } from './types.ts';
 
 export type PlanStepJobStatus = 'running' | 'done' | 'failed';
@@ -31,20 +32,24 @@ export function planStepJobs(
   jobFeed: readonly JobFeedItem[],
 ): Map<string, PlanStepJobStatus> {
   const byStep = new Map<string, PlanStepJobStatus>();
-  for (const entry of trace) {
-    if (entry.kind !== 'job_started' || !entry.job?.planStep) continue;
+  trace.forEach((entry, index) => {
+    if (entry.kind !== 'job_started' || !entry.job?.planStep) return;
     const id = entry.job.jobId;
+    // An ending counts for this launch if it came after it: one before was an earlier run of the
+    // same job.
+    const later = trace.slice(index + 1);
+    const fed = jobFeed.filter((j) => j.event.job_id === id && !(entry.at > j.receivedAt));
     const failed =
-      trace.some((e) => e.kind === 'job_failed' && e.jobFailure?.jobId === id) ||
-      jobFeed.some((j) => j.event.job_id === id && j.event.type === 'job_failed');
+      later.some((e) => e.kind === 'job_failed' && e.jobFailure?.jobId === id) ||
+      fed.some((j) => endingOf(j) === 'failed');
     const done =
-      trace.some((e) => e.kind === 'job_completed' && e.job?.jobId === id) ||
-      jobFeed.some((j) => j.event.job_id === id && j.event.type === 'job_completed');
+      later.some((e) => e.kind === 'job_completed' && e.job?.jobId === id) ||
+      fed.some((j) => endingOf(j) !== 'failed');
     const status: PlanStepJobStatus = failed ? 'failed' : done ? 'done' : 'running';
     const existing = byStep.get(entry.job.planStep);
     if (existing === undefined || RANK[status] > RANK[existing]) {
       byStep.set(entry.job.planStep, status);
     }
-  }
+  });
   return byStep;
 }

@@ -90,8 +90,9 @@ export function useJobNotifications(): void {
       if (s.jobFeed !== prev.jobFeed) {
         for (const item of s.jobFeed) {
           if (item.seen || item.dismissed || item.receivedAt < startedAt) continue;
-          if (!tell(item.event.job_id)) continue;
-          deliver(eventForJob(item));
+          const event = eventForJob(item);
+          if (!event || !tell(event.tag)) continue;
+          deliver(event);
         }
       }
     });

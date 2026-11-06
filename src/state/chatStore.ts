@@ -6,7 +6,12 @@
 
 import { create } from 'zustand';
 import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
-import type { AwaitingAnswerEvent, ChemclawEvent, JobTerminalEvent } from '../../shared/events.ts';
+import {
+  outcomeOf,
+  type AwaitingAnswerEvent,
+  type ChemclawEvent,
+  type JobTerminalEvent,
+} from '../../shared/events.ts';
 import { useEntityStore } from '../chem/entities.ts';
 import type { ApiErrorKind } from '../api/errors.ts';
 // Type-only: the check-in wire shape is declared once, in the client.
@@ -23,6 +28,7 @@ import type {
 } from './types.ts';
 import { mergeTranscript } from './transcript.ts';
 import { forgetLiveActivity, useKnownJobs } from './knownJobs.ts';
+import { runKey, seqNewer } from './runs.ts';
 import { usePrefsStore } from './prefsStore.ts';
 import { useToasts } from './toasts.ts';
 import { useExhibitPane } from './exhibitPane.ts';
@@ -38,6 +44,11 @@ export interface JobFeedItem {
   event: JobTerminalEvent;
   sessionId: string;
   conversationId: string | null;
+  /**
+   * Which launch of the run this ending closes, when the frame's id said (`runs.ts`). A run the
+   * service re-executes under the same job id ends again with a later one.
+   */
+  seq?: string;
   /** When WE saw it. The backend sends no completion time, so the UI must not imply one. */
   receivedAt: number;
   seen: boolean;
@@ -265,6 +276,8 @@ const MAX_CONVERSATIONS = 30;
  */
 const MAX_PERSISTED_MESSAGES = 200;
 const MAX_JOB_FEED = 50;
+/** The most open questions held in `awaiting`; the service's listing is the authority. */
+const MAX_AWAITING = 500;
 /** A completion older than this is history, not news. Bounds the persisted feed's size too. */
 const JOB_FEED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -781,7 +794,20 @@ export interface ChatState {
    * Record a run's ending. `backlog`: it is old news, found long after (a registry read for a run
    * that ended while the page was closed), so it is kept as seen and announces nothing.
    */
-  pushJobFinished: (event: JobTerminalEvent, sessionId: string, backlog?: boolean) => void;
+  pushJobFinished: (
+    event: JobTerminalEvent,
+    sessionId: string,
+    backlog?: boolean,
+    seq?: string | null,
+    /** The ending is of a launch later than the one held, though no `seq` says so. */
+    relaunch?: boolean,
+  ) => void;
+  /**
+   * A run began with launch count `seq`: the endings held for earlier launches of it are out of
+   * date and go, so the new launch reads as running and its own ending is news. Ignored without a
+   * `seq`, and for one no later than the held ending's (a replayed start).
+   */
+  supersedeJob: (jobId: string, sessionId: string, seq: string | null) => void;
   /**
    * Record one `awaiting_answer` frame: add on `state: 'waiting'`, remove on anything else (an
    * expiry is pushed too). Idempotent on `request_id` (reminders and reconnects re-push).
@@ -816,8 +842,9 @@ export interface ChatState {
    * Returns the new id, or `null` if the parent is gone.
    */
   adoptFork: (parentId: string, sessionId: string) => string | null;
-  dismissJobItem: (jobId: string) => void;
-  restoreJobItem: (jobId: string) => void;
+  /** `sessionId` narrows it to one conversation's run when the same job id is held in two. */
+  dismissJobItem: (jobId: string, sessionId?: string) => void;
+  restoreJobItem: (jobId: string, sessionId?: string) => void;
   /**
    * Mark the completions that belong to no conversation here as seen: nothing can be opened to
    * read them, so surfacing the tab is the only looking there is. A conversation's own are marked
@@ -965,6 +992,17 @@ function withinLearnedCap(state: PersistedState): PersistedState {
 }
 
 /**
+ * The launch each run was last known to have restarted at, so the merge below cannot bring back
+ * from another tab's copy on disk an ending this tab superseded.
+ */
+const supersededRuns = new Map<string, string>();
+
+const isSuperseded = (item: JobFeedItem): boolean => {
+  const at = supersededRuns.get(runKey(item.event.job_id, item.sessionId));
+  return at !== undefined && !(item.seq && seqNewer(item.seq, at));
+};
+
+/**
  * Conversations this tab deleted, so the merge below cannot resurrect them from another tab's copy
  * on disk. In memory, per tab.
  */
@@ -1029,8 +1067,10 @@ function mergeWithStored(name: string, next: PersistedState): PersistedState {
   const cutoff = Date.now() - JOB_FEED_MAX_AGE_MS;
   const jobFeed = union(
     next.jobFeed,
-    Array.isArray(stored.jobFeed) ? stored.jobFeed.filter((j) => j.receivedAt > cutoff) : [],
-    (j) => j.event.job_id,
+    Array.isArray(stored.jobFeed)
+      ? stored.jobFeed.filter((j) => j.receivedAt > cutoff && !isSuperseded(j))
+      : [],
+    (j) => runKey(j.event.job_id, j.sessionId),
     (mine, theirs) => {
       const mineAt = mine.dismissedChangedAt ?? 0;
       const theirsAt = theirs.dismissedChangedAt ?? 0;
@@ -1979,12 +2019,15 @@ export const useChatStore = create<ChatState>()(
           };
         });
       },
-      pushJobFinished(event, sessionId, backlog = false) {
+      pushJobFinished(event, sessionId, backlog = false, seq = null, relaunch = false) {
         set((s) => {
-          const existing = s.jobFeed.find((j) => j.event.job_id === event.job_id);
+          const existing = s.jobFeed.find(
+            (j) => j.event.job_id === event.job_id && j.sessionId === sessionId,
+          );
           // Delivery is at-least-once: keep the original item so a reconnect does not move an old
-          // card to the front.
-          if (existing) return {};
+          // card to the front. Only an ending of a later launch (both sides said which) replaces it.
+          if (existing && !relaunch && !(seq && existing.seq && seqNewer(seq, existing.seq)))
+            return {};
           const conversation = Object.values(s.conversations).find(
             (c) => c.sessionId === sessionId,
           );
@@ -1992,8 +2035,10 @@ export const useChatStore = create<ChatState>()(
             event,
             sessionId,
             conversationId: conversation?.id ?? null,
+            ...(seq ? { seq } : {}),
             receivedAt: Date.now(),
-            seen: backlog,
+            // The person's own stop is not news, and neither is a backlog.
+            seen: backlog || (event.type === 'job_failed' && outcomeOf(event) === 'cancelled'),
             dismissed: false,
           };
           // The launch row is closed too, wherever the ending came from: a run that is over must
@@ -2012,12 +2057,28 @@ export const useChatStore = create<ChatState>()(
               ? { ...s.conversations, [conversation.id]: { ...conversation, messages } }
               : s.conversations;
           return {
-            jobFeed: [item, ...s.jobFeed].slice(0, MAX_JOB_FEED),
+            jobFeed: [item, ...s.jobFeed.filter((j) => j !== existing)].slice(0, MAX_JOB_FEED),
             conversations,
           };
         });
         // The run is over, so nothing should poll for it or count it as open.
-        useKnownJobs.getState().forget(event.job_id);
+        useKnownJobs.getState().forget(event.job_id, sessionId);
+      },
+
+      supersedeJob(jobId, sessionId, seq) {
+        if (!seq) return;
+        set((s) => {
+          const gone = s.jobFeed.filter(
+            (j) =>
+              j.event.job_id === jobId &&
+              j.sessionId === sessionId &&
+              j.seq !== undefined &&
+              seqNewer(seq, j.seq),
+          );
+          if (gone.length === 0) return {};
+          supersededRuns.set(runKey(jobId, sessionId), seq);
+          return { jobFeed: s.jobFeed.filter((j) => !gone.includes(j)) };
+        });
       },
 
       noteAwaiting(event) {
@@ -2032,13 +2093,14 @@ export const useChatStore = create<ChatState>()(
           if (s.awaiting.includes(event.request_id)) return {};
           return {
             awaitingRevision: s.awaitingRevision + 1,
-            awaiting: [...s.awaiting, event.request_id],
+            awaiting: [...s.awaiting, event.request_id].slice(-MAX_AWAITING),
           };
         });
       },
 
       syncAwaiting(requestIds) {
         set((s) => {
+          requestIds = requestIds.slice(-MAX_AWAITING);
           // Compare before writing: this runs on every inbox read and usually changes nothing.
           const same =
             requestIds.length === s.awaiting.length &&
@@ -2047,10 +2109,10 @@ export const useChatStore = create<ChatState>()(
         });
       },
 
-      restoreJobItem(jobId) {
+      restoreJobItem(jobId, sessionId) {
         set((s) => ({
           jobFeed: s.jobFeed.map((j) =>
-            j.event.job_id === jobId
+            j.event.job_id === jobId && (sessionId === undefined || j.sessionId === sessionId)
               ? { ...j, dismissed: false, dismissedChangedAt: Date.now() }
               : j,
           ),
@@ -2215,12 +2277,12 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
-      dismissJobItem(jobId) {
+      dismissJobItem(jobId, sessionId) {
         // A flag, not a delete. The feed is durable now, so an unguarded click on a 24px control
         // would otherwise be a permanent deletion of the only copy — the backend's is consumed.
         set((s) => ({
           jobFeed: s.jobFeed.map((j) =>
-            j.event.job_id === jobId
+            j.event.job_id === jobId && (sessionId === undefined || j.sessionId === sessionId)
               ? { ...j, dismissed: true, seen: true, dismissedChangedAt: Date.now() }
               : j,
           ),

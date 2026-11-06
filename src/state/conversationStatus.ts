@@ -12,6 +12,8 @@ import { planDecisionLock } from './planDecision.ts';
 import { RECONCILE_WINDOW_MS } from './jobRules.ts';
 import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
 import { knownJobsOf, remoteStateOf, useKnownJobs } from './knownJobs.ts';
+import { closedBy } from './runs.ts';
+import { outcomeOf } from '../../shared/events.ts';
 import type { ChatState, JobFeedItem } from './chatStore.ts';
 import type { AssistantMessage, ChatMessage, Conversation, HeldSend, LiveTurn } from './types.ts';
 
@@ -71,8 +73,11 @@ export interface StatusContext {
 interface Scan {
   /** Runs launched in a transcript and never reported over, newest launch last. */
   openJobs: KnownJob[];
-  /** Job ids a transcript row reports over, so a feed or tracker entry cannot reopen them. */
-  endedJobIds: Set<string>;
+  /**
+   * When a transcript row last reported each job over, so a feed or tracker entry cannot reopen
+   * it, and a launch after that is not closed by it.
+   */
+  endedAt: Map<string, number>;
   /** The newest message is an assistant turn that asks the person a question. */
   asksQuestion: boolean;
   /** ... or puts a plan to them for a decision. */
@@ -86,21 +91,33 @@ const scans = new WeakMap<readonly ChatMessage[], Scan>();
 function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
   const cached = scans.get(messages);
   if (cached) return cached;
+  // One ordered pass: a launch after an ending is a later run of the same job, and is open.
   const open = new Map<string, KnownJob>();
-  const ended = new Set<string>();
+  const ended = new Map<string, number>();
   let lastJobFailureAt = 0;
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const entry of message.trace) {
-      if (entry.kind === 'job_completed' && entry.job?.jobId) ended.add(entry.job.jobId);
+      if (entry.kind === 'job_completed' && entry.job?.jobId) {
+        ended.set(entry.job.jobId, entry.at);
+        open.delete(entry.job.jobId);
+      }
       if (entry.kind === 'job_failed' && entry.jobFailure?.jobId) {
-        ended.add(entry.jobFailure.jobId);
+        ended.set(entry.jobFailure.jobId, entry.at);
+        open.delete(entry.jobFailure.jobId);
         lastJobFailureAt = Math.max(lastJobFailureAt, entry.at);
       }
-      if (entry.kind === 'job_started' && entry.job?.jobId && !entry.job.settled) {
+      // A pending question is listed with the runs but is not a calculation.
+      if (
+        entry.kind === 'job_started' &&
+        entry.job?.jobId &&
+        !entry.job.settled &&
+        entry.job.kind !== 'awaiting'
+      ) {
         // A launch older than the feed's retention is history, as in `awaitedJobs`.
         if (entry.at > now - RECONCILE_WINDOW_MS) {
           open.set(entry.job.jobId, { jobId: entry.job.jobId, startedAt: entry.at });
+          ended.delete(entry.job.jobId);
         }
       }
     }
@@ -110,8 +127,8 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
   const asksQuestion = settled && last.trace.some((e) => e.kind === 'question');
   const asksApproval = settled && last.trace.some((e) => e.kind === 'approval_request');
   const scan: Scan = {
-    openJobs: [...open.values()].filter((job) => !ended.has(job.jobId)),
-    endedJobIds: ended,
+    openJobs: [...open.values()],
+    endedAt: ended,
     asksQuestion,
     asksApproval,
     lastJobFailureAt,
@@ -131,6 +148,10 @@ const newestAssistant = (messages: readonly ChatMessage[]): AssistantMessage | u
   }
   return undefined;
 };
+
+/** Whether a feed item belongs to this conversation (by id, or by the session it names). */
+const inConversation = (conv: Conversation, item: JobFeedItem): boolean =>
+  item.conversationId === conv.id || (conv.sessionId != null && item.sessionId === conv.sessionId);
 
 /** Feed items for this conversation that are news: received after it was last looked at. */
 const newFeed = (conv: Conversation, feed: readonly JobFeedItem[]): JobFeedItem[] => {
@@ -154,6 +175,19 @@ export function newestEventAt(conv: Conversation, feed: readonly JobFeedItem[]):
   return at;
 }
 
+/**
+ * How a feed item's run ended: a failure, a completion, the person's own stop, or an end the
+ * service recorded no result for. Only the first is a failure.
+ */
+export const endingOf = (item: JobFeedItem): 'failed' | 'completed' | 'cancelled' | 'unknown' =>
+  item.event.type === 'job_completed' ? 'completed' : outcomeOf(item.event);
+
+/** Whose turn is running in a window this browser cannot stream. */
+function remoteTurnLine(conv: Conversation): string {
+  // In a shared conversation the turn may be a colleague's, not the person's other window.
+  return conv.membership ? 'Being answered' : 'Answering in another window';
+}
+
 const countJobs = (n: number): string => `${n} ${n === 1 ? 'calculation' : 'calculations'}`;
 
 export function conversationStatus(conv: Conversation, ctx: StatusContext): ConversationStatus {
@@ -164,10 +198,16 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
 
   // Open runs: the transcript's, plus any the tracker or `/activity` knows of, less any this
   // browser has seen end.
-  const endedByFeed = new Set(ctx.jobFeed.map((item) => item.event.job_id));
+  // An ending closes a run only if it was seen after the run began: one seen before was the
+  // run's earlier launch, and the service may have started it again under the same id.
+  const endedAt = new Map(scan.endedAt);
+  for (const item of ctx.jobFeed) {
+    if (!inConversation(conv, item)) continue;
+    endedAt.set(item.event.job_id, Math.max(endedAt.get(item.event.job_id) ?? 0, item.receivedAt));
+  }
   const open = new Map<string, KnownJob>();
   for (const job of [...scan.openJobs, ...(ctx.knownJobs ?? [])]) {
-    if (endedByFeed.has(job.jobId) || scan.endedJobIds.has(job.jobId)) continue;
+    if (closedBy(endedAt.get(job.jobId), job.startedAt)) continue;
     const held = open.get(job.jobId);
     if (!held || job.startedAt < held.startedAt) open.set(job.jobId, job);
   }
@@ -209,7 +249,7 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
     last.error?.kind !== 'turn_interrupted';
   const jobFailed =
     !ctx.viewing &&
-    (news.some((item) => item.event.type === 'job_failed') || scan.lastJobFailureAt > viewed);
+    (news.some((item) => endingOf(item) === 'failed') || scan.lastJobFailureAt > viewed);
   if (turnFailed || jobFailed) {
     const reason = turnFailed
       ? (last?.error?.message ?? 'The answer failed')
@@ -233,7 +273,7 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
 
   if (ctx.remote?.turnRunning) {
     // Another tab or device holds the turn: this browser cannot stream it, only say it is there.
-    return result('answering', 'Answering in another window', null);
+    return result('answering', remoteTurnLine(conv), null);
   }
 
   if (ctx.held) {
@@ -252,11 +292,15 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
 
   if (!ctx.viewing) {
     const answered = last && last.status === 'done' && (last.endedAt ?? 0) > viewed;
-    const finished = news.find((item) => item.event.type === 'job_completed');
+    const finished = news.find((item) => endingOf(item) !== 'failed');
     if (answered || finished) {
       return result(
         'unread',
-        answered ? 'Answer ready' : 'Calculation finished',
+        answered
+          ? 'Answer ready'
+          : endingOf(finished as JobFeedItem) === 'unknown'
+            ? 'Calculation ended — no result recorded'
+            : 'Calculation finished',
         answered ? (last.endedAt ?? null) : (finished?.receivedAt ?? null),
       );
     }

@@ -11,6 +11,7 @@
 
 import { create } from 'zustand';
 import type { Activity, ActivityResult } from '../api/activity.ts';
+import { dictionary, runKey } from './runs.ts';
 
 export interface KnownJobRecord {
   jobId: string;
@@ -26,8 +27,20 @@ export interface RemoteSession {
   awaiting: number;
 }
 
+/** The most waiting questions held from frames; the service's listings are the authority. */
+const MAX_AWAITING_REQUESTS = 500;
+
+/** A waiting question a frame named: its conversation, and when this browser heard. */
+interface AwaitingRequest {
+  sessionId: string;
+  at: number;
+}
+
 interface KnownJobsState {
-  /** Open runs by job id. */
+  /**
+   * Open runs by run (`runKey`: a job id is not unique across conversations). Keyed by text from
+   * the service, so the map has no prototype.
+   */
   jobs: Record<string, KnownJobRecord>;
   /**
    * Conversations with a turn running or a question waiting, by session id; replaced wholesale by
@@ -37,17 +50,21 @@ interface KnownJobsState {
   /**
    * Which conversation each waiting question (`request_id`) is in, from the user stream's
    * `awaiting_answer` frames and the review queue's `GET /pending` (the authority, which replaces
-   * it). A frame from a service that names no session adds nothing.
+   * it). A frame from a service that names no session adds nothing. Frames only bridge the gap to
+   * the next snapshot, which counts the questions itself and drops what it predates.
    */
-  awaitingRequests: Record<string, string>;
+  awaitingRequests: Record<string, AwaitingRequest>;
   /**
    * Moves whenever `jobs` changes in content. A selector over the chat store that reads these runs
    * (every aggregate: sidebar, switcher, tab count) cannot see this store change, so its component
    * also subscribes to this (`useKnownJobsRevision`) and is re-evaluated by it.
    */
   revision: number;
-  /** Replace the set with the runs a snapshot reports as open. */
-  ingestActivity: (activity: Activity, now?: number) => void;
+  /**
+   * Replace the set with the runs a snapshot reports as open. `readAt` is when the read began: a
+   * question a frame named before it is the snapshot's to confirm or drop.
+   */
+  ingestActivity: (activity: Activity, now?: number, readAt?: number) => void;
   /**
    * A listing's `turn_running` flags, read only before any snapshot has: the listing is a moment
    * old by the time it is shown, and the snapshot is what keeps the flag true.
@@ -56,11 +73,19 @@ interface KnownJobsState {
   /** This browser's own turn in the conversation ended: it no longer reads as running elsewhere. */
   endTurn: (sessionId: string) => void;
   /** A question opened (`waiting`) or closed in a conversation. */
-  noteAwaitingRequest: (requestId: string, sessionId: string | null, open: boolean) => void;
+  noteAwaitingRequest: (
+    requestId: string,
+    sessionId: string | null,
+    open: boolean,
+    now?: number,
+  ) => void;
   /** The waiting questions the service lists for this person, replacing what was held. */
-  setAwaitingRequests: (rows: readonly { request_id: string; session_id?: string }[]) => void;
+  setAwaitingRequests: (
+    rows: readonly { request_id: string; session_id?: string }[],
+    now?: number,
+  ) => void;
   /** An ending was seen (stream, tracker): the run is no longer open. */
-  forget: (jobId: string) => void;
+  forget: (jobId: string, sessionId: string) => void;
   clear: () => void;
 }
 
@@ -90,20 +115,38 @@ const sameSessions = (
   );
 };
 
-const sameMap = (a: Record<string, string>, b: Record<string, string>): boolean => {
+const sameRequests = (
+  a: Record<string, AwaitingRequest>,
+  b: Record<string, AwaitingRequest>,
+): boolean => {
   const ids = Object.keys(a);
-  return ids.length === Object.keys(b).length && ids.every((id) => a[id] === b[id]);
+  return (
+    ids.length === Object.keys(b).length &&
+    ids.every((id) => a[id]?.sessionId === b[id]?.sessionId && a[id]?.at === b[id]?.at)
+  );
 };
 
+/** The newest `MAX_AWAITING_REQUESTS` of a set of questions. */
+function newestRequests(held: Record<string, AwaitingRequest>): Record<string, AwaitingRequest> {
+  const ids = Object.keys(held);
+  if (ids.length <= MAX_AWAITING_REQUESTS) return held;
+  const kept = dictionary<AwaitingRequest>();
+  ids
+    .sort((x, y) => (held[y]?.at ?? 0) - (held[x]?.at ?? 0))
+    .slice(0, MAX_AWAITING_REQUESTS)
+    .forEach((id) => (kept[id] = held[id] as AwaitingRequest));
+  return kept;
+}
+
 export const useKnownJobs = create<KnownJobsState>()((set) => ({
-  jobs: {},
-  sessions: {},
-  awaitingRequests: {},
+  jobs: dictionary<KnownJobRecord>(),
+  sessions: dictionary<RemoteSession>(),
+  awaitingRequests: dictionary<AwaitingRequest>(),
   revision: 0,
   seedFromListing(rows) {
     if (useActivitySnapshot.getState().result !== null) return;
     set((s) => {
-      const next = { ...s.sessions };
+      const next = Object.assign(dictionary<RemoteSession>(), s.sessions);
       for (const row of rows) {
         if (row.turn_running === true && !next[row.session_id]) {
           next[row.session_id] = { turnRunning: true, awaiting: 0 };
@@ -116,60 +159,84 @@ export const useKnownJobs = create<KnownJobsState>()((set) => ({
     set((s) => {
       const held = s.sessions[sessionId];
       if (!held?.turnRunning) return {};
-      const { [sessionId]: _gone, ...rest } = s.sessions;
-      const sessions =
-        held.awaiting > 0 ? { ...rest, [sessionId]: { ...held, turnRunning: false } } : rest;
+      const sessions = Object.assign(dictionary<RemoteSession>(), s.sessions);
+      if (held.awaiting > 0) sessions[sessionId] = { ...held, turnRunning: false };
+      else delete sessions[sessionId];
       return { sessions, revision: s.revision + 1 };
     });
   },
-  noteAwaitingRequest(requestId, sessionId, open) {
+  noteAwaitingRequest(requestId, sessionId, open, now = Date.now()) {
     set((s) => {
-      const next = { ...s.awaitingRequests };
-      if (open && sessionId) next[requestId] = sessionId;
+      const next = Object.assign(dictionary<AwaitingRequest>(), s.awaitingRequests);
+      if (open && sessionId) next[requestId] = { sessionId, at: now };
       else delete next[requestId];
-      return sameMap(s.awaitingRequests, next)
+      const bounded = newestRequests(next);
+      return sameRequests(s.awaitingRequests, bounded)
         ? {}
-        : { awaitingRequests: next, revision: s.revision + 1 };
+        : { awaitingRequests: bounded, revision: s.revision + 1 };
     });
   },
-  setAwaitingRequests(rows) {
+  setAwaitingRequests(rows, now = Date.now()) {
     set((s) => {
-      const next: Record<string, string> = {};
-      for (const row of rows) if (row.session_id) next[row.request_id] = row.session_id;
-      return sameMap(s.awaitingRequests, next)
+      const next = dictionary<AwaitingRequest>();
+      for (const row of rows) {
+        if (row.session_id) {
+          // Heard already: the time it was first heard stands.
+          next[row.request_id] = {
+            sessionId: row.session_id,
+            at: s.awaitingRequests[row.request_id]?.at ?? now,
+          };
+        }
+      }
+      const bounded = newestRequests(next);
+      return sameRequests(s.awaitingRequests, bounded)
         ? {}
-        : { awaitingRequests: next, revision: s.revision + 1 };
+        : { awaitingRequests: bounded, revision: s.revision + 1 };
     });
   },
-  ingestActivity(activity, now = Date.now()) {
+  ingestActivity(activity, now = Date.now(), readAt = now) {
     set((s) => {
-      const next: Record<string, KnownJobRecord> = {};
+      const next = dictionary<KnownJobRecord>();
       for (const job of activity.jobs) {
-        if (!job.running) continue;
-        next[job.jobId] = {
+        // A question waiting on the person is listed with the runs, but it is not a calculation.
+        if (!job.running || job.kind === 'awaiting') continue;
+        const key = runKey(job.jobId, job.sessionId);
+        next[key] = {
           jobId: job.jobId,
           sessionId: job.sessionId,
           // A start the service did not report is when this browser first saw the run open, kept
           // across snapshots so its age keeps counting.
-          startedAt: job.startedAt ?? s.jobs[job.jobId]?.startedAt ?? now,
+          startedAt: job.startedAt ?? s.jobs[key]?.startedAt ?? now,
         };
       }
-      const sessions: Record<string, RemoteSession> = {};
+      const sessions = dictionary<RemoteSession>();
       for (const row of activity.sessions) {
         if (row.turnRunning || row.awaiting > 0) {
           sessions[row.sessionId] = { turnRunning: row.turnRunning, awaiting: row.awaiting };
         }
       }
-      return sameJobs(s.jobs, next) && sameSessions(s.sessions, sessions)
+      // The snapshot counts the questions waiting on this person itself: a question a frame named
+      // before this read began is confirmed or gone, and no longer read from the frame. One named
+      // since is the frame's until the next snapshot.
+      const requests = dictionary<AwaitingRequest>();
+      for (const id of Object.keys(s.awaitingRequests)) {
+        const held = s.awaitingRequests[id] as AwaitingRequest;
+        if (held.at >= readAt) requests[id] = held;
+      }
+      return sameJobs(s.jobs, next) &&
+        sameSessions(s.sessions, sessions) &&
+        sameRequests(s.awaitingRequests, requests)
         ? {}
-        : { jobs: next, sessions, revision: s.revision + 1 };
+        : { jobs: next, sessions, awaitingRequests: requests, revision: s.revision + 1 };
     });
   },
-  forget(jobId) {
+  forget(jobId, sessionId) {
     set((s) => {
-      if (!(jobId in s.jobs)) return {};
-      const { [jobId]: _gone, ...rest } = s.jobs;
-      return { jobs: rest, revision: s.revision + 1 };
+      const key = runKey(jobId, sessionId);
+      if (!Object.hasOwn(s.jobs, key)) return {};
+      const jobs = Object.assign(dictionary<KnownJobRecord>(), s.jobs);
+      delete jobs[key];
+      return { jobs, revision: s.revision + 1 };
     });
   },
   clear() {
@@ -179,7 +246,12 @@ export const useKnownJobs = create<KnownJobsState>()((set) => ({
         Object.keys(s.awaitingRequests).length ===
       0
         ? {}
-        : { jobs: {}, sessions: {}, awaitingRequests: {}, revision: s.revision + 1 },
+        : {
+            jobs: dictionary<KnownJobRecord>(),
+            sessions: dictionary<RemoteSession>(),
+            awaitingRequests: dictionary<AwaitingRequest>(),
+            revision: s.revision + 1,
+          },
     );
   },
 }));
@@ -212,12 +284,14 @@ export function remoteStateOf(
   sessionId: string | null,
 ): { turnRunning: boolean; awaiting: number } {
   if (!sessionId) return { turnRunning: false, awaiting: 0 };
-  const held = Object.values(state.awaitingRequests).filter((id) => id === sessionId).length;
-  const snap = state.sessions[sessionId];
+  const held = Object.values(state.awaitingRequests).filter(
+    (request) => request.sessionId === sessionId,
+  ).length;
+  const snap = Object.hasOwn(state.sessions, sessionId) ? state.sessions[sessionId] : undefined;
   return {
     turnRunning: snap?.turnRunning === true,
-    // The snapshot counts what the person can answer; the map names what a frame said. Whichever
-    // is larger, never their sum: one question is in both.
+    // The snapshot counts what the person can answer; the map holds what frames said since the
+    // last one. Whichever is larger, never their sum: one question is in both.
     awaiting: Math.max(held, snap?.awaiting ?? 0),
   };
 }

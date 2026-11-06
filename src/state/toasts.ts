@@ -11,7 +11,8 @@ import { create } from 'zustand';
 export type ToastTone = 'ok' | 'warn' | 'danger';
 
 /** What happened, for the icon: tone alone would say only good, careful or bad. */
-export type ToastKind = 'answer' | 'needs_you' | 'answer_failed' | 'job_completed' | 'job_failed';
+export type ToastKind =
+  'answer' | 'needs_you' | 'answer_failed' | 'job_completed' | 'job_failed' | 'job_ended';
 
 export interface Toast {
   /** The event it announces, so a repeat replaces rather than stacks. */

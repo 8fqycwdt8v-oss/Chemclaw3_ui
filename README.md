@@ -157,9 +157,9 @@ under `default-src 'none'; connect-src 'none'` and `frame-ancestors <APP_ORIGIN>
 `sandbox="allow-scripts"` only. The app listener answers that path 404. The shell posts
 `{type: "ready"}`, receives the artefact from `APP_ORIGIN` only, and posts back only its height.
 
-**Scripts are off until asked for.** An artefact's page is drawn with no script until someone
-presses **Run scripts** (not persisted), and the view says what a running script can still do.
-`HTML_SCRIPTS_DEFAULT=on` runs them as soon as shown, with **Disable scripts** per view.
+**Scripts run by default** (owner decision). The view says so, says what a running script can
+still do, and offers **Disable scripts** (not persisted). `HTML_SCRIPTS_DEFAULT=off` is the kill
+switch: nothing runs until someone presses **Run scripts**.
 
 What a running script can still do (accepted risk, `ISSUES.md` Issue 25): send data over WebRTC,
 including anything typed into the artefact, and write the clipboard after a click. CSP does not
@@ -178,15 +178,15 @@ source with "The sandbox did not answer". The help link resolves this section ag
 `DOCS_BASE_URL`. **Export** saves the source as text, `<name>.html.txt`, under the name the
 service gives it.
 
-| Variable               | Value                                                                       |
-| ---------------------- | --------------------------------------------------------------------------- |
-| `SANDBOX_ORIGIN`       | origin the browser reaches the sandbox at; unset = sandbox off              |
-| `APP_ORIGIN`           | origin the browser reaches the app at; required with `SANDBOX_ORIGIN`       |
-| `SANDBOX_PORT`         | second listener's port (default `8081`), not `PORT`                         |
-| `SANDBOX_BIND_HOST`    | its bind address (default `BIND_HOST`)                                      |
-| `METRICS_PORT`         | the metrics listener's port (default `8082`), never routed                  |
-| `HTML_SCRIPTS_DEFAULT` | `off` (default) or `on`                                                     |
-| `DOCS_BASE_URL`        | where the app links to this README (default: this repository on github.com) |
+| Variable               | Value                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `SANDBOX_ORIGIN`       | origin the browser reaches the sandbox at; unset = sandbox off                 |
+| `APP_ORIGIN`           | origin the browser reaches the app at; required with `SANDBOX_ORIGIN`          |
+| `SANDBOX_PORT`         | second listener's port (default `8081`), not `PORT`                            |
+| `SANDBOX_BIND_HOST`    | its bind address (default `BIND_HOST`)                                         |
+| `METRICS_PORT`         | the metrics listener's port (default `8082`), never routed                     |
+| `HTML_SCRIPTS_DEFAULT` | `on` (default) or `off`                                                        |
+| `DOCS_BASE_URL`        | where the app links to this README (default: this repository on the NAS Gitea) |
 
 Both origins are what the browser types, exactly; at any other address the artefact is shown as
 escaped source with a notice naming both. Unset `SANDBOX_ORIGIN` (or `ALLOW_FRAMING=true`, which

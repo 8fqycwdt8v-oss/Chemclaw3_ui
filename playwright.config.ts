@@ -105,7 +105,7 @@ export default defineConfig({
       // a non-loopback bind, and this suite runs unauthenticated. Binding loopback is the honest way
       // to satisfy that — the server really is only reachable from this machine — rather than
       // setting ALLOW_INSECURE_AUTH and teaching the test harness to wave the check through.
-      command: `node --experimental-strip-types e2e/fixture-service.ts ${FIXTURE_PORT} & CHEMCLAW_API_URL=http://127.0.0.1:${FIXTURE_PORT} PORT=${PORT} BIND_HOST=127.0.0.1 APP_ORIGIN=http://127.0.0.1:${PORT} SANDBOX_ORIGIN=http://127.0.0.1:${SANDBOX_PORT} SANDBOX_PORT=${SANDBOX_PORT} METRICS_PORT=${METRICS_PORT} HTML_SCRIPTS_DEFAULT=on CLIENT_DIR=${CLIENT_DIR} node dist/server.js`,
+      command: `node --experimental-strip-types e2e/fixture-service.ts ${FIXTURE_PORT} & CHEMCLAW_API_URL=http://127.0.0.1:${FIXTURE_PORT} PORT=${PORT} BIND_HOST=127.0.0.1 APP_ORIGIN=http://127.0.0.1:${PORT} SANDBOX_ORIGIN=http://127.0.0.1:${SANDBOX_PORT} SANDBOX_PORT=${SANDBOX_PORT} METRICS_PORT=${METRICS_PORT} CLIENT_DIR=${CLIENT_DIR} node dist/server.js`,
       url: `http://127.0.0.1:${PORT}/api/healthz`,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,

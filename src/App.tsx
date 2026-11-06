@@ -438,7 +438,7 @@ export function AppShell({
   }, []);
 
   return (
-    <div className="relative flex h-full">
+    <div className="relative flex h-full overflow-hidden">
       {sheetLoaded && (
         <Suspense fallback={null}>
           <ShortcutSheet

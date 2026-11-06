@@ -10,11 +10,19 @@
 
 import { create } from 'zustand';
 
-export type ToastTone = 'ok' | 'warn' | 'danger';
+export const TOAST_TONES = ['ok', 'warn', 'danger'] as const;
+export type ToastTone = (typeof TOAST_TONES)[number];
 
 /** What happened, for the icon: tone alone would say only good, careful or bad. */
-export type ToastKind =
-  'answer' | 'needs_you' | 'answer_failed' | 'job_completed' | 'job_failed' | 'job_ended';
+export const TOAST_KINDS = [
+  'answer',
+  'needs_you',
+  'answer_failed',
+  'job_completed',
+  'job_failed',
+  'job_ended',
+] as const;
+export type ToastKind = (typeof TOAST_KINDS)[number];
 
 export interface Toast {
   /** The event it announces, so a repeat replaces rather than stacks. */
@@ -38,6 +46,28 @@ const NOTICES_KEY = 'chemclaw3.notices.v1';
 const noticesKey = (account: string | null | undefined): string =>
   `${NOTICES_KEY}.${account || 'anon'}`;
 
+const CONVERSATION_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Whether a stored value is a notice this build could have written. */
+export function isToast(value: unknown): value is Toast {
+  const t = value as Partial<Record<keyof Toast, unknown>> | null;
+  return (
+    typeof t === 'object' &&
+    t !== null &&
+    typeof t.id === 'string' &&
+    typeof t.title === 'string' &&
+    typeof t.body === 'string' &&
+    typeof t.at === 'number' &&
+    Number.isFinite(t.at) &&
+    typeof t.kind === 'string' &&
+    (TOAST_KINDS as readonly string[]).includes(t.kind) &&
+    typeof t.tone === 'string' &&
+    (TOAST_TONES as readonly string[]).includes(t.tone) &&
+    typeof t.conversationId === 'string' &&
+    CONVERSATION_ID.test(t.conversationId)
+  );
+}
+
 /** What this account's last session left, bounded and checked: storage is not trusted. */
 function readKept(account: string | null | undefined): { history: Toast[]; seenAt: number } {
   try {
@@ -46,12 +76,7 @@ function readKept(account: string | null | undefined): { history: Toast[]; seenA
       seenAt?: unknown;
     } | null;
     const history = Array.isArray(raw?.history)
-      ? (raw.history as Toast[])
-          .filter(
-            (t) =>
-              typeof t?.id === 'string' && typeof t.title === 'string' && typeof t.at === 'number',
-          )
-          .slice(0, MAX_HISTORY)
+      ? (raw.history as unknown[]).filter(isToast).slice(0, MAX_HISTORY)
       : [];
     return { history, seenAt: typeof raw?.seenAt === 'number' ? raw.seenAt : 0 };
   } catch {

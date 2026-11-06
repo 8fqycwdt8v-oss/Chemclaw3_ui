@@ -135,3 +135,36 @@ describe('the toast stack', () => {
     expect(useToasts.getState().items).toHaveLength(0);
   });
 });
+
+describe('notices read back from storage', () => {
+  const good = { ...toast('g'), at: 5 };
+
+  it('keeps well-formed ones and drops anything this build could not have written', () => {
+    localStorage.setItem(
+      'chemclaw3.notices.v1.oid-x',
+      JSON.stringify({
+        history: [
+          good,
+          { ...good, id: 'k', kind: 'constructor' },
+          { ...good, id: 't', tone: 'loud' },
+          { ...good, id: 'b', body: 42 },
+          { ...good, id: 'c', conversationId: '../x' },
+          { ...good, id: 'p', conversationId: '__proto__x/..' },
+          'text',
+          null,
+        ],
+        seenAt: 1,
+      }),
+    );
+    useToasts.getState().hydrate('oid-x');
+    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['g']);
+    localStorage.clear();
+  });
+
+  it('shows no icon or words for a kind it does not know', async () => {
+    const { iconFor, wordFor } = await import('../src/components/toastIcons.tsx');
+    expect(iconFor('constructor')).toBeNull();
+    expect(wordFor('constructor')).toBe('');
+    expect(wordFor('answer')).toBe('Answer ready');
+  });
+});

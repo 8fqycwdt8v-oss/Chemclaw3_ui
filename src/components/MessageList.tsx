@@ -31,6 +31,7 @@ import { entitiesOf, messagesFor, useEntityStore } from '../chem/entities.ts';
 import { returnedFigures } from '../chem/provenance.ts';
 import { formatDuration } from '../state/turnActivity.ts';
 import { EmptyState } from '@/components/chem/Feedback';
+import { WelcomeTour } from './WelcomeTour.tsx';
 import { cn } from '@/lib/utils';
 
 /**
@@ -683,10 +684,7 @@ export function MessageList({ conversationId }: { conversationId: string }): Rea
               whole transcript.
             </EmptyState>
           ) : (
-            <EmptyState icon={<FlaskConical className="size-5" />} title="Chemclaw">
-              Process &amp; analytical development assistant. Ask about a reaction, a property, or
-              what to run next.
-            </EmptyState>
+            <WelcomeTour />
           ))}
 
         {shown.map((message, i) => (

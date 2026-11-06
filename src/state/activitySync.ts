@@ -9,7 +9,12 @@
  * service without the route leaves everything as the local view built it.
  */
 
-import { fetchActivity, resetActivityProbe, type Activity, type ActivityResult } from '../api/activity.ts';
+import {
+  fetchActivity,
+  resetActivityProbe,
+  type Activity,
+  type ActivityResult,
+} from '../api/activity.ts';
 import type { TokenGetter } from '../api/client.ts';
 import { sleep } from '../lib/backoff.ts';
 import { resetWithHistory } from './chatStore.ts';

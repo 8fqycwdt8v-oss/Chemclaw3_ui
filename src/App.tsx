@@ -30,7 +30,7 @@ import { resumeInterruptedTurn } from './state/sendMessage.ts';
 import { useToasts } from './state/toasts.ts';
 import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
-import { flushPlacements, pendingPlacementKey } from './state/projects.ts';
+import { keepFlushingPlacements, pendingPlacementKey } from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
 
 const Toasts = lazy(() => import('./components/Toasts.tsx').then((m) => ({ default: m.Toasts })));
@@ -190,15 +190,10 @@ function usePlacementSync(): void {
   const pending = useChatStore((s) => pendingPlacementKey(s.conversations));
   useEffect(() => {
     if (!ready || !pending) return;
-    void flushPlacements(auth);
-    // A write the service did not answer stays pending; ask again until it does.
-    const timer = setInterval(() => void flushPlacements(auth), PLACEMENT_RETRY_MS);
-    return () => clearInterval(timer);
+    // A write the service did not answer stays pending; it is asked again after a growing wait.
+    return keepFlushingPlacements(auth);
   }, [auth, ready, pending]);
 }
-
-/** How often a filing the service did not answer is written again. */
-const PLACEMENT_RETRY_MS = 30_000;
 
 /**
  * How long the shell trusts an owned conversation's roster; the people panel invalidates it on

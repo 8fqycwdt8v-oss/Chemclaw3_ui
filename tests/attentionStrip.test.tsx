@@ -3,11 +3,11 @@
  * sorts conversations by what they ask of the person.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { AttentionStrip } from '../src/components/AttentionStrip.tsx';
-import { newConversation, useChatStore } from '../src/state/chatStore.ts';
+import { AttentionStrip, STRIP_HINT_MS } from '../src/components/AttentionStrip.tsx';
+import { forgetLocalHistory, newConversation, useChatStore } from '../src/state/chatStore.ts';
 import {
   attentionKey,
   conversationStatus,
@@ -22,6 +22,7 @@ import { sidebarLayout } from '../src/state/sidebarLayout.ts';
 import { rankConversations, parseQuery } from '../src/state/switcher.ts';
 import { boardModel } from '../src/state/activityBoard.ts';
 import { liveSuffix, OVERRUN_ANSWER_MS } from '../src/components/LiveLine.tsx';
+import { stripHintKey } from '../src/state/storageKeys.ts';
 import type { AssistantMessage, Conversation, LiveTurn } from '../src/state/types.ts';
 
 const now = Date.now();
@@ -314,5 +315,74 @@ describe('an answer that has overrun', () => {
     } as const;
     expect(liveSuffix(status, 3 * 60_000)).toBe('longest 3:00');
     expect(liveSuffix(status, 25 * 60_000)).toBe('still running 25 min');
+  });
+});
+
+describe('the touch hint', () => {
+  const HINT = 'Tap a count to see what needs you';
+  const pointer = (coarse: boolean): void => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: coarse && query === '(pointer: coarse)',
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  };
+  const strip = () =>
+    render(
+      <MemoryRouter>
+        <AttentionStrip />
+      </MemoryRouter>,
+    );
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('is said once on a touch screen when there is a count to tap, then not again', () => {
+    seed();
+    pointer(true);
+    const first = strip();
+    expect(screen.getByText(HINT)).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(STRIP_HINT_MS + 100));
+    expect(screen.queryByText(HINT)).toBeNull();
+
+    first.unmount();
+    strip();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it('is not said with a mouse, or with nothing to tap', () => {
+    seed();
+    pointer(false);
+    strip();
+    expect(screen.queryByText(HINT)).toBeNull();
+    cleanup();
+
+    pointer(true);
+    useChatStore.setState({ conversations: {}, order: [], turns: {} });
+    strip();
+    expect(screen.queryByText(HINT)).toBeNull();
+    // Nothing was said, so nothing is used up.
+    expect(localStorage.getItem(stripHintKey(null))).toBeNull();
+  });
+
+  it('is said again to the next person once sign-out has cleared the flag', () => {
+    seed();
+    pointer(true);
+    const first = strip();
+    expect(localStorage.getItem(stripHintKey(null))).not.toBeNull();
+    first.unmount();
+
+    forgetLocalHistory();
+    expect(localStorage.getItem(stripHintKey(null))).toBeNull();
+    seed();
+    strip();
+    expect(screen.getByText(HINT)).toBeTruthy();
   });
 });

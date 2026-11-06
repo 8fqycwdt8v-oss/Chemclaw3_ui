@@ -26,3 +26,26 @@ export function forgetSidebarCollapsed(): void {
     // Blocked storage holds nothing to forget.
   }
 }
+
+/**
+ * Which conversations are open as tabs, in order. Per account for the reason the folded groups
+ * are: the ids are this account's conversations, and a shared workstation must not carry one
+ * person's tabs to the next.
+ */
+export const OPEN_TABS_KEY = 'chemclaw.tabs';
+
+export const openTabsKey = (account: string | null | undefined): string =>
+  `${OPEN_TABS_KEY}.${account || 'anon'}`;
+
+/** Remove every account's open tabs, and any unscoped entry. */
+export function forgetOpenTabs(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key === OPEN_TABS_KEY || key.startsWith(`${OPEN_TABS_KEY}.`)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Blocked storage holds nothing to forget.
+  }
+}

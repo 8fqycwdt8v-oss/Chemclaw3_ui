@@ -73,7 +73,6 @@ export function prefetchPanels(): void {
     loadJobsPanel(),
     loadActivityBoard(),
     loadProtocolsPanel(),
-    loadProtocolDocument(),
   ]).catch(() => {
     // A warm-up that failed is not an error anybody can act on: the route itself will import
     // again when it is actually navigated to, and *that* failure has a place to be shown.

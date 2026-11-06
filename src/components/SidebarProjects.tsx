@@ -19,7 +19,8 @@ import { PROJECT_COLORS, type Project, type ProjectColor } from '../api/projects
 import { useAuth } from '../auth/AuthContext.tsx';
 import { activeProjects, isKnownConversation, useProjects } from '../state/projects.ts';
 import { addProject, editProject, moveToProject, removeProject } from '../state/projectEdits.ts';
-import { useChatStore } from '../state/chatStore.ts';
+import { resetWithHistory, useChatStore } from '../state/chatStore.ts';
+import { sidebarCollapsedKey } from '../state/storageKeys.ts';
 import { NO_PROJECT, SHARED, type SidebarGroup } from '../state/sidebarLayout.ts';
 import { ProjectDot, ProjectMonogram } from './chem/ProjectDot.tsx';
 import { CONVERSATION_DRAG_TYPE, ConversationRow, RenameField } from './Sidebar.tsx';
@@ -39,32 +40,41 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
-const COLLAPSED_KEY = 'chemclaw.sidebar.collapsed';
-
-/** Which groups are folded, remembered in this browser; both copies of the sidebar share it. */
-const useCollapsed = create<{ keys: string[]; toggle: (key: string) => void }>()((set, get) => {
-  let initial: string[] = [];
+/** The folded groups stored for an account, `[]` where there are none or storage is blocked. */
+function readCollapsed(account: string | null): string[] {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]');
-    if (Array.isArray(raw)) initial = raw.filter((k): k is string => typeof k === 'string');
+    const raw: unknown = JSON.parse(localStorage.getItem(sidebarCollapsedKey(account)) ?? '[]');
+    if (Array.isArray(raw)) return raw.filter((k): k is string => typeof k === 'string');
   } catch {
     // Private mode or blocked storage: groups start open and are not remembered.
   }
-  return {
-    keys: initial,
-    toggle(key) {
-      const keys = get().keys.includes(key)
-        ? get().keys.filter((k) => k !== key)
-        : [...get().keys, key];
-      set({ keys });
-      try {
-        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(keys));
-      } catch {
-        // Not remembered; the fold still works for this visit.
-      }
-    },
-  };
+  return [];
+}
+
+/** Which groups are folded, remembered in this browser per account; both copies of the sidebar share it. */
+const useCollapsed = create<{ keys: string[]; toggle: (key: string) => void }>()((set, get) => ({
+  keys: readCollapsed(useChatStore.getState().viewer),
+  toggle(key) {
+    const keys = get().keys.includes(key)
+      ? get().keys.filter((k) => k !== key)
+      : [...get().keys, key];
+    set({ keys });
+    try {
+      localStorage.setItem(
+        sidebarCollapsedKey(useChatStore.getState().viewer),
+        JSON.stringify(keys),
+      );
+    } catch {
+      // Not remembered; the fold still works for this visit.
+    }
+  },
+}));
+
+// The account is known only once sign-in has settled, and can change under a mounted sidebar.
+useChatStore.subscribe((s, prev) => {
+  if (s.viewer !== prev.viewer) useCollapsed.setState({ keys: readCollapsed(s.viewer) });
 });
+resetWithHistory(() => useCollapsed.setState({ keys: [] }));
 
 /** "2 running, 3 new": only what is non-zero; the group heading's accessible description. */
 export function aggregate(group: Pick<SidebarGroup, 'running' | 'news'>): string {
@@ -450,7 +460,10 @@ export function ProjectGroups({
   const [showArchived, setShowArchived] = useState(false);
   const byId = new Map(projects.map((p) => [p.id, p]));
   const archived = projects.filter((p) => p.archived);
-  const hasProjects = groups.some((g) => g.projectId !== null);
+  // An archived project's conversations stay with it, in the archive section below.
+  const parked = new Map(groups.filter((g) => g.archived).map((g) => [g.projectId, g]));
+  const live = groups.filter((g) => !g.archived);
+  const hasProjects = live.some((g) => g.projectId !== null);
   // A search shows every match; hiding results inside a folded group would read as "none".
   const isOpen = (key: string): boolean => searching || !folded.includes(key);
 
@@ -489,7 +502,7 @@ export function ProjectGroups({
       )}
       {creating && <NewProject />}
 
-      {groups.map((group) => {
+      {live.map((group) => {
         const project = group.projectId ? byId.get(group.projectId) : undefined;
         const listId = `${base}-${group.key}`;
         const showHeader = group.key !== NO_PROJECT || hasProjects;
@@ -538,39 +551,60 @@ export function ProjectGroups({
         );
       })}
 
-      {archived.length > 0 && !searching && (
-        <div className="px-1 pt-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start text-ink-muted"
-            aria-expanded={showArchived}
-            onClick={() => setShowArchived((v) => !v)}
-          >
-            {showArchived ? <ChevronDown /> : <ChevronRight />}
-            Archived projects ({archived.length})
-          </Button>
-          {showArchived && (
-            <ul aria-label="Archived projects" className="space-y-1">
-              {archived.map((p) => (
-                <li key={p.id} className="flex items-center gap-2 px-2 py-1 text-sm">
-                  <ProjectDot color={p.color} />
-                  <span className="min-w-0 flex-1 truncate text-ink-muted">{p.name}</span>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    aria-label={`Restore project ${p.name}`}
-                    onClick={() => void editProject(auth, p.id, { archived: false })}
-                  >
-                    Restore
-                  </Button>
-                  <DeleteArchived project={p} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      {archived.length > 0 &&
+        (!searching || [...parked.values()].some((g) => g.ids.length > 0)) && (
+          <div className="px-1 pt-3">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start text-ink-muted"
+              // A search shows every match, folded or not.
+              aria-expanded={showArchived || searching}
+              onClick={() => setShowArchived((v) => !v)}
+            >
+              {showArchived || searching ? <ChevronDown /> : <ChevronRight />}
+              Archived projects ({archived.length})
+            </Button>
+            {(showArchived || searching) && (
+              <ul aria-label="Archived projects" className="space-y-1">
+                {archived
+                  .filter((p) => !searching || (parked.get(p.id)?.ids.length ?? 0) > 0)
+                  .map((p) => {
+                    const held = parked.get(p.id)?.ids ?? [];
+                    return (
+                      <li key={p.id} className="px-2 py-1 text-sm">
+                        <div className="flex items-center gap-2">
+                          <ProjectDot color={p.color} />
+                          <span className="min-w-0 flex-1 truncate text-ink-muted">{p.name}</span>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Restore project ${p.name}`}
+                            onClick={() => void editProject(auth, p.id, { archived: false })}
+                          >
+                            Restore
+                          </Button>
+                          <DeleteArchived project={p} />
+                        </div>
+                        {held.length > 0 && (
+                          <ul aria-label={`${p.name}, archived`} className="mt-1 space-y-1">
+                            {held.map((id) => (
+                              <ConversationRow
+                                key={id}
+                                id={id}
+                                active={id === activeId}
+                                onSelect={() => onOpen(id)}
+                              />
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+              </ul>
+            )}
+          </div>
+        )}
     </>
   );
 }

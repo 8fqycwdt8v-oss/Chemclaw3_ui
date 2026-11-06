@@ -14,7 +14,9 @@ import {
   resetProjectsProbe,
 } from '../src/api/projects.ts';
 import { fetchActivity, resetActivityProbe } from '../src/api/activity.ts';
-import { useChatStore, newConversation } from '../src/state/chatStore.ts';
+import { forgetLocalHistory, useChatStore, newConversation } from '../src/state/chatStore.ts';
+import { refreshActivity } from '../src/state/activitySync.ts';
+import { useActivitySnapshot } from '../src/state/knownJobs.ts';
 import type { Conversation } from '../src/state/types.ts';
 import {
   applyPlacements,
@@ -401,5 +403,76 @@ describe('the real service’s refusals', () => {
     await renameConversation(auth, id, 'Ligand screen');
     expect(useChatStore.getState().conversations[id]?.title).toBe('Ligand screen');
     expect(JSON.stringify(useChatStore.getState().accountBanner)).toMatch(words);
+  });
+});
+
+describe('a service that keeps nothing durable', () => {
+  it('takes a rename answered 501 as the end of projects here', async () => {
+    ready();
+    const id = seedConversation();
+    vi.stubGlobal('fetch', respond(501));
+    await renameConversation(auth, id, 'Ligand screen');
+    expect(useProjects.getState().status).toBe('absent');
+    expect(useProjects.getState().projects).toEqual([]);
+  });
+
+  it.each([
+    ['creating a project', () => addProject(auth, 'Heck', 'rose')],
+    ['renaming one', () => editProject(auth, 'p1', { name: 'Negishi' })],
+    ['deleting one', () => removeProject(auth, 'p1')],
+  ])('takes %s answered 501 the same way', async (_what, act) => {
+    ready();
+    vi.stubGlobal('fetch', respond(501));
+    await act();
+    expect(useProjects.getState().status).toBe('absent');
+  });
+
+  it('takes filing a conversation answered 501 the same way, and puts the filing back', async () => {
+    ready();
+    const id = seedConversation();
+    vi.stubGlobal('fetch', respond(501));
+    await moveToProject(auth, id, 'p1');
+    expect(useProjects.getState().status).toBe('absent');
+    expect(useChatStore.getState().conversations[id]?.projectId ?? null).toBeNull();
+  });
+
+  it('is not asked for its projects again after that', async () => {
+    ready();
+    const id = seedConversation();
+    vi.stubGlobal('fetch', respond(501));
+    await renameConversation(auth, id, 'Ligand screen');
+    const again = respond(200, [{ id: 'p1', name: 'Suzuki', color: 'teal' }]);
+    vi.stubGlobal('fetch', again);
+    await loadProjects(auth);
+    expect(useProjects.getState().status).toBe('absent');
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it('reads an activity snapshot that says it is not durable as the same thing', async () => {
+    ready();
+    vi.stubGlobal('fetch', respond(200, { durable: false, sessions: [] }));
+    expect(await fetchActivity(auth)).toEqual({ state: 'absent', nonDurable: true });
+    await refreshActivity(auth);
+    expect(useProjects.getState().status).toBe('absent');
+    // And it is the board's "this browser only", never "nothing is running".
+    expect(useActivitySnapshot.getState().result).toEqual({ state: 'absent', nonDurable: true });
+  });
+
+  it('reads a 501 from the activity route as absent, which is not "nothing running"', async () => {
+    vi.stubGlobal('fetch', respond(501));
+    expect(await fetchActivity(auth)).toEqual({ state: 'absent' });
+  });
+});
+
+describe('forgetting local history', () => {
+  it('also forgets the projects, the activity cursor and the folded groups', () => {
+    ready();
+    localStorage.setItem('chemclaw.sidebar.collapsed', '["none"]');
+    localStorage.setItem('chemclaw.sidebar.collapsed.oid-1', '["project:p1"]');
+    vi.spyOn(useChatStore.persist, 'clearStorage').mockImplementation(() => undefined);
+    forgetLocalHistory();
+    expect(useProjects.getState()).toMatchObject({ status: 'unknown', projects: [] });
+    expect(localStorage.getItem('chemclaw.sidebar.collapsed')).toBeNull();
+    expect(localStorage.getItem('chemclaw.sidebar.collapsed.oid-1')).toBeNull();
   });
 });

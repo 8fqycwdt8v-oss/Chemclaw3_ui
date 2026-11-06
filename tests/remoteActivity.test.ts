@@ -72,6 +72,19 @@ describe('a turn running somewhere else', () => {
     expect(statusNow().state).toBe('idle');
   });
 
+  it('does not call a colleague’s turn in a shared conversation “another window”', () => {
+    const id = seedConversation();
+    useChatStore.getState().setMembership(id, { owner: 'dana' });
+    useKnownJobs
+      .getState()
+      .ingestActivity(readActivity(snapshot([session({ turn_running: true })]))!);
+    const status = conversationStatus(
+      useChatStore.getState().conversations[id]!,
+      statusContext(useChatStore.getState(), id, false),
+    );
+    expect(status).toMatchObject({ state: 'answering', line: 'Being answered' });
+  });
+
   it('yields to this browser’s own turn for the conversation', () => {
     const id = seedConversation();
     useKnownJobs

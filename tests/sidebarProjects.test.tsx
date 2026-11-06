@@ -8,7 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router';
 import { SidebarBody } from '../src/components/Sidebar.tsx';
 import { StatusGlyph, STATE_LABEL } from '../src/components/chem/StatusGlyph.tsx';
-import { newConversation, useChatStore } from '../src/state/chatStore.ts';
+import { forgetLocalHistory, newConversation, useChatStore } from '../src/state/chatStore.ts';
 import { resetProjects } from '../src/state/projects.ts';
 import { resetProjectsProbe } from '../src/api/projects.ts';
 import type { ConversationState } from '../src/state/conversationStatus.ts';
@@ -307,5 +307,77 @@ describe('the status glyph', () => {
     const { container } = render(<StatusGlyph state="idle" />);
     expect(container.firstElementChild?.className).toContain('size-4');
     expect(container.textContent).toBe('');
+  });
+});
+
+describe('an archived project', () => {
+  const ARCHIVED = [
+    { id: 'p1', name: 'Suzuki', color: 'teal', archived_at: '2026-11-01T00:00:00Z' },
+    { id: 'p2', name: 'Buchwald', color: 'rose' },
+  ];
+
+  it('keeps its conversations with it, behind the archive heading, not under "No project"', async () => {
+    serve(ARCHIVED);
+    seed();
+    renderSidebar();
+    await screen.findByRole('heading', { name: /Buchwald/ });
+    // Parked, so neither a group of its own nor in the flat list until the archive is opened.
+    expect(screen.queryByRole('button', { name: /^Ligand screen/ })).toBeNull();
+    const noProject = screen.getByRole('list', { name: 'No project' });
+    expect(within(noProject).queryByRole('button', { name: /^Ligand screen/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Archived projects \(1\)/ }));
+    const archive = screen.getByRole('list', { name: 'Suzuki, archived' });
+    expect(within(archive).getByRole('button', { name: /^Ligand screen/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Restore project Suzuki' })).toBeTruthy();
+  });
+
+  it('shows a search match inside it, though the archive is folded', async () => {
+    serve(ARCHIVED);
+    seed();
+    renderSidebar();
+    await screen.findByRole('heading', { name: /Buchwald/ });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search conversations' }), {
+      target: { value: 'ligand' },
+    });
+    expect(await screen.findByRole('button', { name: /^Ligand screen/ })).toBeTruthy();
+  });
+});
+
+describe('what a sign-out leaves of the sidebar', () => {
+  it('reads each project’s conversations again for the next account', async () => {
+    const pages: string[] = [];
+    restore = stubFetch((url) => {
+      if (/\/sessions\?.*project=/.test(url)) pages.push(url);
+      if (/\/projects(\?.*)?$/.test(url)) return json(PROJECTS);
+      return json([]);
+    }).restore;
+    vi.spyOn(useChatStore.persist, 'clearStorage').mockImplementation(() => undefined);
+    // Earlier cases in this file have read these pages already.
+    forgetLocalHistory();
+    seed();
+    const first = renderSidebar();
+    await waitFor(() => expect(pages.length).toBeGreaterThanOrEqual(2));
+    const before = pages.length;
+    first.unmount();
+
+    forgetLocalHistory();
+    seed();
+    renderSidebar();
+    await waitFor(() => expect(pages.length).toBeGreaterThan(before));
+  });
+});
+
+describe('which groups are folded', () => {
+  it('is remembered for the signed-in account, not for the browser', async () => {
+    serve(PROJECTS);
+    seed();
+    useChatStore.setState({ viewer: 'oid-9' });
+    renderSidebar();
+    const heading = await screen.findByRole('heading', { name: /Suzuki/ });
+    fireEvent.click(within(heading).getByRole('button'));
+    expect(localStorage.getItem('chemclaw.sidebar.collapsed.oid-9')).not.toBeNull();
+    expect(localStorage.getItem('chemclaw.sidebar.collapsed')).toBeNull();
+    useChatStore.setState({ viewer: null });
   });
 });

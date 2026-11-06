@@ -122,11 +122,26 @@ describe('the sidebar layout with projects', () => {
     expect(ids(l, 'shared')).toEqual(['d']);
   });
 
-  it('shows an archived or unknown project’s conversations under "No project"', () => {
+  it('shows an unknown project’s conversations under "No project"', () => {
     seed([conv('a', { projectId: 'p1' }), conv('b', { projectId: 'gone' })]);
-    const l = layout([project('p1', { archived: true })]);
-    expect(l.groups.map((g) => g.key)).toEqual(['none']);
-    expect(ids(l, 'none').sort()).toEqual(['a', 'b']);
+    const l = layout([project('p1')]);
+    expect(ids(l, 'none')).toEqual(['b']);
+    expect(ids(l, 'project:p1')).toEqual(['a']);
+  });
+
+  it('keeps an archived project’s conversations in its own group, not "No project"', () => {
+    seed([conv('a', { projectId: 'p1' }), conv('b'), conv('c', { projectId: 'p2' })]);
+    const l = layout([project('p1', { archived: true }), project('p2')]);
+    expect(ids(l, 'project:p1')).toEqual(['a']);
+    expect(l.groups.find((g) => g.key === 'project:p1')?.archived).toBe(true);
+    expect(ids(l, 'none')).toEqual(['b']);
+    // After the live groups, so it is never a place a row is dropped into by accident.
+    expect(l.groups.map((g) => g.key)).toEqual(['project:p2', 'none', 'project:p1']);
+  });
+
+  it('lists an archived project only when it holds a conversation', () => {
+    seed([conv('a')]);
+    expect(layout([project('p1', { archived: true })]).groups.map((g) => g.key)).toEqual(['none']);
   });
 
   it('keeps an empty project as a group, so it is a place to drop a row', () => {

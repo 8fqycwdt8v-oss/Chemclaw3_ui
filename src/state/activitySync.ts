@@ -9,10 +9,12 @@
  * service without the route leaves everything as the local view built it.
  */
 
-import { fetchActivity, type ActivityResult } from '../api/activity.ts';
+import { fetchActivity, resetActivityProbe, type ActivityResult } from '../api/activity.ts';
 import type { TokenGetter } from '../api/client.ts';
 import { sleep } from '../lib/backoff.ts';
+import { resetWithHistory } from './chatStore.ts';
 import { useActivitySnapshot, useKnownJobs } from './knownJobs.ts';
+import { markProjectsUnavailable } from './projects.ts';
 
 export { useActivitySnapshot };
 
@@ -36,7 +38,9 @@ export function resetActivitySync(): void {
   lastGeneratedAt = null;
   inFlight = null;
   fastUntil = 0;
+  resetActivityProbe();
 }
+resetWithHistory(resetActivitySync);
 
 /**
  * Ask once, and apply it only if the service gave a snapshot: an absence must not wipe known runs.
@@ -54,6 +58,7 @@ export function refreshActivity(auth: TokenGetter): Promise<ActivityResult> {
       if (result.activity.generatedAt) lastGeneratedAt = result.activity.generatedAt;
       useKnownJobs.getState().ingestActivity(result.activity, Date.now(), readAt);
     }
+    if (result.state === 'absent' && result.nonDurable) markProjectsUnavailable();
     useActivitySnapshot.setState({ result, at: Date.now() });
     return result;
   })().finally(() => {

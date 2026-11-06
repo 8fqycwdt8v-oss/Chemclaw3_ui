@@ -29,6 +29,7 @@ import type {
 import { mergeTranscript } from './transcript.ts';
 import { forgetLiveActivity, useKnownJobs } from './knownJobs.ts';
 import { runKey, seqNewer } from './runs.ts';
+import { forgetSidebarCollapsed } from './storageKeys.ts';
 import { usePrefsStore } from './prefsStore.ts';
 import { useToasts } from './toasts.ts';
 import { useExhibitPane } from './exhibitPane.ts';
@@ -1250,6 +1251,13 @@ const chatStorage: PersistStorage<PersistedState> = {
   },
 };
 
+const historyResets = new Set<() => void>();
+
+/** Run `reset` whenever the browser's history is forgotten (a sign-out, "Reset app"). */
+export function resetWithHistory(reset: () => void): void {
+  historyResets.add(reset);
+}
+
 /**
  * Forget every conversation, in memory and on disk — the other half of sign-out, since transcripts
  * live in `localStorage`, which sign-out must empty itself. `clearAll` first (it
@@ -1257,6 +1265,11 @@ const chatStorage: PersistStorage<PersistedState> = {
  */
 export function forgetLocalHistory(): void {
   useChatStore.getState().clearAll();
+  // Everything else this browser keeps about the account that is not in this store (the project
+  // list, the read of the activity snapshot, which projects' conversations were paged in, which
+  // groups were folded). Registered by the modules that own it, so this file imports none of them.
+  for (const reset of historyResets) reset();
+  forgetSidebarCollapsed();
   // What the account's activity and the notices said belongs to the person who is leaving, and so
   // does their choice to see details in notifications (the next person's opt-in must not inherit it).
   forgetLiveActivity();

@@ -253,7 +253,7 @@ function Strip({
 }
 
 /** Nothing running or waiting: the way back into recent work, and the way to jump to any of it. */
-function EmptyBoard(): React.JSX.Element {
+function EmptyBoard({ complete }: { complete: boolean }): React.JSX.Element {
   const navigate = useNavigate();
   // The conversations last worked in, as a primitive-keyed list read once per mount.
   const recent = useChatStore((s) =>
@@ -270,7 +270,13 @@ function EmptyBoard(): React.JSX.Element {
     : [];
   return (
     <div className="rounded-xl border border-dashed border-border-strong p-6">
-      <p className="text-sm font-medium">All quiet. Nothing is running or waiting on you.</p>
+      <p className="text-sm font-medium">
+        {/* Without the account's snapshot this is only what this browser knows: not a claim about
+            work started in another tab or on another device. */}
+        {complete
+          ? 'All quiet. Nothing is running or waiting on you.'
+          : 'All quiet in this browser. Work started elsewhere is not shown.'}
+      </p>
       {rows.length > 0 && (
         <>
           <h3 className="mt-4 text-2xs font-semibold tracking-wide text-ink-muted uppercase">
@@ -375,7 +381,7 @@ export function ActivityBoard(): React.JSX.Element {
       </p>
 
       {empty ? (
-        <EmptyBoard />
+        <EmptyBoard complete={snapshot?.state === 'ok'} />
       ) : (
         <>
           <Strip

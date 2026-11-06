@@ -161,8 +161,23 @@ export function Toasts(): React.JSX.Element {
   const items = useToasts((s) => s.items);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const region = useRef<HTMLElement>(null);
+  /** Focus was inside the stack and has not been taken anywhere else on purpose. */
+  const held = useRef(false);
+  // A focused control that is replaced (two notices folding into one, a dismissal) takes focus
+  // with it to the page; the stack hands it to the next control it has, else keeps it on itself.
+  useEffect(() => {
+    if (!held.current || document.activeElement !== document.body) return;
+    const next = region.current?.querySelector<HTMLElement>('button');
+    if (next) next.focus();
+    else {
+      held.current = false;
+      setFocused(false);
+    }
+  }, [items]);
   return (
     <section
+      ref={region}
       aria-label="Notifications"
       // Under the header, wherever it ends (`--topbar-bottom`; two rows on a phone), where nothing
       // is being typed: the bottom edge is the composer and its Send button, and at 200% zoom the
@@ -170,9 +185,15 @@ export function Toasts(): React.JSX.Element {
       className="pointer-events-none fixed top-[calc(var(--topbar-bottom,3.5rem)+0.5rem)] right-4 left-4 z-40 flex justify-end sm:left-auto"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
+      onFocus={() => {
+        held.current = true;
+        setFocused(true);
+      }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
+        if (e.currentTarget.contains(e.relatedTarget)) return;
+        // Focus that went nowhere (the control was removed) is still the stack's to place.
+        if (e.relatedTarget !== null) held.current = false;
+        setFocused(false);
       }}
     >
       <ol className="flex w-full max-w-[calc(100vw-2rem)] flex-col gap-2 sm:w-96">

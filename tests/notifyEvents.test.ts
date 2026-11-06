@@ -336,9 +336,9 @@ describe('where it is shown', () => {
     expect(shown).toEqual([]);
   });
 
-  it('keeps three at most, newest last', () => {
+  it('keeps every notice of a burst, newest last, for the one card that counts them', () => {
     for (const n of [1, 2, 3, 4]) deliver(event({ tag: `t${n}` }));
-    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['t2', 't3', 't4']);
+    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['t1', 't2', 't3', 't4']);
   });
 
   it('as an OS notification when the tab is hidden, opted in, and permitted', () => {

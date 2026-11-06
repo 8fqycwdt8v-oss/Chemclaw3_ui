@@ -97,10 +97,12 @@ test('a calculation that ends elsewhere is a card, not a second notice, and the 
   // toast from elsewhere, which is not what this case counts.
   await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden();
   await openConversation(page, isMobile, 'Beta');
-  // One event, one surface: the card under the transcript says it, so no toast stacks on top.
-  const card = page.getByRole('region', { name: 'Finished background jobs' });
-  await expect(card.getByText(jobId)).toBeVisible({ timeout: 25_000 });
-  await expect(page.getByRole('region', { name: 'Notifications' })).toHaveCount(0);
+  // It ended in the other conversation, so nothing on this screen says it but the notice.
+  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
+    'Calculation finished',
+    { timeout: 25_000 },
+  );
+  await expect(page.getByRole('region', { name: 'Finished background jobs' })).toHaveCount(0);
 
   // Nothing that is gone from the screen is lost: the account menu lists it.
   await page.getByRole('button', { name: /Account and build details/ }).click();

@@ -272,21 +272,23 @@ describe('where it is shown', () => {
     expect(useToasts.getState().items.map((t) => t.id)).toEqual(['answer:a1']);
   });
 
-  it('does not stack what a visible surface already says, and keeps it in the history', () => {
-    // A run's ending is a card under the transcript while a conversation is open.
+  it('stacks a run that ended in another conversation, since nothing else on screen says it', () => {
     useChatStore.setState({ screenId: 'c2' });
     deliver(
       event({ tag: 'j1', kind: 'job_completed', title: 'Calculation finished', local: false }),
     );
-    expect(useToasts.getState().items).toEqual([]);
-    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['j1']);
+    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['j1']);
+  });
+
+  it('does not stack what a visible surface already says, and keeps it in the history', () => {
     // What needs the person is a row in the sidebar column once there is one.
     useChatStore.setState({ screenId: null });
     window.matchMedia = ((q: string) => ({
-      matches: q.includes('1024'),
+      matches: q === '(min-width: 1024px)',
     })) as typeof window.matchMedia;
     deliver(event({ tag: 'f1', kind: 'answer_failed', title: 'Answer failed' }));
     expect(useToasts.getState().items).toEqual([]);
+    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['f1']);
     // News alone has no row, so it still gets its notice.
     deliver(event({ tag: 'n1' }));
     expect(useToasts.getState().items.map((t) => t.id)).toEqual(['n1']);
@@ -341,14 +343,53 @@ describe('where it is shown', () => {
     usePrefsStore.getState().setNotifyDetails(false);
   });
 
-  it('keeps every generic body free of the content', () => {
+  it('keeps every generic body free of the content, for all six kinds', () => {
     for (const [kind, body] of [
+      ['answer', 'Answer ready'],
       ['needs_you', 'Needs your input'],
+      ['answer_failed', 'Answer failed'],
       ['job_completed', 'Calculation finished'],
       ['job_failed', 'Calculation failed'],
+      ['job_ended', 'Calculation ended'],
     ] as const) {
-      expect(genericBodyOf(event({ kind, detail: 'secret detail' }))).toBe(body);
+      expect(genericBodyOf(event({ kind, title: 'A secret title', detail: 'secret detail' }))).toBe(
+        body,
+      );
     }
+  });
+
+  it('gives each kind the tone a person reads it by', () => {
+    const tones = Object.fromEntries(
+      (
+        [
+          'answer',
+          'needs_you',
+          'answer_failed',
+          'job_completed',
+          'job_failed',
+          'job_ended',
+        ] as const
+      ).map((kind) => {
+        useToasts.setState({ items: [], history: [] });
+        deliver(event({ kind, tag: kind }));
+        return [kind, useToasts.getState().items[0]?.tone];
+      }),
+    );
+    expect(tones).toEqual({
+      answer: 'ok',
+      needs_you: 'warn',
+      answer_failed: 'danger',
+      job_completed: 'ok',
+      job_failed: 'danger',
+      job_ended: 'warn',
+    });
+  });
+
+  it('puts only the word Chemclaw in the title of an OS notification without the opt-in', () => {
+    hide(true);
+    deliver(event({ title: 'My private question', detail: 'secret' }));
+    expect(shown[0]?.title).toBe('Chemclaw');
+    expect(shown[0]?.body).not.toContain('secret');
   });
 
   it('reads a malformed run ending as saying nothing rather than throwing', () => {

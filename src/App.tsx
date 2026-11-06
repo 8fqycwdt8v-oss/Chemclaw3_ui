@@ -457,6 +457,7 @@ export function AppShell({
         <TopBar
           onRetry={onRetry}
           onOpenSwitcher={() => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 }))}
+          onShowShortcuts={() => setShowingShortcuts(true)}
           conversationId={children ? undefined : conversationId}
         />
         {/* The rail is a sibling of <main>, not inside it, and takes the same `conversationId` as the transcript. */}

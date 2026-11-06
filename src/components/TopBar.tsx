@@ -7,7 +7,7 @@
 
 import { announceStatus } from '../state/announce.ts';
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Bell, Menu, RefreshCw, Search, UserRound, X } from 'lucide-react';
+import { Bell, Keyboard, Menu, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import { config } from '../env.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { keys, useApiQuery } from '../api/queryClient.ts';
@@ -84,11 +84,14 @@ const HEALTH: Record<Health, { status: Status; label: string }> = {
 export function TopBar({
   onRetry,
   onOpenSwitcher,
+  onShowShortcuts,
   conversationId,
 }: {
   onRetry?: () => void;
   /** Opens the quick switcher: the way in for a screen with no keyboard. */
   onOpenSwitcher?: () => void;
+  /** Opens the keyboard-shortcut sheet, so it has a way in other than knowing the key. */
+  onShowShortcuts?: () => void;
   /**
    * The conversation shown, for the small-screen rail drawer; absent on non-conversation screens.
    */
@@ -368,6 +371,12 @@ export function TopBar({
                 <Bell />
                 Notifications
               </DropdownMenuItem>
+              {onShowShortcuts && (
+                <DropdownMenuItem onSelect={onShowShortcuts}>
+                  <Keyboard />
+                  Keyboard shortcuts
+                </DropdownMenuItem>
+              )}
               <ConfirmDialog
                 trigger={
                   <DropdownMenuItem tone="danger" onSelect={(e) => e.preventDefault()}>

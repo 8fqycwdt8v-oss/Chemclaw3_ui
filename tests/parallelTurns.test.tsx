@@ -196,8 +196,6 @@ describe('two turns at once', () => {
   });
 
   it('stops one and leaves the other answering', async () => {
-    // The log ring outlives a test: only entries written from here on are this test's.
-    const earlier = new Set(logger.snapshot());
     const svc = service();
     restore = svc.stub.restore;
     const a = useChatStore.getState().createConversation();

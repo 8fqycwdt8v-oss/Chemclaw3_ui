@@ -341,9 +341,10 @@ export interface LiveTurn {
   abort: AbortController;
   /**
    * Stop the turn on the server, then abort the local stream. Aborting alone would leave the turn
-   * running, since the backend detaches on disconnect.
+   * running, since the backend detaches on disconnect. The promise settles when the server has
+   * answered the stop.
    */
-  stop: () => void;
+  stop: () => Promise<void> | void;
   /**
    * The same cancellation sent while the document is discarded: only a `keepalive` request
    * survives navigation. See `src/state/sendMessage.ts`.

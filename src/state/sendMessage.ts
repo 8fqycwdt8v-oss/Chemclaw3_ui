@@ -298,7 +298,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
    */
   let turnAccepted = false;
 
-  const stop = (): void => {
+  const stop = (): Promise<void> => {
     // Server first, then socket: a disconnect only detaches, so aborting alone would leave the turn
     // running.
     const sessionId = useChatStore.getState().conversations[conversationId]?.sessionId;
@@ -347,6 +347,8 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     }
     // The local half of Stop happens immediately, whatever the server says.
     abort.abort();
+    // Settles when the server has answered, for a caller that must not move on before it has.
+    return stopOutcome ? stopOutcome.then(() => undefined) : Promise.resolve();
   };
 
   /**

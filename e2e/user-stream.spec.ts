@@ -14,8 +14,8 @@ import {
  * The one per-user event stream (`GET /events`), against the fixture's stub of it in the shapes the
  * pinned contract gives (`stream_ready` first, a cursor on every frame, `session_id` on job
  * frames). The destructive per-conversation stream is switched off by the stub's own behaviour: a
- * completion that arrives here arrives only here, so these specs fail if the page is still
- * listening the old way.
+ * completion that arrives here arrives only here, so these specs fail if the page still
+ * listens on the per-conversation streams.
  */
 
 // The user stream is the fixture's, not a conversation's: its cursor, its connections and its

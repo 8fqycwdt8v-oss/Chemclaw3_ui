@@ -1,21 +1,13 @@
 /**
  * What the persisted slice costs, and what it does when it does not fit.
  *
- * `tests/persistQuota.test.ts` already proves that a refused write does not break Send and that one
- * conversation's transcript is bounded. This file is about the three things that survived it,
- * because each one is invisible from a green suite and each loses a chemist's history:
+ * `tests/persistQuota.test.ts` proves that a refused write does not break Send and that one
+ * conversation's transcript is bounded. This file holds three invariants that a green suite does
+ * not otherwise show, each of which would lose a chemist's history:
  *
- *  - **the shed could write nothing and call it a success.** With one conversation left,
- *    `Math.floor(1 / 2)` is `0`, so `shedOldest` returned `order: []` — which is not `null`, so it
- *    was written and returned from. Measured: two refusals, one write, zero conversations
- *    persisted, `storageWritable` still `true`, so the "history could not be saved" warning never
- *    fired either.
- *  - **the shed was forgotten the moment it worked**, so the next flush 750 ms later re-did all of
- *    it. Measured at the caps' ceiling: 37.5 ms of blocking work and 12.3 MiB stringified per
- *    flush, ten refusals, for the life of the tab — while an answer is streaming.
- *  - **a settled answer went to disk twice**, `finalText` and an identical `streamedText`.
- *    Measured 2.09x on one 10,800-character answer, which is half the effective history budget and
- *    the largest single contributor to reaching the cliff at all.
+ *  - a shed that leaves nothing to write is a failure, not a success;
+ *  - a shed is remembered, so the next flush does not repeat all of it while an answer streams;
+ *  - a settled answer goes to disk once, not as `finalText` and an identical `streamedText`.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -130,7 +122,7 @@ describe('a payload that will not fit', () => {
       flushChatPersistence();
     }
 
-    // At most one further refusal per flush would be the old behaviour; converged means none.
+    // Once the cap has been learned, a flush meets no further refusal.
     expect(refusals.length).toBe(afterFirst);
   });
 });
@@ -303,8 +295,8 @@ describe('two tabs on one account', () => {
   it('does not erase a conversation the other tab wrote', async () => {
     const { useChatStore, flushChatPersistence } = await freshStore();
     // Both tabs resolve to the same key, read it once at boot, and then write their whole map
-    // every 750 ms. Before this, the later writer's map simply replaced the earlier one's, and a
-    // conversation started in the other tab was gone on the next reload.
+    // every 750 ms. The later writer's map must not replace the earlier one's: a conversation
+    // started in the other tab has to survive the next reload.
     const { fake, store } = budgeted(5_000_000);
     vi.stubGlobal('localStorage', fake);
 
@@ -370,7 +362,7 @@ describe('two tabs on one account', () => {
 describe('persisted state from a version this build has never seen', () => {
   it('is discarded rather than passed through into a renderer', async () => {
     // zustand calls `migrate` whenever the version *differs*, newer included, and every step is
-    // guarded `if (version < n)` — so a newer slice used to be returned unchanged and cast. A canary
+    // guarded `if (version < n)` — so a newer slice would be returned unchanged and cast. A canary
     // or a rollback produces exactly this, and `useJobNotifications` then does `.filter` on
     // whatever `jobFeed` turned out to be, which throws during the render of the whole shell.
     const { migratePersisted } = await freshStore();

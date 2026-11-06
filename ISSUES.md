@@ -1,7 +1,7 @@
 # Open issues — Chemclaw3_ui
 
 Open items and accepted risks. A closed item is deleted in the change that closes it; git keeps
-the history. File new ones at https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/issues/new.
+the history. File new ones in the Gitea issue tracker of `robert/Chemclaw3_ui` (http://git-server.internal:3030).
 
 ## Open
 
@@ -37,10 +37,12 @@ the per-conversation streams. What is not built:
   built. It needs a product and safety decision first (whether a plan may be approved without
   opening the conversation, where the plan's scope and the author check are read), and then the
   same confirmation and author checks as the conversation's own cards.
-- **Result headlines are in-app only.** A row, the New popover and the board show the first line of
-  an answer or a run's headline; an OS notification still says only what happened (and, with the
-  opt-in, the conversation), because the text of a result on a lock screen is a privacy decision
-  the person has not made.
+- **Result headlines are in-app by default.** A row, the New popover and the board show the first
+  line of an answer or a run's headline. An OS notification is generic until the person turns on
+  "Show details in notifications" (stored per account): then its title is the event's and its body
+  is `Project · Title: detail`, which puts the first line of an answer on a lock screen. Without
+  it the title is "Chemclaw" and the body names only the kind of event (and the conversation's
+  title only when the person renamed it themselves).
 - **A run's progress is not shown as a fraction.** `GET /activity` and a run's status name its
   start, kind and plan step and carry no completion estimate, so a running calculation draws an
   indeterminate line and a "still running N min" past ten minutes. A determinate bar needs core to
@@ -48,7 +50,8 @@ the per-conversation streams. What is not built:
 - A rejected plan reads as still waiting until the person writes.
 - A tab that does not lead the streams learns of a run started elsewhere from its own snapshot read
   (25 s while in front), not from the leader's stream: the leader relays endings, questions and
-  artefacts, not starts.
+  artefacts, and a start only as the supersession of an earlier ending of the same run, never as a
+  newly open one.
 - A hidden leader tab shows the OS notification for a run's ending while another visible tab shows
   the toast: tabs do not tell each other which one is in front.
 

@@ -41,7 +41,12 @@ import {
 import { DESIGN_STATUSES } from '../shared/protocols.ts';
 import { EVENT_MODELS, EVENT_SCHEMAS, GUESSED_FALLBACKS } from '../shared/generated/events.ts';
 import type { TurnEventKind } from '../shared/generated/events.ts';
-import { clientRequests, normalizeTemplate, whitelistTemplate } from './clientRequests.ts';
+import {
+  PROVISIONAL_ROUTES,
+  clientRequests,
+  normalizeTemplate,
+  whitelistTemplate,
+} from './clientRequests.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the document is data, read by shape */
 type Schema = Record<string, any>;
@@ -96,6 +101,22 @@ describe('the routes the BFF forwards', () => {
   });
 });
 
+describe('the provisional routes', () => {
+  it('are in neither the contract nor the BFF whitelist, so the step that adds one deletes its entry', () => {
+    for (const route of PROVISIONAL_ROUTES) {
+      const [method, template] = route.split(' ') as [string, string];
+      expect(
+        registered.has(route),
+        `${route} is now in the pinned contract: delete it from PROVISIONAL_ROUTES (tests/clientRequests.ts)`,
+      ).toBe(false);
+      expect(
+        forwarded(method, template),
+        `${route} is now forwarded by the BFF: delete it from PROVISIONAL_ROUTES (tests/clientRequests.ts)`,
+      ).toBe(false);
+    }
+  });
+});
+
 describe('the requests this client makes', () => {
   const requests = clientRequests();
 
@@ -104,21 +125,42 @@ describe('the requests this client makes', () => {
     expect(requests.length).toBeGreaterThan(40);
   });
 
-  it('go to routes the document declares', () => {
+  it('go to routes the document declares, or to one listed as provisional', () => {
     const unknown = requests
+      .filter((request) => !PROVISIONAL_ROUTES.has(`${request.method} ${request.template}`))
       .filter((request) => !registered.has(`${request.method} ${request.template}`))
       .map((request) => `${request.method} ${request.template} (${request.file}:${request.line})`);
     expect(unknown, 'requested here and declared nowhere in the pinned contract').toEqual([]);
   });
 
-  it('go through routes the BFF forwards', () => {
+  it('go through routes the BFF forwards, bar the provisional ones', () => {
     const blocked = requests
+      .filter((request) => !PROVISIONAL_ROUTES.has(`${request.method} ${request.template}`))
       .filter((request) => !forwarded(request.method, request.template))
       .map((request) => `${request.method} ${request.template} (${request.file}:${request.line})`);
     expect(
       blocked,
       'requested here and refused by the BFF whitelist — a 404 from its own proxy',
     ).toEqual([]);
+  });
+
+  it('read the files that name the base URL too, not a fixed list of three', () => {
+    const files = new Set(requests.map((request) => request.file));
+    // The activity and project reads live in files the old list did not name.
+    expect(files.has('src/api/activity.ts')).toBe(true);
+    expect(files.has('src/api/projects.ts')).toBe(true);
+    expect(files.has('src/api/projectWrites.ts')).toBe(true);
+  });
+
+  it('find every provisional route this client calls, so the list cannot go stale', () => {
+    const called = new Set(requests.map((request) => `${request.method} ${request.template}`));
+    for (const route of PROVISIONAL_ROUTES) {
+      // `GET /events` is reserved: nothing requests it yet.
+      if (route === 'GET /events') continue;
+      expect(called.has(route), `${route} is listed as provisional and nothing calls it`).toBe(
+        true,
+      );
+    }
   });
 
   it('are read from source the way a wrong one would be', () => {

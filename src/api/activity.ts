@@ -5,8 +5,8 @@
  * is an error: callers get `absent` and derive status from what this browser already knows
  * (`conversationStatus`, `jobTracker`). The shapes below are declared here, not generated, because
  * the route is not in the pinned contract; they hold only what the status layer reads, and move to
- * `shared/wire.ts` when the contract is bumped. This file is deliberately not one of the request
- * sources `tests/pinnedContract.test.ts` reads, for the same reason.
+ * `shared/wire.ts` when the contract is bumped. Its route is listed in `PROVISIONAL_ROUTES`
+ * (`tests/clientRequests.ts`), which the step that bumps the contract deletes it from.
  */
 
 import { config } from '../env.ts';

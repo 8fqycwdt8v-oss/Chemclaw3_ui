@@ -37,7 +37,10 @@ export interface Toast {
   at: number;
 }
 
+/** From this many at once the stack is one card instead of cards. */
 export const MAX_TOASTS = 3;
+/** How many are kept to be counted in that one card. */
+export const MAX_BURST = 50;
 export const MAX_HISTORY = 20;
 
 /** Per account (`<base>.<oid>`, `anon` before sign-in), like the history it sits beside. */
@@ -116,7 +119,7 @@ export const useToasts = create<ToastState>()((set) => ({
     set((s) => ({
       items: options?.quiet
         ? s.items
-        : [...s.items.filter((t) => t.id !== toast.id), toast].slice(-MAX_TOASTS),
+        : [...s.items.filter((t) => t.id !== toast.id), toast].slice(-MAX_BURST),
       history: [toast, ...s.history.filter((t) => t.id !== toast.id)].slice(0, MAX_HISTORY),
     }));
   },

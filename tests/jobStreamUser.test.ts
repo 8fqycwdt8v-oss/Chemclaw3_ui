@@ -25,6 +25,8 @@ const auth: AuthProvider = {
 const refresh = vi.fn(() => Promise.resolve({ state: 'absent' as const }));
 vi.mock('../src/state/activitySync.ts', () => ({
   refreshActivity: () => refresh(),
+  setActivityShare: () => undefined,
+  adoptSharedActivity: () => undefined,
 }));
 vi.mock('../src/auth/AuthContext.tsx', () => ({
   useAuth: () => ({ auth, ready: true, revision: 0, refresh: () => {} }),
@@ -97,9 +99,13 @@ beforeEach(() => {
   watchThree();
 });
 afterEach(() => {
+  vi.useRealTimers();
   globalThis.fetch = original;
   resetUserStreamProbe();
 });
+
+/** Timers the hook sets itself (debounces, backoffs) run on the test's clock; the rest stay real. */
+const ownClock = (): void => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
 describe('a service with the user stream', () => {
   it('holds that one stream and no per-conversation stream', async () => {
@@ -109,9 +115,10 @@ describe('a service with the user stream', () => {
         init?.signal ?? undefined,
       ),
     );
+    ownClock();
     const { unmount } = renderHook(() => useJobStreams());
     await vi.waitFor(() => expect(requested.some((r) => r === '/events')).toBe(true));
-    await new Promise((r) => setTimeout(r, 300));
+    await vi.advanceTimersByTimeAsync(300);
     // Three conversations are watchable and none has a stream of its own.
     expect(requested.filter((r) => r.startsWith('/sessions/'))).toEqual([]);
     unmount();
@@ -157,17 +164,17 @@ describe('a service with the user stream', () => {
           { status: 200, headers: { 'content-type': 'text/event-stream' } },
         ),
     );
+    ownClock();
     const { unmount } = renderHook(() => useJobStreams());
     await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
-    // Let the takeover's own reads settle, then count from here.
-    await new Promise((r) => setTimeout(r, 1_200));
+    // Let the takeover's own reads settle (the reconcile debounce), then count from here.
+    await vi.advanceTimersByTimeAsync(1_200);
     const before = refresh.mock.calls.length;
     push(
       `id: 7-0\nevent: awaiting_answer\ndata: ${JSON.stringify({ type: 'awaiting_answer', request_id: 'await-9', state: 'waiting', session_id: C })}\n\n`,
     );
-    await vi.waitFor(() => expect(refresh.mock.calls.length).toBeGreaterThan(before), {
-      timeout: 3_000,
-    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(refresh.mock.calls.length).toBeGreaterThan(before);
     unmount();
   });
 

@@ -82,11 +82,12 @@ export function JobResultCard({
   return (
     <>
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        {/* The id stays the sole content of its element: it is what a chemist copies into a
-            ticket, and what the job tests match exactly. */}
-        <span className="font-mono text-2xs text-ink-muted">{jobId}</span>
+        <span className="text-sm font-medium">Calculation finished</span>
         {converged === true && <Badge tone="ok">converged</Badge>}
         {converged === false && <Badge tone="warn">not converged</Badge>}
+        {/* Second line, quiet: the id is what a chemist copies into a ticket, not what they read.
+            It stays the sole content of its element, which the job tests match exactly. */}
+        <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>
       </div>
 
       {smiles && <Molecule smiles={smiles} className="my-1" />}
@@ -119,8 +120,9 @@ export function JobFailureCard({
     <>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <CircleX aria-hidden className="size-3.5 shrink-0 text-danger-ink" />
-        <span className="font-mono text-2xs text-ink-muted">{jobId}</span>
+        <span className="text-sm font-medium">Calculation failed</span>
         <Badge tone="danger">failed</Badge>
+        <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>
       </div>
       <p className="text-2xs text-danger-ink">
         {reason.trim() ||

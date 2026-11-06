@@ -6,8 +6,8 @@
  * folders kept only in this browser would be a lie when they are meant to follow the person to
  * another device. The shapes below are declared here, not generated, because the routes are not in
  * the pinned contract; they hold only what the UI reads and move to `shared/wire.ts` when the
- * contract is bumped. Like `activity.ts`, this file is not a request source for
- * `tests/pinnedContract.test.ts`.
+ * contract is bumped. Like `activity.ts`, its routes are listed in `PROVISIONAL_ROUTES`
+ * (`tests/clientRequests.ts`).
  */
 
 import { config } from '../env.ts';

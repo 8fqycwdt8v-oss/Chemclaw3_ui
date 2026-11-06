@@ -63,7 +63,8 @@ export function SheetContent({
         <D.Close
           aria-label="Close"
           className={cn(
-            'tap-target absolute top-3 right-3 rounded-sm text-ink-muted transition-colors',
+            // 24 px of its own (WCAG 2.5.8), 44 px for a finger.
+            'tap-target absolute top-3 right-3 inline-flex size-6 items-center justify-center rounded-sm text-ink-muted transition-colors',
             'hover:text-ink focus-ring',
           )}
         >

@@ -80,8 +80,7 @@ export function setActivityShare(
 export function adoptSharedActivity(activity: Activity, readAt: number, at: number): void {
   if (at <= appliedAt) return;
   appliedAt = at;
-  lastStartedAt = Math.max(lastStartedAt, at);
-  if (activity.generatedAt) lastGeneratedAt = activity.generatedAt;
+  lastStartedAt = at;
   useKnownJobs.getState().ingestActivity(activity, Date.now(), readAt);
   useActivitySnapshot.setState({ result: { state: 'ok', activity }, at });
 }

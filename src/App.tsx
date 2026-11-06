@@ -30,7 +30,7 @@ import { resumeInterruptedTurn } from './state/sendMessage.ts';
 import { useToasts } from './state/toasts.ts';
 import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
-import { keepFlushingPlacements, pendingPlacementKey } from './state/projects.ts';
+import { pendingPlacementKey } from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
 
 const Toasts = lazy(() => import('./components/Toasts.tsx').then((m) => ({ default: m.Toasts })));
@@ -191,7 +191,11 @@ function usePlacementSync(): void {
   useEffect(() => {
     if (!ready || !pending) return;
     // A write the service did not answer stays pending; it is asked again after a growing wait.
-    return keepFlushingPlacements(auth);
+    const stop = new AbortController();
+    void import('./state/placementRetry.ts').then((m) =>
+      m.keepFlushingPlacements(auth, stop.signal),
+    );
+    return () => stop.abort();
   }, [auth, ready, pending]);
 }
 

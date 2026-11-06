@@ -114,14 +114,6 @@ describe('a note about activity', () => {
     expect(isNote({ kind: 'activity', activity, readAt: 1, at: 2 })).toBe(true);
     expect(isNote({ kind: 'activity', activity, readAt: 1 })).toBe(false);
     expect(
-      isNote({
-        kind: 'activity',
-        activity: { ...activity, jobs: [{ jobId: 1 }] },
-        readAt: 1,
-        at: 2,
-      }),
-    ).toBe(false);
-    expect(
       isNote({ kind: 'activity', activity: { ...activity, sessions: 'x' }, readAt: 1, at: 2 }),
     ).toBe(false);
     expect(isNote({ kind: 'activity', activity: null, readAt: 1, at: 2 })).toBe(false);

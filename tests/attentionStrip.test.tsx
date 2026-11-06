@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { AttentionStrip, STRIP_HINT_MS } from '../src/components/AttentionStrip.tsx';
+import { AttentionStrip } from '../src/components/AttentionStrip.tsx';
+import { STRIP_HINT_MS, stripHintKey } from '../src/components/StripHint.tsx';
 import { forgetLocalHistory, newConversation, useChatStore } from '../src/state/chatStore.ts';
 import {
   attentionKey,
@@ -22,7 +23,6 @@ import { sidebarLayout } from '../src/state/sidebarLayout.ts';
 import { rankConversations, parseQuery } from '../src/state/switcher.ts';
 import { boardModel } from '../src/state/activityBoard.ts';
 import { liveSuffix, OVERRUN_ANSWER_MS } from '../src/components/LiveLine.tsx';
-import { stripHintKey } from '../src/state/storageKeys.ts';
 import type { AssistantMessage, Conversation, LiveTurn } from '../src/state/types.ts';
 
 const now = Date.now();
@@ -327,14 +327,18 @@ describe('the touch hint', () => {
       removeEventListener: () => undefined,
     }));
   };
-  const strip = () => {
+  const strip = async () => {
     const rendered = render(
       <MemoryRouter>
         <AttentionStrip />
       </MemoryRouter>,
     );
-    // The hint is decided on the next tick.
-    act(() => void vi.advanceTimersByTime(0));
+    // The hint's own chunk resolves, and it decides on the next tick.
+    for (let tick = 0; tick < 3; tick += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
     return rendered;
   };
 
@@ -348,45 +352,47 @@ describe('the touch hint', () => {
     localStorage.clear();
   });
 
-  it('is said once on a touch screen when there is a count to tap, then not again', () => {
+  it('is said once on a touch screen when there is a count to tap, then not again', async () => {
     seed();
     pointer(true);
-    const first = strip();
+    const first = await strip();
     expect(screen.getByText(HINT)).toBeTruthy();
-    act(() => void vi.advanceTimersByTime(STRIP_HINT_MS + 100));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STRIP_HINT_MS + 100);
+    });
     expect(screen.queryByText(HINT)).toBeNull();
 
     first.unmount();
-    strip();
+    await strip();
     expect(screen.queryByText(HINT)).toBeNull();
   });
 
-  it('is not said with a mouse, or with nothing to tap', () => {
+  it('is not said with a mouse, or with nothing to tap', async () => {
     seed();
     pointer(false);
-    strip();
+    await strip();
     expect(screen.queryByText(HINT)).toBeNull();
     cleanup();
 
     pointer(true);
     useChatStore.setState({ conversations: {}, order: [], turns: {} });
-    strip();
+    await strip();
     expect(screen.queryByText(HINT)).toBeNull();
     // Nothing was said, so nothing is used up.
     expect(localStorage.getItem(stripHintKey(null))).toBeNull();
   });
 
-  it('is said again to the next person once sign-out has cleared the flag', () => {
+  it('is said again to the next person once sign-out has cleared the flag', async () => {
     seed();
     pointer(true);
-    const first = strip();
+    const first = await strip();
     expect(localStorage.getItem(stripHintKey(null))).not.toBeNull();
     first.unmount();
 
     forgetLocalHistory();
     expect(localStorage.getItem(stripHintKey(null))).toBeNull();
     seed();
-    strip();
+    await strip();
     expect(screen.getByText(HINT)).toBeTruthy();
   });
 });

@@ -34,8 +34,5 @@ export const forgetSidebarCollapsed = (): void => forgetKeysUnder(SIDEBAR_COLLAP
  */
 export const STRIP_HINT_KEY = 'chemclaw.strip.hint';
 
-export const stripHintKey = (account: string | null | undefined): string =>
-  `${STRIP_HINT_KEY}.${account || 'anon'}`;
-
 /** Remove every account's strip-hint flag. */
 export const forgetStripHint = (): void => forgetKeysUnder(STRIP_HINT_KEY);

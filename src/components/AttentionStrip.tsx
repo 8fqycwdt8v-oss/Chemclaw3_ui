@@ -10,10 +10,9 @@
 
 import { TriangleAlert } from 'lucide-react';
 import { focusComposerAfterChoice } from '../state/menuFocus.ts';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
 import { laneCountsKey, type Lane } from '../state/conversationStatus.ts';
-import { stripHintKey } from '../state/storageKeys.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { altName, modKey } from '../hooks/useShortcuts.ts';
@@ -26,9 +25,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 
 /** What the strip says while the service does not answer: the counts are this browser's last knowledge. */
-const STALE = 'Can’t reach the service — counts may be out of date.';
+export const STALE = 'Can’t reach the service — counts may be out of date.';
 
 const AttentionList = lazy(() => import('./AttentionList.tsx'));
+/** Loaded only where it can show: a touch screen with something in the strip. */
+const TouchHint = lazy(() => import('./StripHint.tsx'));
 
 /** `one` / `many` name the count for assistive tech; `short` is what the capsule shows from `sm` up. */
 const WORDS: Record<Lane, { one: string; many: string; short: string; hint: string }> = {
@@ -78,20 +79,6 @@ function Glyph({ lane, live }: { lane: Lane; live: boolean }): React.JSX.Element
     );
   }
   return <span data-dot="" className="size-2 rounded-full bg-brand" />;
-}
-
-/**
- * The mark on counts that may be out of date: a glyph and words, so it is not carried by colour.
- * `words` shows the text at every width; the strip, short of room, shows it from `sm`.
- */
-export function StaleMark({ words = false }: { words?: boolean }): React.JSX.Element {
-  return (
-    <span className="inline-flex items-center gap-1 pr-1 text-xs text-warn-ink">
-      <TriangleAlert aria-hidden className="size-3.5" />
-      <span className={words ? undefined : 'hidden sm:inline'}>last known</span>
-      <span className="sr-only-live">{STALE}</span>
-    </span>
-  );
 }
 
 function Capsule({
@@ -173,47 +160,13 @@ function Capsule({
   );
 }
 
-/** How long the touch hint stays up. */
-export const STRIP_HINT_MS = 8_000;
-
-/**
- * Whether to show the touch hint now: once per account, on a coarse pointer, when a count is there
- * to tap. A hover tooltip says what a count opens, and a finger cannot hover, so this says it
- * once. The flag is written when the hint is shown, so a reload does not repeat it.
- */
-function useTouchHint(anything: boolean): boolean {
-  const [shown, setShown] = useState(false);
-  const account = useChatStore((s) => s.viewer);
-  useEffect(() => {
-    if (!anything || !window.matchMedia?.('(pointer: coarse)').matches) return;
-    const key = stripHintKey(account);
-    // Decided after the commit, not in the effect body, so showing it is not a cascading render.
-    const timer = setTimeout(() => {
-      try {
-        if (localStorage.getItem(key)) return;
-        localStorage.setItem(key, '1');
-      } catch {
-        // Storage blocked: the hint is shown, and may be shown again.
-      }
-      setShown(true);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [anything, account]);
-  useEffect(() => {
-    if (!shown) return;
-    const timer = setTimeout(() => setShown(false), STRIP_HINT_MS);
-    return () => clearTimeout(timer);
-  }, [shown]);
-  return shown;
-}
-
 export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JSX.Element {
   const visible = useDocumentVisible();
   // The counts include runs the activity snapshot reports, which the chat store cannot signal.
   useKnownJobsRevision();
   const key = useChatStore((s) => laneCountsKey(s, visible));
   const [needs = 0, running = 0, fresh = 0] = key.split('.').map(Number);
-  const hint = useTouchHint(needs + running + fresh > 0);
+  const touch = needs + running + fresh > 0 && !!window.matchMedia?.('(pointer: coarse)').matches;
   return (
     <div
       role="group"
@@ -223,17 +176,20 @@ export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JS
       className="relative flex items-center gap-0.5"
     >
       {/* Staleness is a mark and words, not a fade: faded text fails contrast. */}
-      {stale && <StaleMark />}
+      {stale && (
+        <span className="inline-flex items-center gap-1 pr-1 text-xs text-warn-ink">
+          <TriangleAlert aria-hidden className="size-3.5" />
+          <span className="hidden sm:inline">last known</span>
+          <span className="sr-only-live">{STALE}</span>
+        </span>
+      )}
       <Capsule lane="needs" count={needs} revision={key} stale={stale} />
       <Capsule lane="running" count={running} revision={key} stale={stale} />
       <Capsule lane="new" count={fresh} revision={key} stale={stale} />
-      {hint && (
-        <span
-          data-strip-hint=""
-          className="absolute top-full left-0 z-30 mt-1 rounded-md border border-border-subtle bg-surface-overlay px-2.5 py-1.5 text-xs whitespace-nowrap text-ink shadow-md"
-        >
-          Tap a count to see what needs you
-        </span>
+      {touch && (
+        <Suspense fallback={null}>
+          <TouchHint />
+        </Suspense>
       )}
     </div>
   );

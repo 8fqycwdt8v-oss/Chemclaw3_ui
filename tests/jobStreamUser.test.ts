@@ -178,6 +178,61 @@ describe('a service with the user stream', () => {
     unmount();
   });
 
+  it('asks the registry about a run an earlier snapshot dropped, when the next one says it ended', async () => {
+    // The poll's snapshot stopped listing the run as open and no ending frame came; the snapshot a
+    // question's frame then triggers lists it as ended. The run is no longer in the known set, so
+    // only its grace entry tells the takeover reconcile to ask.
+    const open = (running: boolean) => ({
+      jobId: 'dropped',
+      sessionId: B,
+      kind: 'calc',
+      planStep: null,
+      startedAt: 5,
+      endedAt: running ? null : 10,
+      running,
+    });
+    useKnownJobs.getState().ingestActivity({ sessions: [], generatedAt: null, jobs: [open(true)] });
+    useKnownJobs.getState().ingestActivity({ sessions: [], generatedAt: null, jobs: [] });
+    expect(useKnownJobs.getState().jobs).toEqual({});
+
+    let push: (text: string) => void = () => undefined;
+    serve(
+      (init) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              const enc = new TextEncoder();
+              controller.enqueue(
+                enc.encode(
+                  'id: 5-0\nevent: stream_ready\ndata: {"type":"stream_ready","cursor":"5-0"}\n\n',
+                ),
+              );
+              push = (text) => controller.enqueue(enc.encode(text));
+              init?.signal?.addEventListener('abort', () =>
+                controller.error(new DOMException('x', 'AbortError')),
+              );
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        ),
+    );
+    ownClock();
+    const { unmount } = renderHook(() => useJobStreams());
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(1_200);
+    refresh.mockResolvedValue({
+      state: 'ok',
+      activity: { sessions: [], generatedAt: null, jobs: [open(false)] },
+    } as never);
+    push(
+      `id: 7-0\nevent: awaiting_answer\ndata: ${JSON.stringify({ type: 'awaiting_answer', request_id: 'await-9', state: 'waiting', session_id: C })}\n\n`,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(requested.some((r) => r.startsWith('/jobs/dropped'))).toBe(true);
+    unmount();
+    refresh.mockResolvedValue({ state: 'absent' as const } as never);
+  });
+
   it('reads the snapshot when the stream opens', async () => {
     serve((init) =>
       sse(

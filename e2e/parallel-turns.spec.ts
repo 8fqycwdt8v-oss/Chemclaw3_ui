@@ -53,7 +53,7 @@ test('two conversations answer at once, and stopping one leaves the other runnin
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   await ask(page, 'Beta question');
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
-  await expect(page.getByText('2 of 4 answers running')).toBeVisible();
+  await expect(page.getByText('2 of 4 answers')).toBeVisible();
 
   // Stop Beta: Alpha is untouched and finishes.
   await page.getByRole('button', { name: 'Stop' }).click();
@@ -102,16 +102,20 @@ test('a message the user cap turns away waits for a free slot and then goes out 
 
   await openConversation(page, isMobile, 'Beta');
   await ask(page, 'Beta question');
-  await expect(page.getByText(/Waiting for a free slot/)).toBeVisible();
-  // Held, not failed: no alert, and the question is not in the transcript yet.
+  await expect(page.getByText(/Waiting for a free slot/).first()).toBeVisible();
+  // Held, not failed: no alert. The question is on screen as a pending bubble, not as a sent one.
   await expect(page.getByRole('alert')).toHaveCount(0);
+  const pending = page.getByRole('group', { name: 'Message waiting to be sent' });
+  await expect(pending).toContainText('Beta question');
+  await expect(page.getByRole('button', { name: /^\d of \d+ answers running/ })).toBeVisible();
 
   // Alpha ends; Beta's message is sent without another press and answered.
   await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toContainText(
     'Beta second',
     { timeout: 20_000 },
   );
-  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
+  await expect(pending).toHaveCount(0);
 });
 
 test('a held message can be cancelled back into the box', async ({ page, request, isMobile }) => {
@@ -129,17 +133,48 @@ test('a held message can be cancelled back into the box', async ({ page, request
 
   await openConversation(page, isMobile, 'Beta');
   await ask(page, 'Words I changed my mind about');
-  await expect(page.getByText(/Waiting for a free slot/)).toBeVisible();
+  await expect(page.getByText(/Waiting for a free slot/).first()).toBeVisible();
+  const pending = page.getByRole('group', { name: 'Message waiting to be sent' });
+  await expect(pending).toContainText('Words I changed my mind about');
 
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   // The live region still holds the sentence it announced; the composer's note and button are gone.
-  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
+  await expect(pending).toHaveCount(0);
   await expect(page.getByPlaceholder(/Ask about a reaction/)).toHaveValue(
     'Words I changed my mind about',
   );
   // Leave Alpha's long turn stopped so it does not outlive the test.
   await openConversation(page, isMobile, 'Alpha');
   await page.getByRole('button', { name: 'Stop' }).click();
+});
+
+test('a held message that a reload finds is back in the box, not lost and not sent', async ({
+  page,
+  request,
+  isMobile,
+}) => {
+  const group = `cap-${newSessionId()}`;
+  const sa = newSessionId();
+  const sb = newSessionId();
+  await script(request, { sessionId: sa, group, limit: 1, turns: [{ durationMs: 20_000 }] });
+  await script(request, { sessionId: sb, group, limit: 1, turns: [{ durationMs: 500 }] });
+  const a = alpha(sa);
+  const b = beta(sb);
+  await seedConversations(page, [a, b]);
+  await page.goto(`/c/${a.id}`);
+  await ask(page, 'Alpha question');
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+
+  await openConversation(page, isMobile, 'Beta');
+  await ask(page, 'Held across a reload');
+  await expect(page.getByRole('group', { name: 'Message waiting to be sent' })).toBeVisible();
+
+  await page.reload();
+  // The words are in the box to send again; nothing waits and nothing was sent in their name.
+  await expect(page.getByPlaceholder(/Ask about a reaction/)).toHaveValue('Held across a reload');
+  await expect(page.getByRole('group', { name: 'Message waiting to be sent' })).toHaveCount(0);
+  await expect(page.locator('#transcript').getByText('Held across a reload')).toHaveCount(0);
 });
 
 test('reloading with two answers running recovers both', async ({ page, request, isMobile }) => {
@@ -162,7 +197,7 @@ test('reloading with two answers running recovers both', async ({ page, request,
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
   await openConversation(page, isMobile, 'Beta');
   await ask(page, 'Beta question');
-  await expect(page.getByText('2 of 4 answers running')).toBeVisible();
+  await expect(page.getByText('2 of 4 answers')).toBeVisible();
   // Both turns have started streaming, so each page knows its turn's id: a reload before the
   // response headers arrive has nothing to reattach to, which is a different case.
   await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toContainText(

@@ -31,6 +31,7 @@ import { profilesQuery } from '../api/queries.ts';
 import { useChatStore } from '../state/chatStore.ts';
 import { sendMessage, stopTurn, warmSession } from '../state/sendMessage.ts';
 import { cancelHeldSend } from '../state/heldSends.ts';
+import { openPath } from '../lib/navigateRef.ts';
 import { MAX_PARALLEL_TURNS, composerLockFor, runningTurnCount } from '../state/turns.ts';
 import {
   INSERT_STRUCTURE_EVENT,
@@ -626,8 +627,8 @@ export function Composer({ conversationId }: { conversationId: string }): React.
       )}
       <div className="mx-auto w-full max-w-prose">
         {held && (
-          <div role="status" className="mb-2 flex items-center gap-2 text-xs text-warn-ink">
-            <span className="min-w-0 truncate">
+          <div role="status" className="mb-2 flex items-start gap-2 text-xs text-warn-ink">
+            <span className="min-w-0 flex-1">
               Waiting for a free slot — {runningTurns} of {MAX_PARALLEL_TURNS} answers are running.
               Your message goes out when one finishes.
             </span>
@@ -822,12 +823,22 @@ export function Composer({ conversationId }: { conversationId: string }): React.
 
           {isStreaming ? (
             waitingInLine ? (
-              <Button variant="outline" size="sm" onClick={() => stopTurn(conversationId)}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="tap-target"
+                onClick={() => stopTurn(conversationId)}
+              >
                 <Undo2 className="size-3.5" />
                 Withdraw
               </Button>
             ) : (
-              <Button variant="destructive" size="sm" onClick={() => stopTurn(conversationId)}>
+              <Button
+                variant="destructive"
+                size="sm"
+                className="tap-target"
+                onClick={() => stopTurn(conversationId)}
+              >
                 <Square className="size-3.5 fill-current" />
                 Stop
               </Button>
@@ -835,7 +846,13 @@ export function Composer({ conversationId }: { conversationId: string }): React.
           ) : (
             // The label is visually replaced by an icon on narrow screens, so the name has to be
             // carried explicitly — otherwise the primary control of the app is unnamed on a phone.
-            <Button size="sm" onClick={submit} disabled={!canSend} aria-label="Send">
+            <Button
+              size="sm"
+              className="tap-target"
+              onClick={submit}
+              disabled={!canSend}
+              aria-label="Send"
+            >
               <Send className="sm:hidden" />
               <span className="hidden sm:inline">Send</span>
             </Button>
@@ -881,11 +898,20 @@ export function Composer({ conversationId }: { conversationId: string }): React.
             </span>
           </div>
 
-          {runningTurns >= 2 && (
-            // Not a live region: the end of each answer is announced on its own.
-            <span className="text-2xs tabular-nums" aria-live="off">
-              {runningTurns} of {MAX_PARALLEL_TURNS} answers running
-            </span>
+          {(runningTurns >= 2 || held) && (
+            // The capacity, and the way to the board that says which answers hold it. Not a live
+            // region: the end of each answer is announced on its own.
+            <button
+              type="button"
+              className={cn(
+                'focus-ring tap-target rounded-sm text-2xs tabular-nums underline-offset-2 hover:underline',
+                held && 'text-warn-ink',
+              )}
+              aria-label={`${runningTurns} of ${MAX_PARALLEL_TURNS} answers running. Open the activity board`}
+              onClick={() => openPath('/activity')}
+            >
+              {runningTurns} of {MAX_PARALLEL_TURNS} answers
+            </button>
           )}
 
           <span id={hintId} className="text-2xs">

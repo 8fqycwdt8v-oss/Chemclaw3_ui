@@ -211,11 +211,11 @@ describe('parallel turns', () => {
   it('says how many answers are running once there are two', () => {
     useChatStore.setState({ turns: { [A]: turn(A) } });
     const { rerender } = render(<Composer conversationId={B} />);
-    expect(screen.queryByText(/answers running/)).toBeNull();
+    expect(screen.queryByText(/of 4 answers/)).toBeNull();
 
     useChatStore.setState({ turns: { [A]: turn(A), [B]: turn(B) } });
     rerender(<Composer conversationId={B} />);
-    expect(screen.getByText('2 of 4 answers running')).toBeTruthy();
+    expect(screen.getByText('2 of 4 answers')).toBeTruthy();
   });
 
   it('shows a held message and lets it be cancelled back into the box', () => {
@@ -227,7 +227,7 @@ describe('parallel turns', () => {
     expect(screen.getByText(/Waiting for a free slot/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Send' })?.hasAttribute('disabled')).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/ }));
 
     expect(useChatStore.getState().heldSends).toEqual({});
     expect(useChatStore.getState().drafts[A]).toBe('the held words');

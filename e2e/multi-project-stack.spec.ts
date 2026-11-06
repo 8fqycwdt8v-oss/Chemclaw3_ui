@@ -231,6 +231,105 @@ test('a run that ends in a conversation nobody is looking at arrives on the user
   await expect(rowOf(page, `has a run ${stamp}`)).not.toContainText(/1 calculation/);
 });
 
+/**
+ * A conversation with one finished answer that the person has then left, so a run recorded in it
+ * can only reach the browser by the user stream. Returns its session id.
+ */
+async function leftBehind(page: Page, request: APIRequestContext, label: string): Promise<string> {
+  await page.goto('/');
+  await ask(page, `[[a-cheap]] ${label}`);
+  await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toBeVisible({
+    timeout: 60_000,
+  });
+  await newConversation(page);
+  await ask(page, `[[a-cheap]] somewhere else ${Date.now().toString(36)}`);
+  await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toBeVisible({
+    timeout: 60_000,
+  });
+  const target = (await sessions(request)).find((r) => r.title?.includes(label));
+  expect(target, 'the first conversation is listed by the service').toBeDefined();
+  return target?.session_id as string;
+}
+
+const launch = (job: string, sid: string): string =>
+  sql(
+    `INSERT INTO job_launches (job_id, session_id, actor, kind, plan_step) ` +
+      `SELECT '${job}', session_id, owner, 'xtb optimisation', 'Optimise geometry' ` +
+      `FROM session_owners WHERE session_id = '${sid}'`,
+  );
+
+/** The service's own close of a launch (`launch_close`): the state, its end and a new position. */
+const close = (job: string, state: 'completed' | 'failed' | 'cancelled' | 'unknown'): string =>
+  sql(
+    `UPDATE job_launches SET state = '${state}', ended_at = now(), seq = nextval('job_launches_seq') ` +
+      `WHERE job_id = '${job}'`,
+  );
+
+/** The same launch started again under the same id, as `register_launch` reopens its row. */
+const relaunch = (job: string): string =>
+  sql(
+    `UPDATE job_launches SET state = 'running', ended_at = NULL, started_at = now(), ` +
+      `seq = nextval('job_launches_seq') WHERE job_id = '${job}'`,
+  );
+
+test('a run the person cancelled arrives as a neutral card and raises no failure', async ({
+  page,
+  request,
+}) => {
+  test.skip(!PSQL, 'needs CHEMCLAW_STACK_PSQL to write the launch registry');
+  test.setTimeout(120_000);
+  const stamp = Date.now().toString(36);
+  const label = `cancelled run ${stamp}`;
+  const sid = await leftBehind(page, request, label);
+  const job = `stop-${stamp}`;
+
+  launch(job, sid);
+  await expect(rowOf(page, label)).toContainText(/1 calculation/, { timeout: 30_000 });
+  close(job, 'cancelled');
+
+  // The ending: the person's own stop, said neutrally. Nothing reads it as a failure: no card, no
+  // toast and no row status of that name.
+  await expect(page.getByText('Calculation cancelled')).toBeVisible({ timeout: 30_000 });
+  await expect(rowOf(page, label)).not.toContainText(/1 calculation/);
+  await expect(page.getByText('Calculation failed')).toHaveCount(0);
+  await expect(rowOf(page, label)).not.toContainText(/fail/i);
+});
+
+test('a run launched again under the same id shows its second ending', async ({
+  page,
+  request,
+}) => {
+  test.skip(!PSQL, 'needs CHEMCLAW_STACK_PSQL to write the launch registry');
+  test.setTimeout(120_000);
+  const stamp = Date.now().toString(36);
+  const label = `relaunched run ${stamp}`;
+  const sid = await leftBehind(page, request, label);
+  const job = `again-${stamp}`;
+
+  launch(job, sid);
+  await expect(rowOf(page, label)).toContainText(/1 calculation/, { timeout: 30_000 });
+  close(job, 'failed');
+  await expect(page.getByText('Calculation failed').first()).toBeVisible({ timeout: 30_000 });
+  await expect(rowOf(page, label)).not.toContainText(/1 calculation/);
+
+  // The same job id starts again (a retry), and is seen running...
+  relaunch(job);
+  await expect(rowOf(page, label)).toContainText(/1 calculation/, { timeout: 30_000 });
+  // ...and its second ending replaces the first card instead of being taken for a repeat of it.
+  close(job, 'cancelled');
+  await expect(page.getByText('Calculation cancelled')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(job)).toHaveCount(1);
+  await expect(rowOf(page, label)).not.toContainText(/1 calculation/);
+});
+
+test('a snapshot from the Postgres store says it is a record', async ({ request }) => {
+  const body = (await (await request.get('/api/activity', { headers: CSRF })).json()) as {
+    durable?: boolean;
+    sessions: unknown[];
+  };
+  expect(body.durable).toBe(true);
+});
+
 test('the BFF refuses what the service has and the whitelist does not name', async ({
   request,
 }) => {

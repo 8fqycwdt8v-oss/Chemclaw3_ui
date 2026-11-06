@@ -9,7 +9,7 @@
 
 import { turnActivity } from './turnActivity.ts';
 import { planDecisionLock } from './planDecision.ts';
-import { RECONCILE_WINDOW_MS } from './jobReconcile.ts';
+import { RECONCILE_WINDOW_MS } from './jobRules.ts';
 import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
 import { knownJobsOf, remoteStateOf, useKnownJobs } from './knownJobs.ts';
 import type { ChatState, JobFeedItem } from './chatStore.ts';

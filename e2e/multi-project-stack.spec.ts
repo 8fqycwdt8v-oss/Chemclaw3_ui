@@ -271,10 +271,12 @@ async function leftBehind(page: Page, request: APIRequestContext, label: string)
 }
 
 /**
- * The band of finished runs, opened. A person's own stop is seen on arrival, so the band stays
- * folded behind "N finished · Show"; this waits for it to be folded, then opens it.
+ * The band of finished runs for a conversation, opened. The band belongs to the conversation on
+ * screen, so this opens the left-behind one first; its runs are seen on arrival there, so the band
+ * stays folded behind "N finished · Show". This waits for it to be folded, then opens it.
  */
-async function openFinishedBand(page: Page): Promise<void> {
+async function openFinishedBand(page: Page, label: string): Promise<void> {
+  await rowOf(page, label).click();
   const toggle = page.getByRole('button', { name: /^\d+ finished · (Show|Hide)$/ });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 });
   await toggle.click();
@@ -316,13 +318,15 @@ test('a run the person cancelled arrives as a neutral card in the finished band 
   await expect(rowOf(page, label)).toContainText(/1 calculation/, { timeout: 30_000 });
   close(job, 'cancelled');
 
-  // The ending: the person's own stop, said neutrally. It is seen on arrival, so it raises no
-  // toast and leaves the band folded; opened, the band lists it as cancelled, not as a failure.
-  await expect(rowOf(page, label)).not.toContainText(/1 calculation/, { timeout: 30_000 });
+  // The ending: the person's own stop, said neutrally as its own quiet state on the row, not in the
+  // unread lane. It raises no toast and no band in the conversation on screen; in its own
+  // conversation the band lists it as cancelled by kind, never by job id, and not as a failure.
+  await expect(rowOf(page, label)).toContainText(/Calculation stopped/, { timeout: 30_000 });
+  await expect(rowOf(page, label)).not.toContainText(/1 calculation/);
   await expect(page.getByText('Calculation cancelled')).toHaveCount(0);
-  await openFinishedBand(page);
+  await openFinishedBand(page, label);
   await expect(page.getByText('Calculation cancelled')).toBeVisible();
-  await expect(page.getByText(job)).toHaveCount(1);
+  await expect(page.getByText(job)).toHaveCount(0);
   await expect(page.getByText('Calculation failed')).toHaveCount(0);
   await expect(rowOf(page, label)).not.toContainText(/fail/i);
 });
@@ -349,11 +353,11 @@ test('a run launched again under the same id shows its second ending', async ({
   await expect(rowOf(page, label)).toContainText(/1 calculation/, { timeout: 30_000 });
   // ...and its second ending replaces the first card instead of being taken for a repeat of it.
   close(job, 'cancelled');
-  await expect(rowOf(page, label)).not.toContainText(/1 calculation/, { timeout: 30_000 });
-  await openFinishedBand(page);
+  await expect(rowOf(page, label)).toContainText(/Calculation stopped/, { timeout: 30_000 });
+  await openFinishedBand(page, label);
   await expect(page.getByText('Calculation cancelled')).toBeVisible();
   await expect(page.getByText('Calculation failed')).toHaveCount(0);
-  await expect(page.getByText(job)).toHaveCount(1);
+  await expect(page.getByText(job)).toHaveCount(0);
 });
 
 test('a snapshot from the Postgres store says it is a record', async ({ request }) => {

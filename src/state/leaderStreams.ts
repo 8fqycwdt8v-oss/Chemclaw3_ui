@@ -15,7 +15,7 @@ import { MAX_BACKOFF_MS, backoff, sleep } from '../lib/backoff.ts';
 import type { StreamLeader } from './jobStreamLeader.ts';
 import { awaitedJobs, checkJob, reconcileAfterTakeover } from './jobReconcile.ts';
 import { createJobTracker } from './jobTracker.ts';
-import { useKnownJobs } from './knownJobs.ts';
+import { recentlyGoneJobs, useKnownJobs } from './knownJobs.ts';
 import {
   USER_STREAM_KEY,
   newUserStreamMemory,
@@ -89,7 +89,10 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
     reconcileTimer = setTimeout(() => {
       reconcileTimer = undefined;
       void (async () => {
-        const before = new Set(Object.keys(useKnownJobs.getState().jobs));
+        const before = new Set([
+          ...Object.keys(useKnownJobs.getState().jobs),
+          ...recentlyGoneJobs().map((j) => runKey(j.jobId, j.sessionId)),
+        ]);
         const result = await refreshActivity(auth, { force: true });
         if (result.state !== 'ok' || !joined.isLeader()) return;
         const keyOf = (j: { jobId: string; sessionId: string }): string =>

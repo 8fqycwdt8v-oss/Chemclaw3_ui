@@ -9,7 +9,7 @@
  * service without the route leaves everything as the local view built it.
  */
 
-import { fetchActivity, resetActivityProbe, type ActivityResult } from '../api/activity.ts';
+import { fetchActivity, resetActivityProbe, type Activity, type ActivityResult } from '../api/activity.ts';
 import type { TokenGetter } from '../api/client.ts';
 import { sleep } from '../lib/backoff.ts';
 import { resetWithHistory } from './chatStore.ts';
@@ -37,6 +37,9 @@ export const ACTIVITY_MAX_BACKOFF_MS = 5 * 60_000;
 let lastGeneratedAt: string | null = null;
 
 let inFlight: Promise<ActivityResult> | null = null;
+/** When the newest snapshot this tab holds came back, whoever read it. */
+let appliedAt = 0;
+let shareSink: ((activity: Activity, readAt: number, at: number) => void) | null = null;
 let fastUntil = 0;
 /** When the last read started, and how many in a row did not give a snapshot. */
 let lastStartedAt = 0;
@@ -48,10 +51,35 @@ export function resetActivitySync(): void {
   inFlight = null;
   fastUntil = 0;
   lastStartedAt = 0;
+  appliedAt = 0;
   failuresInARow = 0;
   resetActivityProbe();
 }
 resetWithHistory(resetActivitySync);
+
+/**
+ * Where a snapshot this tab read goes next, so the account's other tabs take it instead of reading
+ * their own (`null` to stop). Set by the tab's election membership.
+ */
+export function setActivityShare(
+  sink: ((activity: Activity, readAt: number, at: number) => void) | null,
+): void {
+  shareSink = sink;
+}
+
+/**
+ * Take a snapshot another tab read. Ignored unless it is newer than the one held, which also makes
+ * the tab's own broadcast, delivered back to it, a no-op. It counts as a read here: the next
+ * unforced read within `ACTIVITY_MIN_GAP_MS` of it is answered from it.
+ */
+export function adoptSharedActivity(activity: Activity, readAt: number, at: number): void {
+  if (at <= appliedAt) return;
+  appliedAt = at;
+  lastStartedAt = Math.max(lastStartedAt, at);
+  if (activity.generatedAt) lastGeneratedAt = activity.generatedAt;
+  useKnownJobs.getState().ingestActivity(activity, Date.now(), readAt);
+  useActivitySnapshot.setState({ result: { state: 'ok', activity }, at });
+}
 
 /**
  * Ask once, and apply it only if the service gave a snapshot: an absence must not wipe known runs.
@@ -83,6 +111,8 @@ export function refreshActivity(
       // Only a read that is further on moves the mark, so a late answer cannot rewind it.
       if (result.activity.generatedAt) lastGeneratedAt = result.activity.generatedAt;
       useKnownJobs.getState().ingestActivity(result.activity, Date.now(), readAt);
+      appliedAt = Date.now();
+      shareSink?.(result.activity, readAt, appliedAt);
     }
     failuresInARow = result.state === 'failed' ? failuresInARow + 1 : 0;
     if (result.state === 'absent' && result.nonDurable) markProjectsUnavailable();

@@ -6,10 +6,12 @@
  * other devices); it says which of the two it is showing. Every item is a link to its conversation.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Activity, CircleCheck, CircleHelp, Loader, Plus } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.tsx';
+import { keys, queryClient } from '../api/queryClient.ts';
+import { StaleMark } from './AttentionStrip.tsx';
 import { useChatStore } from '../state/chatStore.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { projectsEnabled, useProjects } from '../state/projects.ts';
@@ -333,6 +335,13 @@ export function ActivityBoard(): React.JSX.Element {
   const projects = useProjects((s) => s.projects);
   const snapshot = useActivitySnapshot((s) => s.result);
   const activity = snapshot?.state === 'ok' ? snapshot.activity : null;
+  // The top bar's probe, read and never started from here. With the service unreachable, or its
+  // snapshot not answering, the counts are what this browser last knew.
+  const reachable = useSyncExternalStore(
+    (notify) => queryClient.getQueryCache().subscribe(notify),
+    () => queryClient.getQueryData<boolean>(keys.health),
+  );
+  const stale = reachable === false || snapshot?.state === 'failed';
   // The cards as one string, so a token flush that changes nothing here renders nothing.
   // The runs the snapshot reports are counted by the status model, which the chat store cannot signal.
   useKnownJobsRevision();
@@ -371,6 +380,11 @@ export function ActivityBoard(): React.JSX.Element {
         <h2 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
           <Activity aria-hidden className="size-6" /> Activity
         </h2>
+        {stale && (
+          <p className="mb-1">
+            <StaleMark words />
+          </p>
+        )}
         {!empty && (
           <p className="mb-1 text-sm text-ink-muted" aria-live="off">
             {[

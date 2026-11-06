@@ -25,6 +25,7 @@ import type { Conversation } from '../state/types.ts';
 import type { ChatState } from '../state/chatStore.ts';
 import { sessionIdOf } from '../../shared/events.ts';
 import { createStreamLeader, type Note, type StreamLeader } from '../state/jobStreamLeader.ts';
+import { adoptSharedActivity, setActivityShare } from '../state/activitySync.ts';
 import { useKnownJobs } from '../state/knownJobs.ts';
 import { setLeaderCheck } from '../state/notifyEvents.ts';
 
@@ -160,6 +161,9 @@ function applyNote(note: Note): void {
       // reader asked, so it must not take a column of their screen. See `exhibitPushed`.
       exhibitPushed(note.sessionId);
       return;
+    case 'activity':
+      adoptSharedActivity(note.activity, note.readAt, note.at);
+      return;
     case 'health': {
       // A follower holds no streams; relay the leader's failure state so the warning still shows.
       // Applied as a diff.
@@ -208,6 +212,14 @@ export function useJobStreams(): void {
     },
     [],
   );
+  // Whatever this tab reads of the account's activity, the others take.
+  useEffect(() => {
+    if (!ready) return;
+    setActivityShare((activity, readAt, at) =>
+      tab().publish({ kind: 'activity', activity, readAt, at }),
+    );
+    return () => setActivityShare(null);
+  }, [ready]);
 
   // Asking is not opening: every tab declares its interest; only the leader opens streams.
   useEffect(() => {

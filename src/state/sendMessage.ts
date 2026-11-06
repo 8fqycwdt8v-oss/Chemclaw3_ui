@@ -921,7 +921,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
       const ended = useChatStore.getState().conversations[conversationId]?.sessionId;
       if (ended) {
         useKnownJobs.getState().endTurn(ended);
-        setTimeout(() => void refreshActivity(auth), 1_500);
+        setTimeout(() => void refreshActivity(auth, { force: true }), 1_500);
       }
     }
     // However the turn ended — answered, stopped, failed, recovered — a draft whose `exhibit` frame

@@ -432,7 +432,7 @@ describe('reading the snapshot', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),
     );
-    expect((await refreshActivity(() => Promise.resolve(null))).state).toBe('ok');
+    expect((await refreshActivity(() => Promise.resolve(null), { force: true })).state).toBe('ok');
     expect(Object.values(useKnownJobs.getState().jobs).map((j) => [j.jobId, j.sessionId])).toEqual([
       ['j1', 's'],
     ]);

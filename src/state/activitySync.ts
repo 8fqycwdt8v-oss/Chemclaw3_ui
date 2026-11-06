@@ -27,17 +27,28 @@ export const ACTIVITY_POLL_FAST_MS = 6_000;
 /** How long after a send the quick gap lasts. */
 export const ACTIVITY_FAST_WINDOW_MS = 45_000;
 
+/** No two unforced reads start closer than this: a poll, a board mount and a tab switch share one. */
+export const ACTIVITY_MIN_GAP_MS = 5_000;
+
+/** The longest a run of failed reads stretches the gap to. */
+export const ACTIVITY_MAX_BACKOFF_MS = 5 * 60_000;
+
 /** The server clock of the last read, passed back as `since` so no finished run falls between two. */
 let lastGeneratedAt: string | null = null;
 
 let inFlight: Promise<ActivityResult> | null = null;
 let fastUntil = 0;
+/** When the last read started, and how many in a row did not give a snapshot. */
+let lastStartedAt = 0;
+let failuresInARow = 0;
 
 /** Forget the cursor and any read in flight (a sign-out, a test). */
 export function resetActivitySync(): void {
   lastGeneratedAt = null;
   inFlight = null;
   fastUntil = 0;
+  lastStartedAt = 0;
+  failuresInARow = 0;
   resetActivityProbe();
 }
 resetWithHistory(resetActivitySync);
@@ -47,8 +58,23 @@ resetWithHistory(resetActivitySync);
  * Callers arriving while a read is in flight share it (a takeover and a `stream_ready` ask within
  * the same moment).
  */
-export function refreshActivity(auth: TokenGetter): Promise<ActivityResult> {
+export function refreshActivity(
+  auth: TokenGetter,
+  options: { force?: boolean } = {},
+): Promise<ActivityResult> {
+  // A caller that does not need a fresher answer than the last one gets that one. The reasons to
+  // force are events (a takeover, a frame that names a change, a message just sent).
+  const last = useActivitySnapshot.getState();
+  if (
+    !inFlight &&
+    !options.force &&
+    last.result &&
+    Date.now() - lastStartedAt < ACTIVITY_MIN_GAP_MS
+  ) {
+    return Promise.resolve(last.result);
+  }
   inFlight ??= (async () => {
+    lastStartedAt = Date.now();
     // Before the request goes out: a question a frame named after this moment may be newer than
     // the answer, and is not the snapshot's to drop.
     const readAt = Date.now();
@@ -58,6 +84,7 @@ export function refreshActivity(auth: TokenGetter): Promise<ActivityResult> {
       if (result.activity.generatedAt) lastGeneratedAt = result.activity.generatedAt;
       useKnownJobs.getState().ingestActivity(result.activity, Date.now(), readAt);
     }
+    failuresInARow = result.state === 'failed' ? failuresInARow + 1 : 0;
     if (result.state === 'absent' && result.nonDurable) markProjectsUnavailable();
     useActivitySnapshot.setState({ result, at: Date.now() });
     return result;
@@ -74,7 +101,9 @@ export function nudgeActivity(now = Date.now()): void {
 
 /** The gap before the next read. */
 export function activityGap(now = Date.now()): number {
-  return now < fastUntil ? ACTIVITY_POLL_FAST_MS : ACTIVITY_POLL_MS;
+  const base = now < fastUntil ? ACTIVITY_POLL_FAST_MS : ACTIVITY_POLL_MS;
+  // A service that errors or limits is asked less often, not more.
+  return Math.min(base * 2 ** Math.min(failuresInARow, 8), Math.max(base, ACTIVITY_MAX_BACKOFF_MS));
 }
 
 /**

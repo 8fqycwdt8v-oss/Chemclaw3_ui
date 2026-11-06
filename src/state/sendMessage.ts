@@ -1311,7 +1311,7 @@ async function followReloadedTurn(
  * stream (a disconnect alone only detaches). Nothing to do when it has none.
  */
 export function stopTurn(conversationId: string): void {
-  useChatStore.getState().turns[conversationId]?.stop();
+  void useChatStore.getState().turns[conversationId]?.stop();
 }
 
 /**

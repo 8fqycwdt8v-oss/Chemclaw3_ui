@@ -51,15 +51,20 @@ test('the board shows what runs, what needs you and what finished, and each item
 
   await expect(page).toHaveURL(/\/activity$/);
   await expect(page.getByRole('heading', { name: 'Activity', level: 2 })).toBeVisible();
+  // Triage: what needs you is one list across the page, then what finished unseen, then the card.
+  const needs = page.getByRole('region', { name: 'Needs you' });
+  const away = page.getByRole('region', { name: 'Finished while you were away' });
   const board = page.getByRole('region', { name: 'All conversations' });
-  await expect(board.getByRole('heading', { name: /Needs you/ })).toBeVisible();
+  await expect(needs.getByRole('link', { name: /^Solvent question/ })).toBeVisible();
+  await expect(away.getByRole('link', { name: /^Base screen/ })).toBeVisible();
   await expect(board.getByRole('heading', { name: /Running/ })).toBeVisible();
-  await expect(board.getByRole('heading', { name: /Finished today/ })).toBeVisible();
   await expect(board.getByRole('link', { name: /^Run the screen/ })).toContainText('Answering');
+  // One event, one place: the card does not list what the sections above already do.
+  await expect(board.getByRole('link', { name: /^Solvent question/ })).toHaveCount(0);
   await expect(page.getByText(/This browser only/)).toBeVisible();
 
   // The answer is still running (no reload): open it from the board.
-  await board.getByRole('link', { name: /^Solvent question/ }).click();
+  await needs.getByRole('link', { name: /^Solvent question/ }).click();
   await expect(page).toHaveURL(/\/c\/c-asks$/);
   await expect(
     page.getByRole('heading', { name: /Which solvent|Conversation/ }).first(),
@@ -68,8 +73,11 @@ test('the board shows what runs, what needs you and what finished, and each item
 
 test('with nothing going on the board is calm', async ({ page }) => {
   await page.goto('/activity');
-  await expect(page.getByText('Nothing running.')).toBeVisible();
-  await expect(page.getByText('Start something and it shows up here.')).toBeVisible();
+  await expect(page.getByText(/All quiet/)).toBeVisible();
+  // A way forward, not a second way of saying nothing.
+  await expect(
+    page.getByRole('main').getByRole('button', { name: 'New conversation' }),
+  ).toBeVisible();
 });
 
 test('cards sit side by side on a desktop and stack on a phone', async ({
@@ -93,14 +101,14 @@ test('cards sit side by side on a desktop and stack on a phone', async ({
       id: 'c-1',
       sessionId: sids[0] as string,
       title: 'One',
-      messages: answered('q', { trace: [asking()] }),
+      messages: answered('q'),
       projectId: made[0]?.id as string,
     },
     {
       id: 'c-2',
       sessionId: sids[1] as string,
       title: 'Two',
-      messages: answered('q', { trace: [asking()] }),
+      messages: answered('q'),
       projectId: made[1]?.id as string,
     },
   ]);

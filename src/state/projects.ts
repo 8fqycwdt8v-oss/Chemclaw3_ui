@@ -74,12 +74,13 @@ export const createInCurrentProject = (): string =>
 
 /**
  * Whether `id` names a conversation held here. Ids come from a drag payload or a stored value, so
- * the shape is checked before the map is read: `conversations['__proto__']` is an object.
+ * the shape (the characters a minted id has, a bounded length) and ownership are checked before the
+ * map is read: `conversations['__proto__']` is an object, and so is anything on its prototype.
  */
 export function isKnownConversation(id: unknown): id is string {
   return (
     typeof id === 'string' &&
-    /^[0-9a-f-]{8,64}$/.test(id) &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(id) &&
     Object.hasOwn(useChatStore.getState().conversations, id)
   );
 }

@@ -927,14 +927,15 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
               the top bar instead of a key to name. */}
           <button
             type="button"
-            aria-label="Open the quick switcher"
             onClick={() => {
               onNavigate?.();
               openSwitcher();
             }}
             className="focus-ring hidden shrink-0 rounded border border-border-subtle bg-surface-sunken px-1.5 py-0.5 text-2xs leading-none text-ink-muted hover:text-ink pointer-fine:inline-flex"
           >
+            {/* The visible keys come first in the name, so a voice user can say what they see. */}
             <kbd className="font-sans">{`${modKey()} K`}</kbd>
+            <span className="sr-only-live"> to open the quick switcher</span>
           </button>
         </div>
       </div>

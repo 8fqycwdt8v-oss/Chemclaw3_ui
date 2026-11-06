@@ -429,7 +429,7 @@ export function AppShell({
   }, []);
 
   return (
-    <div className="flex h-full">
+    <div className="relative flex h-full">
       <ShortcutSheet
         shortcuts={shortcuts}
         open={showingShortcuts}

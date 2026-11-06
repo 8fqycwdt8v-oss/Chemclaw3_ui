@@ -63,3 +63,31 @@ test('no screen scrolls the page, and the board scrolls inside its own region', 
   const composer = await page.locator('#composer').boundingBox();
   expect((composer?.y ?? 0) + (composer?.height ?? 0)).toBeLessThanOrEqual(after.inner + 1);
 });
+
+for (const width of [390, 1440]) {
+  test(`a real wheel on the board at ${width} px moves the board, never the page`, async ({
+    page,
+  }) => {
+    await seedConversations(
+      page,
+      Array.from({ length: 24 }, (_, i) => ({
+        id: `w-${i}`,
+        sessionId: newSessionId(),
+        title: `Wheel question ${i}`,
+        messages: answered('q', { trace: [asking()] }),
+      })),
+    );
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/activity');
+    await expect(page.getByRole('heading', { name: 'Activity', level: 2 })).toBeVisible();
+    await page.mouse.move(Math.floor(width / 2), 500);
+    await page.mouse.wheel(0, 4_000);
+    const scroller = page.locator('main > div.overflow-y-auto');
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+    const { top, height, inner } = await pageScroll(page);
+    expect(top).toBe(0);
+    expect(height).toBeLessThanOrEqual(inner);
+    await expect(page.getByRole('group', { name: 'What needs attention' })).toBeInViewport();
+  });
+}

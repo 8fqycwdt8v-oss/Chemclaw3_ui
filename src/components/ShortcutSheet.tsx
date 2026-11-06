@@ -26,7 +26,7 @@ export function ShortcutSheet({
           <div>
             <h2 className="text-sm font-semibold">Keyboard shortcuts</h2>
             <p className="mt-1 text-xs text-ink-muted">
-              Only the first works while you are typing, and only with {modKey()} held, so a
+              Only switching and Stop work while you are typing, and only with {modKey()} held, so a
               compound name with a <span className="font-mono">k</span> in it is safe.
             </p>
           </div>
@@ -44,6 +44,10 @@ export function ShortcutSheet({
             {/* Said rather than bound: Radix owns Escape for every sheet, dialog and menu here, and
                 a global handler would race them. Stop is a visible control and stays one. */}
             Escape closes whatever is open. Stop is also the button beside the composer.
+          </p>
+          <p className="text-xs text-ink-muted">
+            In the conversation list the arrow keys, Home and End move between rows, and Shift+F10
+            (or the menu key) opens the actions of the row you are on.
           </p>
         </div>
       </SheetContent>

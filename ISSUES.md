@@ -31,7 +31,9 @@ is read defensively and falls back, until core ships it and the contract is bump
   `project_id` on session summaries, read by `src/api/projects.ts`. The BFF whitelist
   (`server/routes.ts`) forwards none of these, because `tests/pinnedContract.test.ts` refuses a
   whitelisted route the pinned contract lacks, so **on a real stack the UI takes the fallback**: the
-  flat list, no project actions, rename kept in this browser. Still open once they ship: a
+  flat list, no project actions, rename kept in this browser. These routes are listed in
+  `PROVISIONAL_ROUTES` (`tests/clientRequests.ts`); a test fails while one is in the whitelist or
+  the contract, so the step that adds it deletes its entry. Still open once they ship: a
   server-backed conversation index (the sidebar lists what `GET /sessions` pages and what this
   browser holds; the transcript cache still keeps 30), and `GET /sessions?project=`.
 - `budget_exhausted` names the spent budget only if the error frame carries `scope`
@@ -40,6 +42,9 @@ is read defensively and falls back, until core ships it and the contract is bump
 - `awaiting_answer` carries no session id, so "needs you" comes only from a question or approval in
   the conversation's newest answer. A rejected plan reads as still waiting until the person writes.
 - A turn running in another tab is invisible here until `/activity` reports it.
+- The activity board only opens a conversation. Approving a plan, answering a question or retrying
+  a failed answer from the board itself (inline actions) is not built: each needs the same
+  confirmation and author checks as the conversation's own cards, so it is a feature of its own.
 - A hidden leader tab shows the OS notification for a run's ending while another visible tab shows
   the toast: tabs do not tell each other which one is in front.
 

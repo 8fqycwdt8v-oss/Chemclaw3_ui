@@ -534,6 +534,80 @@ for (const theme of ['light', 'dark'] as const) {
       await scan(page);
     });
 
+    test('the top bar: the attention strip with a lane open, and the account menu', async ({
+      page,
+    }) => {
+      const sids = [newSessionId(), newSessionId(), newSessionId()];
+      await seedConversations(page, [
+        {
+          id: 'c-plain',
+          sessionId: sids[0] as string,
+          title: 'Plain one',
+          messages: answered('q'),
+        },
+        {
+          id: 'c-asks',
+          sessionId: sids[1] as string,
+          title: 'Asks a question',
+          messages: answered('q', { trace: [asking()] }),
+        },
+        {
+          id: 'c-new',
+          sessionId: sids[2] as string,
+          title: 'Has a new result',
+          viewedAgoMs: 120_000,
+          messages: answered('q'),
+        },
+      ]);
+      await page.goto('/c/c-plain');
+      await expectTheme(page, theme);
+      const strip = page.getByRole('group', { name: 'What needs attention' });
+      await expect(strip.getByRole('button', { name: '1 needs you' })).toBeVisible();
+      // The bar as it sits, strip counts and all. An open Radix menu hides the page behind it with
+      // `aria-hidden` while focus is kept inside, which axe reads as a violation of every menu in
+      // the app (the theme menu included), so what a menu holds is asserted by role instead.
+      await scan(page);
+
+      await strip.getByRole('button', { name: '1 needs you' }).click();
+      await expect(page.getByRole('menuitem', { name: /^Asks a question/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+
+      await page.getByRole('button', { name: /Account and build details/ }).click();
+      await expect(page.getByRole('menuitem', { name: 'Notifications' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: /Reset app/ })).toBeVisible();
+    });
+
+    test('the notification history and settings', async ({ page }) => {
+      await page.goto('/');
+      await expectTheme(page, theme);
+      await page.getByRole('button', { name: /Account and build details/ }).click();
+      await page.getByRole('menuitem', { name: 'Notifications' }).click();
+      await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible();
+      await scan(page);
+    });
+
+    test('the sidebar with its views open, and the switcher with a typed filter', async ({
+      page,
+      isMobile,
+    }) => {
+      const sa = newSessionId();
+      await seedConversations(page, [
+        { id: 'c-a', sessionId: sa, title: 'Ligand screen', messages: answered('q') },
+      ]);
+      await page.goto('/c/c-a');
+      await openSidebar(page, isMobile);
+      await page.getByRole('button', { name: /^More/ }).click();
+      await expect(page.getByRole('button', { name: 'Review queue' })).toBeVisible();
+      await expectTheme(page, theme);
+      await scan(page);
+      if (isMobile) await page.keyboard.press('Escape');
+
+      await page.getByRole('button', { name: 'Switch conversation' }).click();
+      await page.getByRole('combobox').fill('lig');
+      await expect(page.getByRole('option').first()).toContainText('Ligand screen');
+      await scan(page);
+    });
+
     test('the activity board', async ({ page }) => {
       const sids = [newSessionId(), newSessionId(), newSessionId()];
       await seedConversations(page, [

@@ -12,6 +12,7 @@ import { Activity, CircleCheck, CircleHelp, Loader, Plus } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { useChatStore } from '../state/chatStore.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
+import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import { projectsEnabled, useProjects } from '../state/projects.ts';
 import { refreshActivity, useActivitySnapshot } from '../state/activitySync.ts';
 import {
@@ -27,6 +28,7 @@ import { STATE_LABEL, StatusGlyph } from './chem/StatusGlyph.tsx';
 import { ProjectMonogram } from './chem/ProjectDot.tsx';
 import { LiveLine, OVERRUN_ANSWER_MS, stillRunning } from './LiveLine.tsx';
 import { RunProgress } from './RunProgress.tsx';
+import { BoardDecision, useBoardDecision } from './BoardDecision.tsx';
 import { formatElapsed, kindLabel, relativeTime } from '../lib/format.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
 import { useNow } from '../lib/ticker.ts';
@@ -86,12 +88,15 @@ function ItemRow({
   item,
   showProject = false,
   showWhen = false,
+  onDecide,
 }: {
   item: BoardItem;
   /** Name the project: for rows lifted out of their project's card. */
   showProject?: boolean;
   /** Say when it ended, for the "while you were away" strip. */
   showWhen?: boolean;
+  /** Opens the decision dialog for a row that waits on a plan. */
+  onDecide?: (item: BoardItem) => void;
 }): React.JSX.Element {
   return (
     <li>
@@ -167,6 +172,11 @@ function ItemRow({
           )}
         </span>
       </Link>
+      {item.plan && onDecide && (
+        <div className="pb-2 pl-8">
+          <BoardDecision item={item} onOpen={onDecide} size="xs" />
+        </div>
+      )}
     </li>
   );
 }
@@ -230,12 +240,14 @@ function Strip({
   tone,
   items,
   showWhen,
+  onDecide,
 }: {
   title: string;
   icon: React.ReactNode;
   tone: string;
   items: BoardItem[];
   showWhen: boolean;
+  onDecide?: (item: BoardItem) => void;
 }): React.JSX.Element | null {
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
@@ -253,7 +265,13 @@ function Strip({
       </h3>
       <ul className="mt-1 grid grid-cols-1 gap-x-4 lg:grid-cols-2">
         {shown.map((item) => (
-          <ItemRow key={item.id} item={item} showProject showWhen={showWhen} />
+          <ItemRow
+            key={item.id}
+            item={item}
+            showProject
+            showWhen={showWhen}
+            {...(onDecide ? { onDecide } : {})}
+          />
         ))}
       </ul>
       {items.length > 6 && (
@@ -352,12 +370,14 @@ export function ActivityBoard(): React.JSX.Element {
   // The cards as one string, so a token flush that changes nothing here renders nothing.
   // The runs the snapshot reports are counted by the status model, which the chat store cannot signal.
   useKnownJobsRevision();
+  usePlanDecisionsRevision();
   const key = useChatStore((s) =>
     JSON.stringify(boardModel(s, enabled ? projects : null, activity, Date.now())),
   );
   const model = useMemo(() => JSON.parse(key) as BoardModel, [key]);
   const totals = boardTotals(model);
   const [asked, setAsked] = useState(false);
+  const decision = useBoardDecision();
 
   // Read the account-wide snapshot now and gently while the board is open and in front.
   useEffect(() => {
@@ -414,6 +434,7 @@ export function ActivityBoard(): React.JSX.Element {
           {asked || snapshot ? source : <Loading size="xs">Checking your other devices…</Loading>}
         </p>
 
+        {decision.dialog}
         {empty ? (
           <EmptyBoard complete={snapshot?.state === 'ok'} />
         ) : (
@@ -424,6 +445,7 @@ export function ActivityBoard(): React.JSX.Element {
               tone="border-warn/40 bg-warn-soft/40"
               items={model.needs}
               showWhen={false}
+              onDecide={decision.open}
             />
             <Strip
               title="Finished while you were away"

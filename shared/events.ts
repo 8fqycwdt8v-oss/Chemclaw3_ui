@@ -48,11 +48,22 @@ function refine<
 }
 
 /**
- * The one structured chemistry payload the backend produces. The backend types it as a bare
- * `dict[str, object]`, so every key is unverified — treat all of them as optional.
+ * A completion's `summary`. The contract types it as a bare object, so each key is read as
+ * optional; the ones named here are the keys core sends (`api/routes/activity.py`
+ * `_completion_summary`, `durable/report_workflow.py`, `durable/template_job.py`).
  */
 export interface JobSummary {
   job_id?: string;
+  /** What ran: `report` for a development report, else the connector job's name. */
+  job?: string;
+  /** The connector bundle that owns the job, when the completion came from a record. */
+  connector?: string;
+  /** A template run's name; the run's kind is `<family>:<name>`. */
+  template?: string;
+  /** The one-line result words. */
+  summary?: string;
+  /** Steps of a template run that degraded, by step id. */
+  degraded?: Record<string, unknown>;
   molecule_smiles?: string;
   total_energy_hartree?: number;
   converged?: boolean;
@@ -143,19 +154,14 @@ const toolQueuedEvent = refine('tool_queued', G.toolQueuedEvent, {
 });
 const jobCompletedEvent = refine('job_completed', G.jobCompletedEvent, { summary: jobSummary() });
 /**
- * How a run that did not complete ended. The service names it on the per-user stream
- * (`GET /events`); the pinned document does not carry it yet, so it is declared here, beside the
- * schema it extends, and read tolerantly: anything else, or nothing, is an ordinary failure.
- * `cancelled` is the person's own stop, `unknown` an ending with no result on record.
+ * How a run that did not complete ended, from the contract's closed set: `cancelled` is the
+ * person's own stop, `unknown` an ending with no result on record, anything else (or nothing) an
+ * ordinary failure.
  */
-export const JOB_OUTCOMES = ['failed', 'cancelled', 'unknown'] as const;
+export const JOB_OUTCOMES = G.EVENT_ENUMS['JobFailedEvent.outcome'];
 export type JobOutcome = (typeof JOB_OUTCOMES)[number];
 
-// Not `refine`: that only restates a field the generated member has, and `outcome` is not one.
-const jobFailedEvent = v.object({
-  ...G.jobFailedEvent.entries,
-  outcome: oneOf(JOB_OUTCOMES, 'failed'),
-});
+const jobFailedEvent = G.jobFailedEvent;
 const awaitingAnswerEvent = G.awaitingAnswerEvent;
 const streamReadyEvent = G.streamReadyEvent;
 const capabilityDegradedEvent = G.capabilityDegradedEvent;

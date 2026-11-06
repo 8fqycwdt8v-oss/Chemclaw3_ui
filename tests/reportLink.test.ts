@@ -48,49 +48,55 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('a completion read again for its report', () => {
   it('takes the artefact and note the registry holds when the ending names none', async () => {
-    launched('development_report');
+    launched('report');
     const getJob = vi
       .spyOn(api, 'getJob')
-      .mockResolvedValue(registry({ exhibit_id: EXHIBIT, note_id: 'n1', note_ref: 'note:n1' }));
+      .mockResolvedValue(registry({ exhibit_id: EXHIBIT, note_ref: 'note:n1', sections: 3 }));
     const event = await withReportLink(auth, completion(), SID);
     // In the run's own conversation, which is what lets the service keep the artefact's id.
     expect(getJob).toHaveBeenCalledWith('j1', auth, SID);
-    expect(event).toMatchObject({
-      summary: { exhibit_id: EXHIBIT, note_id: 'n1', note_ref: 'note:n1' },
-    });
+    expect(event).toMatchObject({ summary: { exhibit_id: EXHIBIT, note_ref: 'note:n1' } });
+    expect((event as { summary: Record<string, unknown> }).summary.sections).toBeUndefined();
   });
 
   it('leaves what the ending itself said alone', async () => {
-    launched('development_report');
-    vi.spyOn(api, 'getJob').mockResolvedValue(registry({ note_id: 'from-registry', extra: 1 }));
-    const event = await withReportLink(auth, completion({ note_id: 'from-frame' }), SID);
-    expect(event).toMatchObject({ summary: { note_id: 'from-frame' } });
+    launched('report');
+    vi.spyOn(api, 'getJob').mockResolvedValue(registry({ note_ref: 'from-registry', extra: 1 }));
+    const event = await withReportLink(auth, completion({ note_ref: 'from-frame' }), SID);
+    expect(event).toMatchObject({ summary: { note_ref: 'from-frame' } });
     // And takes nothing it was not asked for.
     expect((event as { summary: Record<string, unknown> }).summary.extra).toBeUndefined();
   });
 
   it('does not ask when the ending already names the artefact, or the run is no report', async () => {
     const getJob = vi.spyOn(api, 'getJob').mockResolvedValue(registry({ exhibit_id: EXHIBIT }));
-    await withReportLink(auth, completion({ exhibit_id: EXHIBIT }), SID);
+    await withReportLink(auth, completion({ job: 'report', exhibit_id: EXHIBIT }), SID);
     launched('xtb optimisation');
     expect(wantsReportLink(completion(), SID)).toBe(false);
     await withReportLink(auth, completion(), SID);
     expect(getJob).not.toHaveBeenCalled();
   });
 
-  it('asks when the kind is not known, since a report may be the run', () => {
-    expect(wantsReportLink(completion(), SID)).toBe(true);
+  it('knows a report only by the exact kind or job core sends', () => {
+    launched('development_report');
+    expect(wantsReportLink(completion(), SID)).toBe(false);
+    expect(wantsReportLink(completion({ job: 'report' }), SID)).toBe(true);
+  });
+
+  it('asks when the kind is not known but the ending names itself a report', () => {
+    expect(wantsReportLink(completion(), SID)).toBe(false);
+    expect(wantsReportLink(completion({ job: 'report', note_id: 'n1' }), SID)).toBe(true);
   });
 
   it('publishes the ending as it came when the registry cannot be read', async () => {
-    launched('development_report');
+    launched('report');
     vi.spyOn(api, 'getJob').mockRejectedValue(new Error('down'));
     const original = completion();
     expect(await withReportLink(auth, original, SID)).toBe(original);
   });
 
   it('does not wait on a registry that never answers', async () => {
-    launched('development_report');
+    launched('report');
     vi.useFakeTimers();
     try {
       vi.spyOn(api, 'getJob').mockReturnValue(new Promise(() => undefined));

@@ -167,8 +167,10 @@ export async function fetchActivity(
     }
     if (!res.ok) return { state: 'failed' };
     const body: unknown = await res.json();
-    // A service that keeps no durable record has nothing to report from, whatever it lists.
-    if ((body as { durable?: unknown } | null)?.durable === false) {
+    // `durable: false` is the service saying it keeps no record, so an empty list means "cannot
+    // tell". Read as the contract types it, but an absent field (a body that is no snapshot at
+    // all) is not that statement.
+    if ((body as Partial<ActivityOut> | null)?.durable === false) {
       absentUntil = now + ABSENT_RECHECK_MS;
       absentNonDurable = true;
       return { state: 'absent', nonDurable: true };

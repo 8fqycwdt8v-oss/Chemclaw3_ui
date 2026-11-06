@@ -29,7 +29,7 @@ import { ROUTES } from '../server/routes.ts';
 import { generate, loadPinned } from '../scripts/generate-api.mjs';
 import { useChatStore } from '../src/state/chatStore.ts';
 import type { AssistantMessage } from '../src/state/types.ts';
-import { EVENT_TYPES, STATED_READINGS, normalizeEvent } from '../shared/events.ts';
+import { EVENT_TYPES, JOB_OUTCOMES, STATED_READINGS, normalizeEvent } from '../shared/events.ts';
 import {
   decodeExhibitDiff,
   decodeExhibitList,
@@ -385,6 +385,35 @@ describe('the lists this UI keeps match the document', () => {
     expect([...DESIGN_STATUSES].sort()).toEqual(
       [...schemas.StatusIn!.properties.status.enum].sort(),
     );
+  });
+});
+
+describe('what this UI reads off a response is declared by the document', () => {
+  const answers = (path: string, method: string): Schema => doc.paths[path][method].responses;
+  const lower = (headers: Schema): string[] =>
+    Object.keys(headers).map((name) => name.toLowerCase());
+
+  it('names the stream-cap marker on the 429 of /events, and the 501 that sends a client elsewhere', () => {
+    const events = answers('/events', 'get');
+    expect(lower(events['429'].headers)).toEqual(
+      expect.arrayContaining(['retry-after', 'x-chemclaw-stream-cap']),
+    );
+    expect(events['501']).toBeDefined();
+  });
+
+  it('names the budget scope header, closed to the two values it reads', () => {
+    const turn = answers('/sessions/{session_id}/messages', 'post')['429'].headers;
+    expect(lower(turn)).toContain('x-budget-scope');
+    expect(turn['X-Budget-Scope'].schema.enum).toEqual(['session', 'account']);
+  });
+
+  it('says on every activity snapshot whether the deployment keeps a record', () => {
+    expect(schemas.ActivityOut!.required).toContain('durable');
+    expect(schemas.ActivityOut!.properties.durable.type).toBe('boolean');
+  });
+
+  it('closes how a run ends that did not complete', () => {
+    expect(schemas.JobFailedEvent!.properties.outcome.enum).toEqual([...JOB_OUTCOMES]);
   });
 });
 

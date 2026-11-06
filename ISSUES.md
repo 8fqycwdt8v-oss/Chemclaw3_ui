@@ -45,18 +45,17 @@ the per-conversation streams. What is not built:
   (`contracts/core.lock`). Re-pin to core's `main` when that branch is merged: a squash merge makes
   the pinned commit unreachable and `contract:check` fails under `CHEMCLAW3_REQUIRED=1` until then.
 
-### Readings the pinned contract does not carry yet
+### Readings the pinned contract does not type
 
-Declared in this repository until core's document has them; re-pin removes each:
-
-- `outcome` (`failed` | `cancelled` | `unknown`, default `failed`) on a `job_failed` frame from
-  `GET /events` (`shared/events.ts`, `JOB_OUTCOMES`), and `exhibit_id`, `note_id`, `note_ref` on that
-  stream's `job_completed.summary`. Until the summary carries them a completion that names no
-  artefact is read once from `GET /jobs/{id}?session_id=` (`src/state/reportLink.ts`), and a run
-  counts as a report when its kind (from the launch row or the snapshot) contains "report".
-- `durable: false` on `GET /activity`, read as "the service keeps no durable record".
-- The `X-Chemclaw-Stream-Cap: 1` header on the stream-cap 429, which a missing `Retry-After`
-  also means.
+- A completion's `summary` is a bare object in the document. The keys core sends are named on
+  `JobSummary` (`shared/events.ts`) and read as optional: `job` (`report` for a development report),
+  `note_id`, `note_ref`, `exhibit_id` (a report), `template`, `degraded` (a template run), and
+  `connector`, `summary`. A report's ending that names no artefact is read once from
+  `GET /jobs/{id}?session_id=` (`src/state/reportLink.ts`), keyed on the exact kind or `job`
+  `report`. Ask core to type the summary per job family and the optional keys become fields.
+- The `X-Chemclaw-Stream-Cap: 1` and `X-Budget-Scope` response headers are documented, but the
+  generator gives a header no reader, so they are read by name (`src/state/userStream.ts`,
+  `src/api/errors.ts`) and `tests/pinnedContract.test.ts` holds the names against the document.
 
 ### Issue 28: ESLint 10 waits on eslint-plugin-jsx-a11y
 

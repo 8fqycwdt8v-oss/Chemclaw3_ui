@@ -6,6 +6,7 @@
  * column (>= lg) and the mobile Sheet, so navigation is always reachable.
  */
 
+import { useServiceDown } from '../hooks/useServiceDown.ts';
 import {
   createContext,
   lazy,
@@ -907,6 +908,7 @@ function useProjectsLoaded(): void {
 export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.JSX.Element {
   const navigate = useNavigate();
   const activeId = useChatStore((s) => s.activeId);
+  const serviceDown = useServiceDown();
   const { health: degraded, more: loadMoreSessions, loadingMore, moreFailed } = useServerSessions();
   // Either this tab or the leader tab hit the stream cap; followers only see the latter.
   const throttled = useChatStore((s) => s.jobStreamsThrottled || s.jobStreamsThrottledElsewhere);
@@ -1080,6 +1082,9 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
                 <h2 className="flex items-center gap-1.5 px-2.5 pt-1 pb-1 text-2xs font-semibold tracking-wide text-warn-ink uppercase">
                   Needs you
                   <Badge tone="warn">{layout.strip.length}</Badge>
+                  {serviceDown && (
+                    <span className="text-2xs font-normal normal-case">last known</span>
+                  )}
                 </h2>
                 <ul aria-label="Needs you" className="space-y-1">
                   {layout.strip.map((id) => (

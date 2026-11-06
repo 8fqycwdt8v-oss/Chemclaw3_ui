@@ -5,6 +5,7 @@
  * `reset` and `reauth` actions.
  */
 
+import { announceStatus } from '../state/announce.ts';
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Bell, Menu, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import { config } from '../env.ts';
@@ -69,7 +70,9 @@ type Health = 'checking' | 'ok' | 'down';
  * How often the service is probed. Each probe has its own deadline (`HEALTH_TIMEOUT_MS`, shorter
  * than this), so "checking" is transient. Exported for tests.
  */
-export const HEALTH_POLL_MS = 30_000;
+export const HEALTH_POLL_MS = 10_000;
+/** While the service is not answering, so its return is seen as soon as it happens. */
+export const HEALTH_POLL_DOWN_MS = 5_000;
 const HEALTH_TIMEOUT_MS = 5_000;
 
 const HEALTH: Record<Health, { status: Status; label: string }> = {
@@ -140,12 +143,20 @@ export function TopBar({
   const { data: reachable, isPending: probing } = useApiQuery({
     queryKey: keys.health,
     queryFn: api_health,
-    refetchInterval: HEALTH_POLL_MS,
+    refetchInterval: (query) => (query.state.data === false ? HEALTH_POLL_DOWN_MS : HEALTH_POLL_MS),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
     staleTime: 0,
   });
   const health: Health = probing ? 'checking' : reachable ? 'ok' : 'down';
+  // Said once on each change, not on every probe: a listener hears the outage and the return.
+  const lastHealth = useRef<Health>('checking');
+  useEffect(() => {
+    const before = lastHealth.current;
+    lastHealth.current = health;
+    if (health === 'down' && before !== 'down') announceStatus('Can’t reach the service.');
+    else if (health === 'ok' && before === 'down') announceStatus('Reconnected to the service.');
+  }, [health]);
 
   const account = auth.account;
   const meta = HEALTH[health];

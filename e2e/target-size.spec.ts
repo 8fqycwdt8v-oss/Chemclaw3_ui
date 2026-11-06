@@ -50,7 +50,7 @@ test('the small controls of the bar, the list and the composer have a 44 px touc
   }
 
   await openSidebar(page, isMobile);
-  for (const name of [/^Actions for Asks/, /^Search \/ switch/, /^New conversation/]) {
+  for (const name of [/^Actions for Asks/, /to open the quick switcher/, /^New conversation/]) {
     const { height } = await hitArea(page.getByRole('button', { name }).first());
     expect(height, String(name)).toBeGreaterThanOrEqual(44);
   }

@@ -34,7 +34,8 @@ test('no screen scrolls the page, and the board scrolls inside its own region', 
     await page.goto(path);
     await expect(page.getByRole('group', { name: 'What needs attention' })).toBeVisible();
     // Lazy panels fill in after the chrome; the page must stay inside the window throughout.
-    await page.waitForLoadState('networkidle');
+    // The panel's chunk has arrived once its loading line is gone.
+    await expect(page.getByText(/^Loading/)).toHaveCount(0);
     const { height, inner } = await pageScroll(page);
     expect(height, `${path} makes the page scroll`).toBeLessThanOrEqual(inner);
   }
@@ -77,10 +78,11 @@ for (const width of [390, 1440]) {
         messages: answered('q', { trace: [asking()] }),
       })),
     );
-    await page.setViewportSize({ width, height: 844 });
+    // Short enough that the board is taller than the window at either width.
+    await page.setViewportSize({ width, height: 300 });
     await page.goto('/activity');
     await expect(page.getByRole('heading', { name: 'Activity', level: 2 })).toBeVisible();
-    await page.mouse.move(Math.floor(width / 2), 500);
+    await page.mouse.move(Math.floor(width / 2), 200);
     await page.mouse.wheel(0, 4_000);
     const scroller = page.locator('main > div.overflow-y-auto');
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);

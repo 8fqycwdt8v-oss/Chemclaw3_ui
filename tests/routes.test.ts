@@ -68,6 +68,7 @@ describe('proxy route whitelist', () => {
       ['GET', `/api/sessions/${SID}/exhibits`, `/sessions/${SID}/exhibits`],
       ['POST', `/api/sessions/${SID}/exhibits`, `/sessions/${SID}/exhibits`],
       ['GET', `/api/sessions/${SID}/exhibits/${XID}`, `/sessions/${SID}/exhibits/${XID}`],
+      ['DELETE', `/api/sessions/${SID}/exhibits/${XID}`, `/sessions/${SID}/exhibits/${XID}`],
       [
         'GET',
         `/api/sessions/${SID}/exhibits/${XID}/revisions`,
@@ -558,14 +559,15 @@ describe('proxy route whitelist', () => {
       }
     });
 
-    it('offers each artefact route by its verbs only — there is no delete', () => {
+    it('offers each artefact route by its verbs only', () => {
       for (const [method, path] of [
-        ['DELETE', `/api/sessions/${SID}/exhibits/${XID}`],
         ['PUT', `/api/sessions/${SID}/exhibits/${XID}`],
         ['POST', `/api/sessions/${SID}/exhibits/${XID}`],
         ['POST', `/api/sessions/${SID}/exhibits/${XID}/diff`],
         ['POST', `/api/sessions/${SID}/exhibits/${XID}/export.csv`],
         ['POST', '/api/exhibits'],
+        ['DELETE', '/api/exhibits'],
+        ['DELETE', `/api/sessions/${SID}/exhibits/${XID}/revisions`],
         ['GET', `/api/exhibits/${XID}`],
       ] as const) {
         expect(resolveRoute(method, path), `${method} ${path}`).toBeNull();

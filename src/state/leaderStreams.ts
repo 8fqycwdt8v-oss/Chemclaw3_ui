@@ -152,7 +152,12 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
       // what a question answered on another device is dropped by.
       reconcile();
     },
-    exhibit: (sessionId) => joined.publish({ kind: 'exhibit', sessionId }),
+    exhibit: (sessionId, event) =>
+      joined.publish({
+        kind: 'exhibit',
+        sessionId,
+        ...(event.op === 'deleted' ? { deleted: event.exhibit_id } : {}),
+      }),
     refresh: reconcile,
     health: (failing) => {
       useChatStore.getState().setJobStreamFailing(USER_STREAM_KEY, failing);
@@ -398,9 +403,13 @@ async function openStream(
             // badge.
             tab.publish({ kind: 'awaiting', event });
           } else if (event.type === 'exhibit') {
-            // A human's artefact revision or pin, published since this tab may hold the only
-            // stream.
-            tab.publish({ kind: 'exhibit', sessionId });
+            // A human's artefact revision, pin or delete, published since this tab may hold the
+            // only stream.
+            tab.publish({
+              kind: 'exhibit',
+              sessionId,
+              ...(event.op === 'deleted' ? { deleted: event.exhibit_id } : {}),
+            });
           }
         } catch {
           // one bad frame is not worth dropping the stream

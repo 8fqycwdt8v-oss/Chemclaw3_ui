@@ -1173,6 +1173,19 @@ export const api = {
   },
 
   /**
+   * Delete an artefact and every revision of it: the session's owner or its creator. A 403 names
+   * that rule; a 404 means it is already gone, which the caller treats as done.
+   */
+  async deleteExhibit(sessionId: string, exhibitId: string, getToken: TokenGetter): Promise<void> {
+    // The URL written out whole at the call, for the contract check (see `postExhibitRevision`).
+    await request<void>(
+      `/sessions/${encodeURIComponent(sessionId)}/exhibits/${encodeURIComponent(exhibitId)}`,
+      getToken,
+      { method: 'DELETE' },
+    );
+  },
+
+  /**
    * Create a chemist's own artefact — today a pinned tool result (`kind: "result"`), which the
    * service checks the session holds. A 409 `exhibit_limit` has its own error kind.
    */

@@ -187,7 +187,7 @@ const exhibitEvent = refine('exhibit', G.exhibitEvent, {
   // Open rather than narrowed, as `ExhibitHeader.kind` is: a card for a kind this build does not
   // know still says that an artefact exists.
   kind: text(),
-  op: oneOf(['created', 'revised'] as const, 'revised'),
+  op: oneOf(['created', 'revised', 'deleted'] as const, 'revised'),
   author_kind: oneOf(['agent', 'human'] as const, 'agent'),
 });
 const exhibitDraftEvent = refine('exhibit_draft', G.exhibitDraftEvent, {

@@ -22,6 +22,7 @@
  */
 
 import type { AwaitingAnswerEvent, JobTerminalEvent } from '../../shared/events.ts';
+import type { Activity } from '../api/activity.ts';
 
 /** The channel's base name. Exported so tests can script a peer tab. */
 export const CHANNEL = 'chemclaw.job-streams';
@@ -70,7 +71,13 @@ export type Note =
   | { kind: 'awaiting'; event: AwaitingAnswerEvent }
   /** An artefact moved in a watched session; the receiver refetches that session's list. */
   | { kind: 'exhibit'; sessionId: string }
-  | { kind: 'health'; failing: readonly string[]; throttled: boolean };
+  | { kind: 'health'; failing: readonly string[]; throttled: boolean }
+  /**
+   * A snapshot of `GET /activity` some tab just read, so the others need not read their own.
+   * `readAt` is when that read began and `at` when it came back (the reader's clock, which is the
+   * same machine's).
+   */
+  | { kind: 'activity'; activity: Activity; readAt: number; at: number };
 
 /**
  * What tabs say to each other. `hello` asks for the picture a tab missed: on arrival (the leader
@@ -202,6 +209,31 @@ export function isNote(note: unknown): note is Note {
         note.failing.every(isString) &&
         typeof note.throttled === 'boolean'
       );
+    case 'activity': {
+      const { activity } = note;
+      return (
+        isRecord(activity) &&
+        typeof note.readAt === 'number' &&
+        typeof note.at === 'number' &&
+        Array.isArray(activity.sessions) &&
+        activity.sessions.every(
+          (row) =>
+            isRecord(row) &&
+            isString(row.sessionId) &&
+            typeof row.turnRunning === 'boolean' &&
+            typeof row.awaiting === 'number',
+        ) &&
+        Array.isArray(activity.jobs) &&
+        activity.jobs.every(
+          (job) =>
+            isRecord(job) &&
+            isString(job.jobId) &&
+            isString(job.sessionId) &&
+            typeof job.running === 'boolean',
+        ) &&
+        (activity.generatedAt === null || isString(activity.generatedAt))
+      );
+    }
     default:
       return false;
   }

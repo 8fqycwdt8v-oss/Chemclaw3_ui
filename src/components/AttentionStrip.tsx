@@ -79,6 +79,20 @@ function Glyph({ lane, live }: { lane: Lane; live: boolean }): React.JSX.Element
   return <span data-dot="" className="size-2 rounded-full bg-brand" />;
 }
 
+/**
+ * The mark on counts that may be out of date: a glyph and words, so it is not carried by colour.
+ * `words` shows the text at every width; the strip, short of room, shows it from `sm`.
+ */
+export function StaleMark({ words = false }: { words?: boolean }): React.JSX.Element {
+  return (
+    <span className="inline-flex items-center gap-1 pr-1 text-xs text-warn-ink">
+      <TriangleAlert aria-hidden className="size-3.5" />
+      <span className={words ? undefined : 'hidden sm:inline'}>last known</span>
+      <span className="sr-only-live">{STALE}</span>
+    </span>
+  );
+}
+
 function Capsule({
   lane,
   count,
@@ -173,13 +187,7 @@ export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JS
       className="flex items-center gap-0.5"
     >
       {/* Staleness is a mark and words, not a fade: faded text fails contrast. */}
-      {stale && (
-        <span className="inline-flex items-center gap-1 pr-1 text-xs text-warn-ink">
-          <TriangleAlert aria-hidden className="size-3.5" />
-          <span className="hidden sm:inline">last known</span>
-          <span className="sr-only-live">{STALE}</span>
-        </span>
-      )}
+      {stale && <StaleMark />}
       <Capsule lane="needs" count={needs} revision={key} stale={stale} />
       <Capsule lane="running" count={running} revision={key} stale={stale} />
       <Capsule lane="new" count={fresh} revision={key} stale={stale} />

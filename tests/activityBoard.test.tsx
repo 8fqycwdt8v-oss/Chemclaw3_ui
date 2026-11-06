@@ -18,6 +18,7 @@ import { resetProjects, useProjects } from '../src/state/projects.ts';
 import { resetActivityProbe, type Activity } from '../src/api/activity.ts';
 import { useChatStore } from '../src/state/chatStore.ts';
 import type { AssistantMessage, Conversation, LiveTurn } from '../src/state/types.ts';
+import { keys, queryClient } from '../src/api/queryClient.ts';
 import { stubFetch } from './helpers.ts';
 
 vi.mock('../src/auth/AuthContext.tsx', () => {
@@ -391,6 +392,38 @@ describe('the board', () => {
     );
     expect(await screen.findByRole('region', { name: 'Suzuki' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Buchwald' })).toBeNull();
+    restore();
+  });
+});
+
+describe('the board while the service is unreachable', () => {
+  afterEach(() => queryClient.removeQueries({ queryKey: keys.health }));
+
+  it('marks its counts as last known, like the strip', async () => {
+    const { restore } = stubFetch(() => new Response('{"detail":"not found"}', { status: 404 }));
+    seed([conv('r', 'Running one')], { r: live('r') });
+    queryClient.setQueryData(keys.health, false);
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('last known')).toBeTruthy();
+    expect(screen.getByText(/Can’t reach the service — counts may be out of date/)).toBeTruthy();
+    restore();
+  });
+
+  it('says nothing of the kind while the service answers', async () => {
+    const { restore } = stubFetch(() => new Response('{"detail":"not found"}', { status: 404 }));
+    seed([conv('r', 'Running one')], { r: live('r') });
+    queryClient.setQueryData(keys.health, true);
+    render(
+      <MemoryRouter>
+        <ActivityBoard />
+      </MemoryRouter>,
+    );
+    await screen.findByText(/This browser only/);
+    expect(screen.queryByText('last known')).toBeNull();
     restore();
   });
 });

@@ -12,7 +12,7 @@ import { X } from 'lucide-react';
 import { openPath } from '../lib/navigateRef.ts';
 import { announceStatus } from '../state/announce.ts';
 import { MAX_TOASTS, useToasts, type Toast } from '../state/toasts.ts';
-import { EDGE, KIND_ICON } from './toastIcons.tsx';
+import { EDGE, iconFor } from './toastIcons.tsx';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -49,7 +49,7 @@ function ToastCard({ toast, paused }: { toast: Toast; paused: boolean }): React.
       )}
     >
       <span aria-hidden className="mt-0.5 shrink-0 [&_svg]:size-4">
-        {KIND_ICON[toast.kind]}
+        {iconFor(toast.kind)}
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold">{toast.title}</p>

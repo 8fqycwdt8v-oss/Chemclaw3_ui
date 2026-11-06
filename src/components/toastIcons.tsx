@@ -25,6 +25,14 @@ export const KIND_WORD: Record<ToastKind, string> = {
   job_ended: 'Calculation ended',
 };
 
+/** The icon for a kind, or none for a kind this build does not know. */
+export const iconFor = (kind: string): React.ReactNode =>
+  Object.hasOwn(KIND_ICON, kind) ? KIND_ICON[kind as ToastKind] : null;
+
+/** The words for a kind, or none for a kind this build does not know. */
+export const wordFor = (kind: string): string =>
+  Object.hasOwn(KIND_WORD, kind) ? KIND_WORD[kind as ToastKind] : '';
+
 export const EDGE: Record<ToastTone, string> = {
   ok: 'border-l-ok',
   warn: 'border-l-warn',

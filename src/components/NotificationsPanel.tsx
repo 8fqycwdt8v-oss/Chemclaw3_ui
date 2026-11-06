@@ -8,7 +8,7 @@ import { useEffect } from 'react';
 import { openPath } from '../lib/navigateRef.ts';
 import { relativeTime } from '../lib/format.ts';
 import { useToasts } from '../state/toasts.ts';
-import { KIND_ICON, KIND_WORD } from './toastIcons.tsx';
+import { iconFor, wordFor } from './toastIcons.tsx';
 import { NotifyToggle } from '@/components/chem/NotifyToggle';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
@@ -56,11 +56,11 @@ export default function NotificationsPanel({
                 {history.map((notice) => (
                   <li key={notice.id} className="flex items-start gap-2.5 py-2">
                     <span aria-hidden className="mt-0.5 shrink-0 [&_svg]:size-4">
-                      {KIND_ICON[notice.kind]}
+                      {iconFor(notice.kind)}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium">
-                        {KIND_WORD[notice.kind]}
+                        {wordFor(notice.kind)}
                         <span className="ml-2 text-2xs font-normal text-ink-subtle">
                           {relativeTime(notice.at)}
                         </span>

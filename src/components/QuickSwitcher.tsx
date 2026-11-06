@@ -307,9 +307,7 @@ export function QuickSwitcher({
             autoComplete="off"
             spellCheck={false}
             value={text}
-            placeholder={
-              mode.kind === 'move' ? 'Find a project' : 'Find a conversation, or type a command'
-            }
+            placeholder={mode.kind === 'move' ? 'Find a project' : 'Find or type a command'}
             onChange={(e) => {
               setText(e.target.value);
               setActiveKey(null);

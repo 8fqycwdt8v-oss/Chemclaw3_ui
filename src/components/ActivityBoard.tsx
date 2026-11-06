@@ -209,9 +209,11 @@ function ProjectCard({ card }: { card: BoardCard }): React.JSX.Element {
       aria-label={card.name}
       className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface-raised p-3 shadow-xs"
     >
-      <h3 className="flex items-center gap-2 px-1 text-sm font-semibold">
+      <h3 className="flex items-start gap-2 px-1 text-sm font-semibold">
         {card.project && <ProjectMonogram name={card.project.name} color={card.project.color} />}
-        <span className="min-w-0 truncate">{card.name}</span>
+        <span className="min-w-0 break-words" title={card.name}>
+          {card.name}
+        </span>
       </h3>
       {LANES.map((lane) => (
         <LaneList key={lane.lane} lane={lane} items={card.lanes[lane.lane]} />

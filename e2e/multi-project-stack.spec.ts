@@ -7,7 +7,7 @@ import { ask, openSidebar } from './multi.ts';
  * the chain. Chemclaw3's front door on Postgres, its scripted mock model (`chemclaw.cli.mock_llm`),
  * and this repo's BFF in front of it. Start them, then:
  *
- *   CHEMCLAW_UI_URL=http://127.0.0.1:4350 \
+ *   CHEMCLAW_UI_URL=http://127.0.0.1:4350 CHEMCLAW_STORM_MOCK=1 \
  *   CHEMCLAW_STACK_PSQL='docker exec infra-postgres-1 psql -U chemclaw -d chemclaw_ui_multi -tAc' \
  *   npx playwright test --config playwright.full-stack.config.ts e2e/multi-project-stack.spec.ts
  *
@@ -48,8 +48,16 @@ const newConversation = async (page: Page): Promise<void> => {
 };
 
 test.describe.configure({ mode: 'serial' });
-test.beforeEach(({ isMobile }) => {
+test.beforeEach(({ isMobile }, testInfo) => {
   test.skip(isMobile, 'one window of a real service is enough');
+  // `[[f-slow]]` and `[[a-cheap]]` are behaviours of `chemclaw.cli.mock_llm`'s default (`storm`)
+  // catalogue: a real model does not read them, and the kind lane serves the `e2e` one. The lane has
+  // to say it started the storm mock; the full-stack lane's own default is not that.
+  const gateway = (testInfo.config.metadata as { modelGateway?: { kind?: string } }).modelGateway;
+  test.skip(
+    gateway?.kind !== 'mock' || process.env.CHEMCLAW_STORM_MOCK !== '1',
+    'needs the scripted model with its storm catalogue: CHEMCLAW_STORM_MOCK=1',
+  );
 });
 
 test('two conversations answer at once, are filed in a project and renamed, and another window sees it all', async ({

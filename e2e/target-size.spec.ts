@@ -45,8 +45,8 @@ test('the small controls of the bar, the list and the composer have a 44 px touc
   ];
   for (const control of controls) {
     const { width, height } = await hitArea(control);
-    expect(width, await control.getAttribute('aria-label')).toBeGreaterThanOrEqual(44);
-    expect(height, await control.getAttribute('aria-label')).toBeGreaterThanOrEqual(44);
+    expect(width, (await control.getAttribute('aria-label')) ?? '').toBeGreaterThanOrEqual(44);
+    expect(height, (await control.getAttribute('aria-label')) ?? '').toBeGreaterThanOrEqual(44);
   }
 
   await openSidebar(page, isMobile);

@@ -455,8 +455,8 @@ export function ConversationRow({
   const navigate = useNavigate();
   const [renaming, setRenaming] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  // "Rename" was chosen. The field opens when the menu has finished closing, because a modal menu
-  // traps focus until then and would pull it back out of the field.
+  // "Rename" was chosen. The field opens when the menu has finished closing, because the menu
+  // gives focus back to its button as it closes and would pull it out of the field.
   const openingRename = useRef(false);
   if (!exists) return null;
 

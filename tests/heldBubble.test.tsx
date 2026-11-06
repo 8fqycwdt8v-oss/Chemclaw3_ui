@@ -98,12 +98,18 @@ describe('a held message', () => {
     expect(saved.conversations[ID]?.messages.map((m) => m.text)).toEqual(['An earlier question']);
   });
 
-  it('keeps what the person is typing next in the box, apart from the held words', () => {
+  it('keeps what the person typed after sending, under the held words, rather than losing one', () => {
     useChatStore.setState({ drafts: { [ID]: 'a follow-up' } });
     const saved = useChatStore.persist.getOptions().partialize?.(useChatStore.getState()) as {
       drafts: Record<string, string>;
     };
-    expect(saved.drafts[ID]).toBe('a follow-up');
+    expect(saved.drafts[ID]).toBe(`${WORDS}\n\na follow-up`);
+    // The same words twice are not doubled.
+    useChatStore.setState({ drafts: { [ID]: WORDS } });
+    const again = useChatStore.persist.getOptions().partialize?.(useChatStore.getState()) as {
+      drafts: Record<string, string>;
+    };
+    expect(again.drafts[ID]).toBe(WORDS);
   });
 });
 

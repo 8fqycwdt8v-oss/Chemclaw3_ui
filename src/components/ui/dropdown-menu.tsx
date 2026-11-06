@@ -32,7 +32,7 @@ export function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
-          'z-50 min-w-44 overflow-hidden rounded-lg border border-border-subtle bg-surface-overlay p-1 shadow-md',
+          'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-44 overflow-y-auto rounded-lg border border-border-subtle bg-surface-overlay p-1 shadow-md',
           'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
           'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
           className,
@@ -144,7 +144,7 @@ export function DropdownMenuSubContent({
       <M.SubContent
         sideOffset={4}
         className={cn(
-          'z-50 min-w-44 overflow-hidden rounded-lg border border-border-subtle bg-surface-overlay p-1 shadow-md',
+          'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-44 overflow-y-auto rounded-lg border border-border-subtle bg-surface-overlay p-1 shadow-md',
           'data-[state=open]:animate-in data-[state=open]:fade-in-0',
           'data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
           className,

@@ -2373,9 +2373,11 @@ export const useChatStore = create<ChatState>()(
           if (text && conversations[id]) drafts[id] = text;
         }
         // A message still waiting for a slot is not sent by the next boot, but its words come back
-        // in the box rather than vanishing with the page.
+        // in the box rather than vanishing with the page. What was typed after it stays too, under it.
         for (const [id, held] of Object.entries(state.heldSends)) {
-          if (conversations[id] && !drafts[id]) drafts[id] = held.text;
+          if (!conversations[id]) continue;
+          const typed = drafts[id];
+          drafts[id] = !typed || typed === held.text ? held.text : `${held.text}\n\n${typed}`;
         }
 
         return {

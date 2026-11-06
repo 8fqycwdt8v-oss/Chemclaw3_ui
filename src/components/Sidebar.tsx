@@ -541,7 +541,14 @@ export function ConversationRow({
               {/* After the title, so the row's name starts with it. */}
               <span className="sr-only-live">{STATE_LABEL[status.state]}</span>
             </span>
-            <span className="mt-0.5 block truncate text-2xs text-ink-subtle">
+            {/* A wait in line is a sentence ("Waiting for a free slot on the server"): two lines, not
+                cut at "on the serv…". Every other status is short and stays on one. */}
+            <span
+              className={cn(
+                'mt-0.5 block text-2xs text-ink-subtle',
+                status.state === 'in_line' ? 'line-clamp-2 break-words' : 'truncate',
+              )}
+            >
               {project && <span className="text-ink-muted">{project.name} · </span>}
               <LiveLine
                 status={status}

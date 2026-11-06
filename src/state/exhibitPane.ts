@@ -117,6 +117,11 @@ interface ExhibitPaneState {
   takeFocusRequest: () => boolean;
   /** A conversation was deleted: its chips and its session's focus go with it. */
   dropConversation: (conversationId: string, sessionId: string | null) => void;
+  /**
+   * An artefact was deleted: it is no longer in front of `sessionId`, and no conversation holds a
+   * chip for it. The pane then falls back to the first one the list still has.
+   */
+  forgetExhibit: (sessionId: string, exhibitId: string) => void;
   /** Every conversation was deleted. */
   dropAll: () => void;
   removeRef: (conversationId: string, exhibitId: string) => void;
@@ -302,6 +307,19 @@ export const useExhibitPane = create<ExhibitPaneState>()(
           const focus = { ...s.focus };
           if (sessionId) delete focus[sessionId];
           return { refs, focus };
+        });
+      },
+      forgetExhibit(sessionId, exhibitId) {
+        set((s) => {
+          const focus = { ...s.focus };
+          if (focus[sessionId]?.exhibitId === exhibitId) delete focus[sessionId];
+          const refs = Object.fromEntries(
+            Object.entries(s.refs).map(([conversation, held]) => [
+              conversation,
+              held.filter((ref) => ref.exhibit_id !== exhibitId),
+            ]),
+          );
+          return { focus, refs };
         });
       },
       dropAll() {

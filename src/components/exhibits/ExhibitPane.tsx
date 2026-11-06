@@ -55,12 +55,14 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { EmptyState, Loading } from '@/components/chem/Feedback';
 import { cn } from '@/lib/utils';
 import { KindIcon, UNTITLED, editedBy, kindLabel } from './kind.tsx';
 import { RebasePrompt } from './RebasePrompt.tsx';
+import { DeleteExhibit, canDeleteExhibit } from './DeleteExhibit.tsx';
 import { Resizer } from './Resizer.tsx';
 import { fileStem, sdfOf, svgFileOf } from './exports.ts';
 import { ChartView } from './views/ChartView.tsx';
@@ -526,6 +528,9 @@ function ExhibitDetail({
   const editing = useExhibitEdits((s) => hasUnsavedEdit(s, sessionId, header.exhibit_id));
   const [comparing, setComparing] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  // A conversation with a `membership` is somebody else's; the reader owns the others.
+  const isMember = useChatStore((s) => Boolean(s.conversations[conversationId]?.membership));
   const [printing, setPrinting] = useState(false);
   // Each message is held with the revision it was about, and shown only on that one.
   const [problemAt, setProblemAt] = useState<{ at: number; message: string } | null>(null);
@@ -738,8 +743,29 @@ function ExhibitDetail({
                 >
                   Make a protocol
                 </DropdownMenuItem>
+                {canDeleteExhibit(view, viewer, isMember) && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-danger-ink focus:text-danger-ink"
+                      onSelect={() => setDeleting(true)}
+                    >
+                      Delete…
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
+          )}
+          {!readOnly && canDeleteExhibit(view, viewer, isMember) && (
+            <DeleteExhibit
+              sessionId={sessionId}
+              view={view}
+              revisionCount={Math.max(revisions.length, 1)}
+              open={deleting}
+              onOpenChange={setDeleting}
+              onProblem={setProblem}
+            />
           )}
         </div>
         {asked && (

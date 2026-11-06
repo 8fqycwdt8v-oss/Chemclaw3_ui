@@ -69,8 +69,11 @@ export type Note =
   /** A run began again: an ending held for an earlier launch of it is out of date. */
   | { kind: 'job_started'; jobId: string; sessionId: string; seq?: string }
   | { kind: 'awaiting'; event: AwaitingAnswerEvent }
-  /** An artefact moved in a watched session; the receiver refetches that session's list. */
-  | { kind: 'exhibit'; sessionId: string }
+  /**
+   * An artefact moved in a watched session; the receiver refetches that session's list. `deleted`
+   * names the artefact when it was removed, so the receiver drops what it held for it.
+   */
+  | { kind: 'exhibit'; sessionId: string; deleted?: string }
   | { kind: 'health'; failing: readonly string[]; throttled: boolean }
   /**
    * A snapshot of `GET /activity` some tab just read, so the others need not read their own.
@@ -202,7 +205,7 @@ export function isNote(note: unknown): note is Note {
       );
     }
     case 'exhibit':
-      return isString(note.sessionId);
+      return isString(note.sessionId) && (note.deleted === undefined || isString(note.deleted));
     case 'health':
       return (
         Array.isArray(note.failing) &&

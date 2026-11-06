@@ -579,6 +579,8 @@ function traceEntryFor(event: ChemclawEvent): TraceEntry | null {
     // A trace row rather than a message field, so the artefact card sits beside result blocks and
     // repeated revisions stay in order.
     case 'exhibit':
+      // A removed artefact has no card; the push stream, not a turn, is where a delete arrives.
+      if (event.op === 'deleted') return null;
       return {
         ...base,
         kind: 'exhibit',

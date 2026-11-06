@@ -58,6 +58,11 @@ export function setDocumentEdit(
   });
 }
 
+/** The artefact was deleted: an edit of it has nothing left to be saved onto. */
+export function dropEdit(sessionId: string, exhibitId: string): void {
+  setDocumentEdit(sessionId, exhibitId, null);
+}
+
 /** The conversation was deleted: its edits go with it. */
 export function dropEditsForSession(sessionId: string): void {
   const prefix = `${sessionId}\u0000`;

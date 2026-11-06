@@ -159,7 +159,7 @@ function applyNote(note: Note): void {
     case 'exhibit':
       // Refetch, never open: a push is somebody else's act, not an answer to a question this
       // reader asked, so it must not take a column of their screen. See `exhibitPushed`.
-      exhibitPushed(note.sessionId);
+      exhibitPushed(note.sessionId, note.deleted);
       return;
     case 'activity':
       adoptSharedActivity(note.activity, note.readAt, note.at);

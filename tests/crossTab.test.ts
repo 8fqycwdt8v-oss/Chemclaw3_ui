@@ -10,7 +10,10 @@ const KEY = 'chemclaw3.chat.v2.anon';
 
 async function freshStore() {
   vi.resetModules();
-  return await import('../src/state/chatStore.ts');
+  const store = await import('../src/state/chatStore.ts');
+  // The listener travels in its own chunk.
+  await import('../src/state/crossTab.ts');
+  return store;
 }
 
 function counted() {

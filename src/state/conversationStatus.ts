@@ -427,33 +427,20 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
   };
 }
 
-interface Memo {
-  conv: Conversation;
-  turn: LiveTurn | undefined;
-  held: HeldSend | undefined;
-  /** The turns map, remembered only while a message is held (its words count them). */
-  turns: unknown;
-  feed: readonly JobFeedItem[];
-  viewer: string | null;
-  jobs: unknown;
-  sessions: unknown;
-  requests: unknown;
-  status: ConversationStatus;
-}
-
-const memos = new Map<string, Memo>();
+const memos = new Map<string, { deps: readonly unknown[]; status: ConversationStatus }>();
+const MAX_MEMOS = 1_000;
 
 /** How many statuses `statusOf` has worked out rather than remembered, for tests of that. */
 let computations = 0;
 export const statusComputations = (): number => computations;
-const MAX_MEMOS = 1_000;
 
 /**
  * `conversationStatus` for a conversation of the store, remembered while nothing it reads has
  * changed. A token changes one conversation's messages and nothing else, so every surface that
  * walks all conversations (the strip, the sidebar, the title, the switcher) recomputes one status
  * per token instead of all of them. Keyed on the identity of each input: the conversation (its
- * messages), its turn and held message, the feed, the viewer, and the known-run maps.
+ * messages), its turn and held message (and the turns map while one is held, since its words count
+ * them), the feed, the viewer, and the known-run maps.
  */
 export function statusOf(s: ChatState, id: string, viewing: boolean): ConversationStatus | null {
   const conv = Object.hasOwn(s.conversations, id) ? s.conversations[id] : undefined;
@@ -461,38 +448,24 @@ export function statusOf(s: ChatState, id: string, viewing: boolean): Conversati
   const known = useKnownJobs.getState();
   const screen = viewing && s.screenId === id;
   const key = screen ? `${id}\u0000v` : id;
-  const turn = s.turns[id];
   const held = s.heldSends[id];
+  const deps = [
+    conv,
+    s.turns[id],
+    held,
+    held ? s.turns : null,
+    s.jobFeed,
+    s.viewer,
+    known.jobs,
+    known.sessions,
+    known.awaitingRequests,
+  ];
   const hit = memos.get(key);
-  if (
-    hit &&
-    hit.conv === conv &&
-    hit.turn === turn &&
-    hit.held === held &&
-    hit.turns === (held ? s.turns : null) &&
-    hit.feed === s.jobFeed &&
-    hit.viewer === s.viewer &&
-    hit.jobs === known.jobs &&
-    hit.sessions === known.sessions &&
-    hit.requests === known.awaitingRequests
-  ) {
-    return hit.status;
-  }
+  if (hit && hit.deps.every((dep, i) => dep === deps[i])) return hit.status;
   computations += 1;
   const status = conversationStatus(conv, statusContext(s, id, viewing));
   if (memos.size >= MAX_MEMOS) memos.clear();
-  memos.set(key, {
-    conv,
-    turn,
-    held,
-    turns: held ? s.turns : null,
-    feed: s.jobFeed,
-    viewer: s.viewer,
-    jobs: known.jobs,
-    sessions: known.sessions,
-    requests: known.awaitingRequests,
-    status,
-  });
+  memos.set(key, { deps, status });
   return status;
 }
 

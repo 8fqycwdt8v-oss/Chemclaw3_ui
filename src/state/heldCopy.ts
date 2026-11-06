@@ -8,13 +8,9 @@
 import { MAX_PARALLEL_TURNS } from './turns.ts';
 import type { HeldSend } from './types.ts';
 
-/** Whether the service, not this browser's count, is what the message waits on. */
-export const heldByService = (held: Pick<HeldSend, 'attempts' | 'retryAt'>): boolean =>
-  held.attempts > 0 || held.retryAt !== null;
-
 /** `Waiting for a free slot on the server`, or the browser's own count of running answers. */
 export function heldLine(held: Pick<HeldSend, 'attempts' | 'retryAt'>, running: number): string {
-  return heldByService(held)
+  return held.attempts > 0 || held.retryAt !== null
     ? 'Waiting for a free slot on the server'
     : `Waiting for a free slot — ${running} of ${MAX_PARALLEL_TURNS} answers are running`;
 }

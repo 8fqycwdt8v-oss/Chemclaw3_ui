@@ -165,10 +165,8 @@ export const useKnownJobs = create<KnownJobsState>()((set) => ({
   endTurn(sessionId) {
     turnEndedAt.delete(sessionId);
     turnEndedAt.set(sessionId, Date.now());
-    if (turnEndedAt.size > MAX_ENDED_TURNS) {
-      const oldest = turnEndedAt.keys().next().value;
-      if (oldest !== undefined) turnEndedAt.delete(oldest);
-    }
+    if (turnEndedAt.size > MAX_ENDED_TURNS)
+      turnEndedAt.delete([...turnEndedAt.keys()][0] as string);
     set((s) => {
       const held = s.sessions[sessionId];
       if (!held?.turnRunning) return {};

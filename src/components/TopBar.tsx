@@ -7,7 +7,7 @@
 
 import { announceStatus } from '../state/announce.ts';
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Bell, Keyboard, Menu, RefreshCw, Search, UserRound, X } from 'lucide-react';
+import { Bell, Menu, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import { config } from '../env.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { keys, useApiQuery } from '../api/queryClient.ts';
@@ -158,7 +158,7 @@ export function TopBar({
     const before = lastHealth.current;
     lastHealth.current = health;
     if (health === 'down' && before !== 'down') announceStatus('Can’t reach the service.');
-    else if (health === 'ok' && before === 'down') announceStatus('Reconnected to the service.');
+    else if (health === 'ok' && before === 'down') announceStatus('Reconnected.');
   }, [health]);
 
   const account = auth.account;
@@ -372,10 +372,7 @@ export function TopBar({
                 Notifications
               </DropdownMenuItem>
               {onShowShortcuts && (
-                <DropdownMenuItem onSelect={onShowShortcuts}>
-                  <Keyboard />
-                  Keyboard shortcuts
-                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onShowShortcuts}>Keyboard shortcuts</DropdownMenuItem>
               )}
               <ConfirmDialog
                 trigger={

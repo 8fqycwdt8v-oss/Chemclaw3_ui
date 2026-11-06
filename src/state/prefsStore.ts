@@ -8,6 +8,7 @@
  */
 
 import { create } from 'zustand';
+import { forgetKeysUnder } from './storageKeys.ts';
 
 const STORAGE_KEY = 'chemclaw3.draw-structures';
 /** The opt-in to notification details, stored per account (`<base>.<oid>`, `anon` before sign-in). */
@@ -76,12 +77,6 @@ export const usePrefsStore = create<PrefsState>()((set) => ({
 
 /** Remove every account's notification-details choice, and the unscoped one an earlier build wrote. */
 export function forgetNotifyDetails(): void {
-  try {
-    for (const key of Object.keys(localStorage)) {
-      if (key === DETAILS_KEY || key.startsWith(`${DETAILS_KEY}.`)) localStorage.removeItem(key);
-    }
-  } catch {
-    // Blocked storage holds nothing to forget.
-  }
+  forgetKeysUnder(DETAILS_KEY);
   usePrefsStore.setState({ notifyDetails: false });
 }

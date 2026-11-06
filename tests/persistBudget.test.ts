@@ -25,7 +25,9 @@ const KEY = 'chemclaw3.chat.v2.anon';
  */
 async function freshStore() {
   vi.resetModules();
-  return await import('../src/state/chatStore.ts');
+  const store = await import('../src/state/chatStore.ts');
+  await import('../src/state/crossTab.ts');
+  return store;
 }
 
 /** A `localStorage` with a real budget, refusing the way a browser does. */

@@ -86,7 +86,7 @@ export function clockOffset(
   sentAt: number,
   receivedAt: number,
 ): number {
-  const said = generatedAt ? Date.parse(generatedAt) : dateHeader ? Date.parse(dateHeader) : NaN;
+  const said = Date.parse(generatedAt ?? dateHeader ?? '');
   if (!Number.isFinite(said)) return 0;
   const offset = said - (sentAt + receivedAt) / 2;
   // A date a day off is not a skewed clock but a stale or fixed one: believed, it would move

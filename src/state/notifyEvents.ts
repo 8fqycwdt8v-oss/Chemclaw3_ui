@@ -263,20 +263,13 @@ function shownElsewhere(event: NotifyEvent): boolean {
   );
 }
 
-/** Notifications posted and not yet closed, so a sign-out can take them down. Bounded. */
-const posted = new Map<string, Notification>();
-const MAX_POSTED = 20;
+/** Notifications posted, newest last and bounded, so a sign-out can take them down. */
+let posted: Notification[] = [];
 
 /** Close every notification this tab posted: their text belongs to the account that is leaving. */
 export function closeAllNotifications(): void {
-  for (const notification of posted.values()) {
-    try {
-      notification.close();
-    } catch {
-      // Already gone.
-    }
-  }
-  posted.clear();
+  for (const notification of posted) notification.close();
+  posted = [];
 }
 resetWithHistory(closeAllNotifications);
 
@@ -316,17 +309,11 @@ export function deliver(event: NotifyEvent): void {
       body: details ? body : genericBodyOf(event),
       tag: event.tag,
     });
-    posted.delete(event.tag);
-    posted.set(event.tag, notification);
-    if (posted.size > MAX_POSTED) {
-      const oldest = posted.keys().next().value;
-      if (oldest !== undefined) posted.delete(oldest);
-    }
+    posted = [...posted, notification].slice(-20);
     notification.onclick = () => {
       window.focus();
       if (event.conversationId) openPath(`/c/${event.conversationId}`);
       notification.close();
-      posted.delete(event.tag);
     };
   } catch {
     // Some engines refuse to construct one outside a service worker; the title count remains.

@@ -209,6 +209,12 @@ export interface Route {
    */
   background?: boolean;
   /**
+   * True for a read the person makes by hand and the page also repeats on a timer (the tracker's
+   * look at an open run, a shared conversation's queue): it is `background` only when the request
+   * says so with `x-chemclaw-poll: 1` (`POLL_HEADER`, honoured on these routes only), and renews the idle clock otherwise.
+   */
+  pollable?: boolean;
+  /**
    * True for the streams held per signed-in session without limit from the service's side: the
    * BFF counts them and refuses the one past `MAX_EVENT_STREAMS_PER_SESSION`.
    */
@@ -301,6 +307,7 @@ export const ROUTES: readonly Route[] = [
     pattern: new RegExp(`^/api/sessions/${SID}/queue$`),
     target: (m) => `/sessions/${m[1]}/queue`,
     sse: false,
+    pollable: true,
   },
   // Reattach to a running turn after `stream_lagged`, or follow another member's; SSE.
   {
@@ -316,6 +323,7 @@ export const ROUTES: readonly Route[] = [
     target: (m) => `/sessions/${m[1]}/events`,
     sse: true,
     background: true,
+    capped: true,
   },
   // The ONE per-user event stream: every conversation's job starts and endings, open questions and
   // artefact writes, read by cursor and claiming nothing. SSE, and holds one of the same per-user
@@ -471,6 +479,7 @@ export const ROUTES: readonly Route[] = [
     target: (m) => `/jobs/${m[1]}`,
     query: onlySessionId,
     sse: false,
+    pollable: true,
   },
   {
     method: 'DELETE',
@@ -645,6 +654,8 @@ export interface ResolvedRoute {
   background: boolean;
   /** See `Route.capped`. */
   capped: boolean;
+  /** See `Route.pollable`. */
+  pollable: boolean;
   /**
    * The route's shape (`/sessions/{id}/messages`), used as the log/metrics label so ids never
    * become series.
@@ -695,6 +706,7 @@ export function resolveRoute(method: string, path: string, search = ''): Resolve
         public: route.public === true,
         background: route.background === true,
         capped: route.capped === true,
+        pollable: route.pollable === true,
         template: route.target(templateGroups(route)),
       };
     }

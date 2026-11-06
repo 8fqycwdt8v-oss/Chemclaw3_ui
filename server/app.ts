@@ -12,6 +12,7 @@ import http from 'node:http';
 import { existsSync } from 'node:fs';
 import sirv from 'sirv';
 import { cfg, isRdkitWorkerScript, RDKIT_WORKER_CSP } from './config.ts';
+import { POLL_HEADER } from '../shared/auth.ts';
 import { resolveRoute } from './routes.ts';
 import { proxy } from './proxy.ts';
 import { serveConfigJs } from './runtimeConfig.ts';
@@ -221,7 +222,14 @@ function proxyAsSession(
   auth: AuthService,
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  route: { path: string; sse: boolean; upload: boolean; background: boolean; capped: boolean },
+  route: {
+    path: string;
+    sse: boolean;
+    upload: boolean;
+    background: boolean;
+    capped: boolean;
+    pollable: boolean;
+  },
   query: string,
   trace: RequestTrace,
   eventStreams: Map<string, number>,
@@ -232,21 +240,19 @@ function proxyAsSession(
     return;
   }
   // A read the page makes on its own schedule does not count as the person being there.
-  const session = auth.sessionFor(req, { touch: !route.background });
+  const background = route.background || (route.pollable && req.headers[POLL_HEADER] === '1');
+  const session = auth.sessionFor(req, { touch: !background });
   if (!session) {
     authEventRecorded('session_missing');
     res.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end('{"detail":"sign-in required","code":"session_required"}');
     return;
   }
-  if (route.capped && !holdEventStream(eventStreams, session.id, res)) {
+  // Per account, not per session: signing in again must not double what one person may hold.
+  if (route.capped && !holdEventStream(eventStreams, session.account.id, res)) {
     // Not `Retry-After`: that is the request limiter's word, and waiting does not free a slot that
     // another tab of this person holds. The header says which refusal this is.
-    log.warn('refused event stream over the per-session cap', {
-      route: trace.route,
-      cap: MAX_EVENT_STREAMS_PER_SESSION,
-      correlation_id: trace.correlationId,
-    });
+    warnStreamCap(session.account.id, trace);
     res.writeHead(429, {
       'content-type': 'application/json',
       'cache-control': 'no-store',
@@ -270,7 +276,7 @@ function proxyAsSession(
           renew: (refused) => auth.custody.renewAfterRefusal(session, refused),
           replayable: !route.upload,
           watch: (end) => auth.sessions.watch(session, end),
-          touch: route.background ? () => undefined : () => void auth.sessions.get(session.id),
+          touch: background ? () => undefined : () => void auth.sessions.get(session.id),
           touchEveryMs: Math.max(250, Math.min(60_000, cfg.sessionIdleMs / 4)),
           endedSetCookie: clearCookie(cfg.sessionCookieName, {
             secure: cfg.cookieSecure,
@@ -304,7 +310,8 @@ function proxyAsSession(
 }
 
 /**
- * How many `GET /events` streams one signed-in session may hold at once. The service caps a
+ * How many event streams (`GET /events` and a conversation's `GET /sessions/{id}/events`) one
+ * account may hold at once through this process, whatever sessions it has. The service caps a
  * person's streams, but cannot tell this process's tabs apart, so a runaway page (or a script with
  * a cookie) would otherwise open as many as the pool allows. One tab holds one; the margin is for
  * a reconnect that overlaps the stream it replaces.
@@ -314,8 +321,24 @@ export const MAX_EVENT_STREAMS_PER_SESSION = 6;
 /** The header that tells a refusal for the stream cap from one for the request limiter. */
 export const STREAM_CAP_HEADER = 'x-chemclaw-stream-cap';
 
+/** One warning per account per interval: a page in a retry loop must not fill the log. */
+const STREAM_CAP_WARN_EVERY_MS = 10_000;
+const lastStreamCapWarn = new Map<string, number>();
+
+function warnStreamCap(accountId: string, trace: RequestTrace): void {
+  const now = Date.now();
+  if (now - (lastStreamCapWarn.get(accountId) ?? 0) < STREAM_CAP_WARN_EVERY_MS) return;
+  if (lastStreamCapWarn.size > 1_000) lastStreamCapWarn.clear();
+  lastStreamCapWarn.set(accountId, now);
+  log.warn('refused event stream over the per-account cap', {
+    route: trace.route,
+    cap: MAX_EVENT_STREAMS_PER_SESSION,
+    correlation_id: trace.correlationId,
+  });
+}
+
 /**
- * Count one more stream for a session, or say it is over the cap. The slot is given back exactly
+ * Count one more stream for an account, or say it is over the cap. The slot is given back exactly
  * once when the response closes however it ends (finished, aborted, answered early with an error,
  * ended with its session), so a refused or abandoned request cannot leak one.
  */

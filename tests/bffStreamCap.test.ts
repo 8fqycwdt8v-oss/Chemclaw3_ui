@@ -104,15 +104,14 @@ describe('the per-session cap on the user stream', () => {
     await settled();
   });
 
-  it('does not count a stream of another route, and gives back the slot of one given up on before it was answered', async () => {
+  it('counts a conversation’s stream too, and gives back the slot of one given up on before it was answered', async () => {
     const cookie = await signedIn();
     const held = [];
     for (let i = 0; i < CAP; i += 1) held.push(await open(cookie));
-    // The per-conversation stream is a different route with the service's own cap.
+    // The per-conversation stream counts toward the same account total.
     const sid = 'a'.repeat(32);
     const conversation = await open(cookie, `/api/sessions/${sid}/events`);
-    expect(conversation.res.status).toBe(200);
-    conversation.abort();
+    expect(conversation.res.status).toBe(429);
     for (const stream of held) stream.abort();
     await settled();
 

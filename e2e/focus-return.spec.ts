@@ -215,8 +215,6 @@ for (const overlay of OVERLAYS) {
     for (let i = 0; i < (overlay.escapes ?? 1); i += 1) {
       // A layer finishes opening (and takes focus) before Escape means anything, and finishes
       // closing (and hands focus on) before the next one does.
-      // The first layer takes focus into itself; a later one is entered from the layer under it,
-      // so only that focus has landed somewhere real.
       await expect
         .poll(() =>
           page.evaluate(
@@ -233,9 +231,20 @@ for (const overlay of OVERLAYS) {
       const before = await page.evaluateHandle(() => document.activeElement);
       await page.keyboard.press('Escape');
       if (i < (overlay.escapes ?? 1) - 1) {
+        // The layer that held focus is gone and focus has landed on the one beneath it; a frame
+        // later its own handlers are attached.
         await expect
-          .poll(() => page.evaluate((el) => document.activeElement !== el, before))
+          .poll(() =>
+            page.evaluate(
+              (el) => !el?.isConnected && document.activeElement !== document.body,
+              before,
+            ),
+          )
           .toBe(true);
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
       }
     }
 

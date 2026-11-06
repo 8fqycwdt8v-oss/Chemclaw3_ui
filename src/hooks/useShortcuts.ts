@@ -66,7 +66,12 @@ export function useShortcuts(shortcuts: Shortcut[]): void {
       // Skip while a modal is open: window listeners ignore focus traps, so a shortcut could
       // navigate away and lose an editor's unsaved draft (SPA navigation fires no `beforeunload`).
       // Radix sets `data-scroll-locked` on `<body>` exactly while a modal owns the screen.
-      if (document.body.hasAttribute('data-scroll-locked')) return;
+      // A menu is not modal and sets no lock, but it owns the arrow keys while it is open.
+      if (
+        document.body.hasAttribute('data-scroll-locked') ||
+        document.querySelector('[data-radix-menu-content]')
+      )
+        return;
       const mod = e.metaKey || e.ctrlKey;
       for (const shortcut of shortcuts) {
         if (e.key.toLowerCase() !== shortcut.key) continue;

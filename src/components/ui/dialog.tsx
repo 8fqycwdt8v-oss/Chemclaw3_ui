@@ -5,6 +5,7 @@
 
 import { Dialog as D } from 'radix-ui';
 import { cn } from '@/lib/utils';
+import { useReturnFocus } from './returnFocus';
 
 export const Dialog = D.Root;
 
@@ -19,6 +20,7 @@ export function DialogContent({
   title: string;
   description: string;
 }): React.JSX.Element {
+  const focus = useReturnFocus(props);
   return (
     <D.Portal>
       <D.Overlay
@@ -38,6 +40,7 @@ export function DialogContent({
           className,
         )}
         {...props}
+        {...focus}
       >
         <D.Title className="sr-only-live">{title}</D.Title>
         <D.Description className="sr-only-live">{description}</D.Description>

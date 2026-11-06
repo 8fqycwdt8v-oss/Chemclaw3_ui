@@ -15,14 +15,22 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 export default function NotificationsPanel({
   open,
   onOpenChange,
+  returnFocusTo,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** What held the menu that opened this: the menu item is gone by the time the panel closes. */
+  returnFocusTo?: React.RefObject<HTMLElement | null>;
 }): React.JSX.Element {
   const history = useToasts((s) => s.history);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (!returnFocusTo?.current) return;
+          event.preventDefault();
+          returnFocusTo.current.focus();
+        }}
         title="Notifications"
         description="The notices from this session, newest first, and the notification settings."
       >

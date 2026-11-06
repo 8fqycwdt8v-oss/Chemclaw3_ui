@@ -6,6 +6,7 @@
 import { Dialog as D } from 'radix-ui';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useReturnFocus } from './returnFocus';
 
 export const Sheet = D.Root;
 export const SheetTrigger = D.Trigger;
@@ -36,6 +37,7 @@ export function SheetContent({
   /** Required: Radix warns without a title, and a screen reader needs the panel named. */
   title: string;
 }): React.JSX.Element {
+  const focus = useReturnFocus(props);
   return (
     <D.Portal>
       <D.Overlay
@@ -57,6 +59,7 @@ export function SheetContent({
           className,
         )}
         {...props}
+        {...focus}
       >
         <D.Title className="sr-only-live">{title}</D.Title>
         <D.Close

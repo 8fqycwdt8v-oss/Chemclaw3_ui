@@ -28,23 +28,15 @@ export const SANDBOX_MAX_HEIGHT = 4_000;
 export const SANDBOX_READY_TIMEOUT_MS = 5_000;
 
 /**
- * Where the README is read from when `DOCS_BASE_URL` is unset; the "How the sandbox works" link
- * resolves `README.md#html-sandbox-artefacts` against it: this repository on the NAS Gitea, where
- * the code lives. A deployment that cannot reach it points this at its own copy, e.g. an
- * internal mirror.
+ * The README's sandbox section, resolved against a docs base (absolute, or a path on this origin).
+ * The BFF always sends one (`server/config.ts` holds the default), so an empty base only happens
+ * with no BFF at all, and the link is then relative to the page.
  */
-export const DEFAULT_DOCS_BASE_URL =
-  'http://git-server.internal:3030/robert/Chemclaw3_ui/src/branch/main/';
-
-/** The README's sandbox section, resolved against a docs base (absolute, or a path on this origin). */
 export function sandboxDocsUrl(base: string, pageUrl: string): string {
   try {
-    return new URL(
-      'README.md#html-sandbox-artefacts',
-      new URL(base || DEFAULT_DOCS_BASE_URL, pageUrl),
-    ).href;
+    return new URL('README.md#html-sandbox-artefacts', new URL(base, pageUrl)).href;
   } catch {
-    return new URL('README.md#html-sandbox-artefacts', DEFAULT_DOCS_BASE_URL).href;
+    return new URL('README.md#html-sandbox-artefacts', pageUrl).href;
   }
 }
 

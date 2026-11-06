@@ -6,8 +6,15 @@
 
 import { readFileSync } from 'node:fs';
 import { MAX_MESSAGE_CHARS, isUsableMessageCap } from '../shared/events.ts';
-import { DEFAULT_DOCS_BASE_URL } from '../shared/sandbox.ts';
 import { MIN_SHARED_POLL_MS, SHARED_POLL_MS, isUsablePollInterval } from '../shared/sharedPoll.ts';
+
+/**
+ * Where the README is read from when `DOCS_BASE_URL` is unset: this repository on the NAS Gitea,
+ * where the code lives. A deployment that cannot reach it points `DOCS_BASE_URL` at its own copy.
+ * Held here, not in `shared/`, so the browser bundle does not carry the string.
+ */
+export const DEFAULT_DOCS_BASE_URL =
+  'http://git-server.internal:3030/robert/Chemclaw3_ui/src/branch/main/';
 
 export type AuthMode = 'dev' | 'bff';
 

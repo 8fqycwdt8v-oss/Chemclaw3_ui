@@ -18,10 +18,6 @@ type TurnsSlice = Pick<ChatState, 'turns'>;
 /** How many turns this browser has running or being followed. */
 export const runningTurnCount = (s: TurnsSlice): number => Object.keys(s.turns).length;
 
-/** Whether `conversationId` has a turn of its own running here. */
-export const hasTurn = (s: TurnsSlice, conversationId: string): boolean =>
-  s.turns[conversationId] !== undefined;
-
 /** The conversation's lock, in the order a reader should be told: its own turn, then budgets. */
 export function composerLockFor(
   s: Pick<ChatState, 'turns' | 'budgetLocked' | 'accountLock'>,

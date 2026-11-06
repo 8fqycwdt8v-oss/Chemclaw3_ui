@@ -26,6 +26,7 @@ import type { AuthProvider } from '../auth/types.ts';
 import { MAX_BACKOFF_MS, backoff, sleep } from '../lib/backoff.ts';
 import { logger } from '../lib/logger.ts';
 import { readEventStream } from '../lib/sse.ts';
+import { resetWithHistory } from './chatStore.ts';
 import { ABSENT_STATUSES } from '../api/activity.ts';
 
 /**
@@ -154,6 +155,7 @@ export const userStreamAbsent = (): boolean => absent;
 export function resetUserStreamProbe(): void {
   absent = false;
 }
+resetWithHistory(resetUserStreamProbe);
 
 /** What a 404 on the route does, for a test of the per-conversation fallback. */
 export function markUserStreamAbsent(): void {

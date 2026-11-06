@@ -1290,6 +1290,7 @@ export function resetWithHistory(reset: () => void): void {
  */
 export function forgetLocalHistory(opts?: { stopped?: boolean }): void {
   useChatStore.getState().clearAll(opts);
+  supersededRuns.clear();
   // Everything else this browser keeps about the account that is not in this store (the project
   // list, the read of the activity snapshot, which projects' conversations were paged in, which
   // groups were folded). Registered by the modules that own it, so this file imports none of them.

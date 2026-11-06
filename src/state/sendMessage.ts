@@ -98,9 +98,9 @@ export interface SendOptions {
   heldSince?: number;
 }
 
-/** Whether `conversationId` is the conversation the reader is looking at. */
+/** Whether `conversationId` is the conversation the route is showing (not merely the last opened). */
 const onScreen = (conversationId: string): boolean =>
-  useChatStore.getState().activeId === conversationId;
+  useChatStore.getState().screenId === conversationId;
 
 /**
  * A progress line for the polite live region, said only for the conversation on screen: with

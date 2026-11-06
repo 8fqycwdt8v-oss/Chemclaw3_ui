@@ -3,7 +3,7 @@
  * conversations from another device appear; a local title wins. Rows carry their status
  * (`StatusGlyph`, a live line); what needs the person is pinned above the rest; with projects
  * (`api/projects.ts`) the list is grouped by project. The panel body is shared by the persistent
- * column (>= lg) and the mobile Sheet, so navigation and "Reset app" are always reachable.
+ * column (>= lg) and the mobile Sheet, so navigation is always reachable.
  */
 
 import {

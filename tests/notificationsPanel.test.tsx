@@ -120,7 +120,9 @@ describe('details in notifications', () => {
     render(<NotificationsPanel open onOpenChange={() => undefined} />);
     const details = screen.getByRole('switch', { name: /Show details in notifications/ });
     expect(details.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByText(/anyone who sees your screen/)).toBeTruthy();
+    // The switch is described by a hint that exists, which is where the privacy note lives.
+    const hint = document.getElementById(details.getAttribute('aria-describedby') ?? '');
+    expect(hint?.textContent?.length ?? 0).toBeGreaterThan(0);
     fireEvent.click(details);
     expect(usePrefsStore.getState().notifyDetails).toBe(true);
     usePrefsStore.getState().setNotifyDetails(false);

@@ -9,6 +9,7 @@ import { forgetLocalHistory, newConversation, useChatStore } from '../src/state/
 import { conversationStatus } from '../src/state/conversationStatus.ts';
 import { BACKLOG_AGE_MS, checkJob } from '../src/state/jobReconcile.ts';
 import { useActivitySnapshot, useKnownJobs } from '../src/state/knownJobs.ts';
+import { usePrefsStore } from '../src/state/prefsStore.ts';
 import { useToasts } from '../src/state/toasts.ts';
 import type { StreamLeader } from '../src/state/jobStreamLeader.ts';
 
@@ -117,5 +118,12 @@ describe('forgetting local history', () => {
     expect(useKnownJobs.getState().jobs).toEqual({});
     expect(useActivitySnapshot.getState()).toMatchObject({ result: null, at: 0 });
     expect(useToasts.getState()).toMatchObject({ items: [], history: [] });
+  });
+
+  it('does not leave the details-in-notifications choice to the next person on the machine', () => {
+    usePrefsStore.getState().setNotifyDetails(true);
+    vi.spyOn(useChatStore.persist, 'clearStorage').mockImplementation(() => undefined);
+    forgetLocalHistory();
+    expect(usePrefsStore.getState().notifyDetails).toBe(false);
   });
 });

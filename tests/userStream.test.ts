@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthProvider } from '../src/auth/types.ts';
 import {
   createDeduper,
+  createHealthLatch,
   frameKey,
   newUserStreamMemory,
   resetUserStreamProbe,
@@ -393,6 +394,35 @@ describe('the user stream', () => {
     stop.abort();
     await run;
     await watch;
+  });
+});
+
+describe('the failing indicator’s latch', () => {
+  it('closes once, at the threshold, and opens once when the stream delivers', () => {
+    const changes: boolean[] = [];
+    const latch = createHealthLatch(3, (failing) => changes.push(failing));
+    expect([latch.failed(), latch.failed()]).toEqual([1, 2]);
+    expect(changes).toEqual([]);
+    expect(latch.failed()).toBe(3);
+    latch.failed();
+    latch.failed();
+    expect(changes).toEqual([true]);
+    latch.delivered();
+    latch.delivered();
+    expect(changes).toEqual([true, false]);
+  });
+
+  it('counts afresh after a delivery, so a blip after a recovery does not raise it', () => {
+    const changes: boolean[] = [];
+    const latch = createHealthLatch(3, (failing) => changes.push(failing));
+    latch.failed();
+    latch.failed();
+    latch.delivered();
+    latch.failed();
+    latch.failed();
+    expect(changes).toEqual([]);
+    latch.failed();
+    expect(changes).toEqual([true]);
   });
 });
 

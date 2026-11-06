@@ -148,6 +148,36 @@ export const newUserStreamMemory = (): UserStreamMemory => ({
 
 let absent = false;
 
+/**
+ * The failing indicator as a latch: it closes after `threshold` consecutive failed connects and
+ * opens again only when the stream delivers, so a blip never raises it and a recovery always
+ * clears it. Each change is reported once.
+ */
+export function createHealthLatch(
+  threshold: number,
+  report: (failing: boolean) => void,
+): { failed(): number; delivered(): void } {
+  let failures = 0;
+  let reporting = false;
+  return {
+    failed() {
+      failures += 1;
+      if (failures >= threshold && !reporting) {
+        reporting = true;
+        report(true);
+      }
+      return failures;
+    },
+    delivered() {
+      failures = 0;
+      if (reporting) {
+        reporting = false;
+        report(false);
+      }
+    },
+  };
+}
+
 /** Whether the service was found to have no user stream. */
 export const userStreamAbsent = (): boolean => absent;
 
@@ -175,28 +205,24 @@ export async function runUserStream(
   let attempt = 0;
   let consecutive429 = 0;
   let reauthed = false;
+  const latch = createHealthLatch(USER_STREAM_FAILURES_BEFORE_REPORTING, (failing) =>
+    sink.health(failing),
+  );
+  /** Failed connects since the stream last delivered, for the backoff choice below. */
   let failures = 0;
-  let reporting = false;
 
   const failed = (reason: string, status?: number): void => {
-    failures += 1;
+    failures = latch.failed();
     logger.warn('userstream.connect_failed', {
       reason,
       ...(status ? { status } : {}),
       attempt: failures,
     });
-    if (failures >= USER_STREAM_FAILURES_BEFORE_REPORTING && !reporting) {
-      reporting = true;
-      sink.health(true);
-    }
   };
   const delivering = (): void => {
     reauthed = false;
     failures = 0;
-    if (reporting) {
-      reporting = false;
-      sink.health(false);
-    }
+    latch.delivered();
   };
 
   while (!signal.aborted) {

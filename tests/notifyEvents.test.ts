@@ -108,6 +108,7 @@ beforeEach(() => {
     conversations: { c1: c, c2: { ...conv({ id: 'c2', title: 'Other' }) } },
     order: ['c1', 'c2'],
     activeId: 'c2',
+    screenId: null,
     notifyOnJobComplete: true,
   });
   hide(false);

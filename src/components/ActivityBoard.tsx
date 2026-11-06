@@ -36,9 +36,6 @@ import { Button } from '@/components/ui/button';
 import { Loading } from '@/components/chem/Feedback';
 import { cn } from '@/lib/utils';
 
-/** How often the account-wide snapshot is read while the board is open and in front. */
-export const BOARD_POLL_MS = 20_000;
-
 /** The two lanes a project card holds; each says its state in words and in an icon. */
 const LANES: {
   lane: CardLane;
@@ -344,22 +341,15 @@ export function ActivityBoard(): React.JSX.Element {
   const totals = boardTotals(model);
   const [asked, setAsked] = useState(false);
 
-  // Read the account-wide snapshot now and gently while the board is open and in front.
+  // Read the account-wide snapshot on opening; the page's own poll keeps it current after that.
   useEffect(() => {
     if (!ready || !visible) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = (): void => {
-      void refreshActivity(auth).then(() => {
-        if (stopped) return;
-        setAsked(true);
-        timer = setTimeout(tick, BOARD_POLL_MS);
-      });
-    };
-    tick();
+    void refreshActivity(auth).then(() => {
+      if (!stopped) setAsked(true);
+    });
     return () => {
       stopped = true;
-      clearTimeout(timer);
     };
   }, [auth, ready, visible]);
 

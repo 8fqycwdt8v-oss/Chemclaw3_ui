@@ -90,7 +90,7 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
       reconcileTimer = undefined;
       void (async () => {
         const before = new Set(Object.keys(useKnownJobs.getState().jobs));
-        const result = await refreshActivity(auth);
+        const result = await refreshActivity(auth, { force: true });
         if (result.state !== 'ok' || !joined.isLeader()) return;
         const keyOf = (j: { jobId: string; sessionId: string }): string =>
           runKey(j.jobId, j.sessionId);
@@ -206,7 +206,7 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
       void reconcileAfterTakeover(joined, useChatStore.getState(), auth);
       // And what the account is running that this browser did not launch (another tab or
       // device); a service without the route changes nothing.
-      void refreshActivity(auth);
+      void refreshActivity(auth, { force: true });
     }
     if (!leading && held) {
       // Stood down: the next leader starts from the tail and reads the snapshot itself.

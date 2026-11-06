@@ -77,7 +77,11 @@ test('a toast hides itself, and not while the pointer is on it', async ({
   await expect(region).toBeHidden({ timeout: 15_000 });
 });
 
-test('a calculation that ends elsewhere is a toast too', async ({ page, request, isMobile }) => {
+test('a calculation that ends elsewhere is a card, not a second notice, and the history keeps it', async ({
+  page,
+  request,
+  isMobile,
+}) => {
   test.setTimeout(45_000);
   const jobId = `calc-${newSessionId().slice(0, 8)}`;
   await twoConversations(page, request, {
@@ -90,6 +94,14 @@ test('a calculation that ends elsewhere is a toast too', async ({ page, request,
     'Started the run',
   );
   await openConversation(page, isMobile, 'Beta');
-  const region = page.getByRole('region', { name: 'Notifications' });
-  await expect(region.getByText('Calculation finished')).toBeVisible({ timeout: 25_000 });
+  // One event, one surface: the card under the transcript says it, so no toast stacks on top.
+  const card = page.getByRole('region', { name: 'Finished background jobs' });
+  await expect(card.getByText(jobId)).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByRole('region', { name: 'Notifications' })).toHaveCount(0);
+
+  // Nothing that is gone from the screen is lost: the account menu lists it.
+  await page.getByRole('button', { name: /Account and build details/ }).click();
+  await page.getByRole('menuitem', { name: 'Notifications' }).click();
+  const history = page.getByRole('dialog', { name: 'Notifications' });
+  await expect(history.getByText('Calculation finished', { exact: true })).toBeVisible();
 });

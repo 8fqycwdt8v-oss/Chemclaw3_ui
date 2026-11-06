@@ -332,7 +332,6 @@ function GroupHeader({
                 type="button"
                 aria-expanded={open}
                 aria-controls={listId}
-                aria-label={summary ? `${title}, ${summary}` : title}
                 onClick={onToggle}
                 className="focus-ring flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-surface-raised/60"
               >
@@ -342,6 +341,8 @@ function GroupHeader({
                 <span className="min-w-0 flex-1 truncate font-semibold text-ink-muted">
                   {title}
                 </span>
+                {/* The counts are glyphs and numbers; in words they follow the name. */}
+                {summary && <span className="sr-only-live">{`, ${summary}`}</span>}
                 <GroupCounts running={group.running} news={group.news} />
               </button>
             </TooltipTrigger>

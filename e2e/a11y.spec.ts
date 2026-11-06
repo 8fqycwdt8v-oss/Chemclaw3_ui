@@ -433,7 +433,7 @@ for (const theme of ['light', 'dark'] as const) {
       test.skip(!isMobile, 'the drawer only exists below lg');
       await page.goto('/');
       await page.getByRole('button', { name: 'Conversations' }).click();
-      await expect(page.getByRole('button', { name: 'Reset app' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^More/ })).toBeVisible();
       await scan(page);
     });
 

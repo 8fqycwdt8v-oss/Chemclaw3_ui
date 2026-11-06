@@ -129,7 +129,7 @@ export function TopBar({
 
   return (
     <header className="border-b border-border-subtle bg-surface-raised/85 backdrop-blur-sm">
-      <div className="flex items-center gap-2 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-4">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-4">
         <Sheet open={drawer} onOpenChange={setDrawer}>
           <SheetTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label="Conversations" className="lg:hidden">
@@ -143,9 +143,8 @@ export function TopBar({
           </SheetContent>
         </Sheet>
 
-        {/* The app's only h1. On a very narrow bar the name gives way to what changes: the
-            attention strip and the controls. */}
-        <h1 className="text-sm font-semibold tracking-tight max-[420px]:sr-only">Chemclaw</h1>
+        {/* The app's only h1. On the narrowest bars the name gives way to the controls. */}
+        <h1 className="text-sm font-semibold tracking-tight max-[359px]:sr-only">Chemclaw</h1>
 
         <Tooltip>
           <TooltipTrigger asChild>
@@ -191,8 +190,11 @@ export function TopBar({
           </Badge>
         )}
 
-        {/* Always there, on a phone too: what needs the person, is running, or is new. */}
-        <AttentionStrip />
+        {/* Always there: what needs the person, is running, or is new. On a phone it takes the
+            row beneath, so no control has to give up its place for it. */}
+        <div className="order-last basis-full sm:order-none sm:basis-auto">
+          <AttentionStrip />
+        </div>
 
         <div className="ml-auto flex min-w-0 items-center gap-1">
           {onOpenSwitcher && (

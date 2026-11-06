@@ -175,7 +175,7 @@ describe('the search field', () => {
     setSwitcherOpener(open);
     seed([conv('One')]);
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: 'Open the quick switcher' }));
+    fireEvent.click(screen.getByRole('button', { name: /to open the quick switcher/ }));
     expect(open).toHaveBeenCalledTimes(1);
     // The filter is still there.
     expect(screen.getByRole('searchbox', { name: 'Search conversations' })).toBeTruthy();

@@ -207,6 +207,11 @@ describe('filing a conversation', () => {
     await moveToProject(auth, '__proto__', 'p1');
     await moveToProject(auth, 'constructor', 'p1');
     expect(isKnownConversation('__proto__')).toBe(false);
+    expect(isKnownConversation('toString')).toBe(false);
+    // Odd shapes are refused before the map is read at all.
+    expect(isKnownConversation('../x')).toBe(false);
+    expect(isKnownConversation('x'.repeat(65))).toBe(false);
+    expect(isKnownConversation({ id: 'a' })).toBe(false);
     expect(isKnownConversation('0123456789abcdef')).toBe(false);
     expect(Object.keys(useChatStore.getState().conversations)).toEqual([]);
   });

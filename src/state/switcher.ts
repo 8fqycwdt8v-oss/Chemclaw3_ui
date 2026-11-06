@@ -174,6 +174,16 @@ export type Item =
   | { kind: 'action'; id: string; label: string; hint: string }
   | { kind: 'project'; projectId: string | null; project: Project | null; label: string };
 
+/** What identifies an option across a re-rank: the highlight follows it, never its position. */
+export const itemKey = (item: Item): string =>
+  item.kind === 'new'
+    ? 'new'
+    : item.kind === 'conversation'
+      ? `c:${item.hit.id}`
+      : item.kind === 'action'
+        ? `a:${item.id}`
+        : `p:${item.projectId ?? ''}`;
+
 export interface SwitcherContext {
   projects: readonly Project[] | null;
   viewing: boolean;

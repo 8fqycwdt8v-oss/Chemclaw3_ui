@@ -3,7 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { QuickSwitcher } from '../src/components/QuickSwitcher.tsx';
 import { newConversation, useChatStore } from '../src/state/chatStore.ts';
@@ -120,6 +120,40 @@ describe('the quick switcher', () => {
     fireEvent.keyDown(input, { key: 'Home' });
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.getAttribute('aria-activedescendant')).toBe(moved.at(-1)?.id);
+  });
+
+  it('keeps the highlight on the same conversation when the list re-ranks under it', async () => {
+    const { input } = open();
+    const options = screen.getAllByRole('option');
+    const target = options.find((o) => o.textContent?.includes('Alpha')) as HTMLElement;
+    fireEvent.mouseMove(target);
+    const alpha = Object.values(useChatStore.getState().conversations).find(
+      (c) => c.title === 'Alpha',
+    ) as Conversation;
+    // Another conversation becomes the most urgent and takes the row above Alpha.
+    act(() => {
+      useChatStore.setState((s) => ({
+        conversations: {
+          ...s.conversations,
+          [alpha.id]: { ...alpha, lastViewedAt: 0, lastActivityAt: 1 },
+        },
+      }));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')
+          ?.textContent,
+      ).toContain('Alpha'),
+    );
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByTestId('where').textContent).toBe(`/c/${alpha.id}`);
+  });
+
+  it('ignores a key that an input method is composing with', () => {
+    const { input, onOpenChange } = open();
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('where').textContent).toBe('/c/start');
   });
 
   it('starts a new conversation on Enter, as the old Mod+K did, and closes', () => {

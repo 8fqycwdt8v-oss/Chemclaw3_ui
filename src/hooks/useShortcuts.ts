@@ -70,7 +70,7 @@ export function useShortcuts(shortcuts: Shortcut[]): void {
       // letter and cannot be produced by ordinary prose keystrokes outside a text control — which
       // this still refuses to fire inside.
       // A key that composes text (IME) is not a command, wherever the caret is.
-      if (e.isComposing) return;
+      if (e.isComposing || e.keyCode === 229) return;
       const typing = inTextEntry(e.target);
       // Skip while a modal is open: window listeners ignore focus traps, so a shortcut could
       // navigate away and lose an editor's unsaved draft (SPA navigation fires no `beforeunload`).

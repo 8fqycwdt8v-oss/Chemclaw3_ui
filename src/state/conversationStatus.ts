@@ -10,7 +10,8 @@
 import { turnActivity } from './turnActivity.ts';
 import { planDecisionLock } from './planDecision.ts';
 import { RECONCILE_WINDOW_MS } from './jobRules.ts';
-import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
+import { heldLine } from './heldCopy.ts';
+import { MAX_PARALLEL_TURNS, runningTurnCount, viewedAt } from './turns.ts';
 import { knownJobsOf, remoteStateOf, useKnownJobs } from './knownJobs.ts';
 import { closedBy } from './runs.ts';
 import { outcomeOf } from '../../shared/events.ts';
@@ -53,6 +54,8 @@ export interface StatusContext {
   turn: LiveTurn | undefined;
   /** A message of this conversation waiting for a free slot. */
   held: HeldSend | undefined;
+  /** How many turns this browser has running, for what a held message says it waits on. */
+  runningTurns?: number;
   /** Endings this browser has received; an ending here closes the run in any transcript. */
   jobFeed: readonly JobFeedItem[];
   /** The conversation is on screen and the tab visible: nothing in it is news. */
@@ -307,11 +310,7 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
   }
 
   if (ctx.held) {
-    return result(
-      'in_line',
-      `Starts when one of your ${MAX_PARALLEL_TURNS} running answers finishes`,
-      ctx.held.since,
-    );
+    return result('in_line', heldLine(ctx.held, ctx.runningTurns ?? MAX_PARALLEL_TURNS), ctx.held.since);
   }
 
   if (jobs.length > 0) {
@@ -408,6 +407,7 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
   return {
     turn: s.turns[id],
     held: s.heldSends[id],
+    runningTurns: runningTurnCount(s),
     jobFeed: s.jobFeed,
     // On screen means the route shows it: on a panel route `activeId` is only the last one opened.
     viewing: viewing && s.screenId === id,
@@ -423,6 +423,8 @@ interface Memo {
   conv: Conversation;
   turn: LiveTurn | undefined;
   held: HeldSend | undefined;
+  /** The turns map, remembered only while a message is held (its words count them). */
+  turns: unknown;
   feed: readonly JobFeedItem[];
   viewer: string | null;
   jobs: unknown;
@@ -459,6 +461,7 @@ export function statusOf(s: ChatState, id: string, viewing: boolean): Conversati
     hit.conv === conv &&
     hit.turn === turn &&
     hit.held === held &&
+    hit.turns === (held ? s.turns : null) &&
     hit.feed === s.jobFeed &&
     hit.viewer === s.viewer &&
     hit.jobs === known.jobs &&
@@ -474,6 +477,7 @@ export function statusOf(s: ChatState, id: string, viewing: boolean): Conversati
     conv,
     turn,
     held,
+    turns: held ? s.turns : null,
     feed: s.jobFeed,
     viewer: s.viewer,
     jobs: known.jobs,

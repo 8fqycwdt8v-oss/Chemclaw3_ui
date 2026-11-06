@@ -850,7 +850,7 @@ function MoreViews({
         )}
       </Button>
       {opened && (
-        <div id={id} className="flex flex-col gap-1 pl-2">
+        <div id={id} className="flex max-h-[7.5rem] flex-col gap-1 overflow-y-auto pl-2">
           {MORE_VIEWS.map((view) => (
             <SidebarLink
               key={view.to}
@@ -1141,7 +1141,8 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
         )}
       </div>
 
-      <div className="space-y-2 border-t border-border-subtle p-3">
+      {/* In a short window the footer scrolls inside a share of it, so the list keeps its rows. */}
+      <div className="space-y-2 border-t border-border-subtle p-3 [@media(max-height:600px)]:max-h-[35dvh] [@media(max-height:600px)]:overflow-y-auto">
         {/* Non-conversation screens: the one that changes (Activity) stays in reach; the rest sit
             behind "More", which still carries the review count. */}
         <nav aria-label="Other views" className="flex flex-col gap-1">

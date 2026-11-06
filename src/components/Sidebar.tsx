@@ -1024,37 +1024,22 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
             className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-subtle"
           />
           {/* The jump-anywhere switcher, which the field above is easily mistaken for: this filters
-              the list, that opens a conversation or starts one. A touch screen has the button in
-              the top bar instead of a key to name. */}
+              the list, that opens a conversation or starts one. One control for both kinds of
+              input: the key to press where there is a keyboard, a word to tap where there is not. */}
           <button
             type="button"
             onClick={() => {
               onNavigate?.();
               openSwitcher();
             }}
-            className="focus-ring hidden shrink-0 rounded border border-border-subtle bg-surface-sunken px-1.5 py-0.5 text-2xs leading-none text-ink-muted hover:text-ink pointer-fine:inline-flex"
+            className="focus-ring tap-target shrink-0 rounded border border-border-subtle bg-surface-sunken px-1.5 py-0.5 text-2xs leading-none text-ink-muted hover:text-ink"
           >
             {/* The visible keys come first in the name, so a voice user can say what they see. */}
-            <kbd className="font-sans">{`${modKey()} K`}</kbd>
+            <kbd className="hidden font-sans pointer-fine:inline">{`${modKey()} K`}</kbd>
+            <span className="pointer-fine:sr-only-live">Switch</span>
             <span className="sr-only-live"> to open the quick switcher</span>
           </button>
         </div>
-      </div>
-
-      {/* The same jump-anywhere switcher in words, for a touch screen with no key to name. */}
-      <div className="px-3 pb-2 pointer-fine:hidden">
-        <Button
-          variant="outline"
-          size="sm"
-          className="tap-target w-full justify-start"
-          onClick={() => {
-            onNavigate?.();
-            openSwitcher();
-          }}
-        >
-          <Search />
-          Search / switch
-        </Button>
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">

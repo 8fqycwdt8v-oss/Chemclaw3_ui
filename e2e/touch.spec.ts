@@ -13,10 +13,8 @@ test('the drawer names the switcher in words, and the switcher drops its key hin
   await page.goto('/c/c-a');
   if (isMobile) {
     await page.getByRole('button', { name: 'Conversations', exact: true }).click();
-    await page.getByRole('button', { name: 'Search / switch' }).click();
+    await page.getByRole('button', { name: /to open the quick switcher/ }).click();
   } else {
-    // A keyboard has ⌘K, which the sidebar names; the wordier button is for touch.
-    await expect(page.getByRole('button', { name: 'Search / switch' })).toBeHidden();
     await page.getByRole('button', { name: 'Switch conversation' }).click();
   }
   const dialog = page.getByRole('dialog');

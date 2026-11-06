@@ -1309,6 +1309,7 @@ export function hydrateChatForAccount(oid: string | null | undefined): void {
   }
   hydratedName = name;
   void useChatStore.persist.rehydrate();
+  useToasts.getState().hydrate(oid);
 }
 
 export const useChatStore = create<ChatState>()(

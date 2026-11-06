@@ -1016,6 +1016,22 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
         </div>
       </div>
 
+      {/* The same jump-anywhere switcher in words, for a touch screen with no key to name. */}
+      <div className="px-3 pb-2 pointer-fine:hidden">
+        <Button
+          variant="outline"
+          size="sm"
+          className="tap-target w-full justify-start"
+          onClick={() => {
+            onNavigate?.();
+            openSwitcher();
+          }}
+        >
+          <Search />
+          Search / switch
+        </Button>
+      </div>
+
       <div className="relative flex min-h-0 flex-1 flex-col">
         <RovingRow.Provider value={roving}>
           {/* The arrows move between the rows' buttons, which hold the focus; this only hears them bubble. */}

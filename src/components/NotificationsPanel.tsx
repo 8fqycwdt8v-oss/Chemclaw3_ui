@@ -1,9 +1,10 @@
 /**
- * What this session told the person, and how it may: the last notices (so one that timed out or
- * was dismissed is not lost) and the notification settings. Loaded when first opened from the
- * account menu.
+ * What the app told the person, and how it may: the last notices (so one that timed out or
+ * was dismissed is not lost, and they survive a reload) and the notification settings. Loaded when
+ * first opened, from the bell or the account menu.
  */
 
+import { useEffect } from 'react';
 import { openPath } from '../lib/navigateRef.ts';
 import { relativeTime } from '../lib/format.ts';
 import { useToasts } from '../state/toasts.ts';
@@ -23,16 +24,22 @@ export default function NotificationsPanel({
   returnFocusTo?: React.RefObject<HTMLElement | null>;
 }): React.JSX.Element {
   const history = useToasts((s) => s.history);
+  const markSeen = useToasts((s) => s.markSeen);
+  // Opening the list is reading it: the bell's count starts again from here.
+  useEffect(() => {
+    if (open) markSeen();
+  }, [open, markSeen]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        titleVisible
         onCloseAutoFocus={(event) => {
           if (!returnFocusTo?.current) return;
           event.preventDefault();
           returnFocusTo.current.focus();
         }}
         title="Notifications"
-        description="The notices from this session, newest first, and the notification settings."
+        description="The latest notices, newest first, and the notification settings."
       >
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
           <section aria-labelledby="notices-recent">

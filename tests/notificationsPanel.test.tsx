@@ -5,16 +5,16 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { TopBar } from '../src/components/TopBar.tsx';
 import NotificationsPanel from '../src/components/NotificationsPanel.tsx';
 import { monogramOf } from '../src/components/chem/ProjectDot.tsx';
 import { kindLabel } from '../src/lib/format.ts';
 import { setNavigator } from '../src/lib/navigateRef.ts';
-import { useChatStore } from '../src/state/chatStore.ts';
+import { forgetLocalHistory, useChatStore } from '../src/state/chatStore.ts';
 import { usePrefsStore } from '../src/state/prefsStore.ts';
-import { useToasts } from '../src/state/toasts.ts';
+import { MAX_HISTORY, unreadCount, useToasts } from '../src/state/toasts.ts';
 import { stubFetch } from './helpers.ts';
 
 vi.mock('../src/auth/AuthContext.tsx', () => {
@@ -78,6 +78,106 @@ describe('the notice history', () => {
     render(<NotificationsPanel open onOpenChange={() => undefined} />);
     expect(screen.getByText(/Nothing yet/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
+  });
+});
+
+describe('the notifications panel', () => {
+  it('has a visible title and a Close button, and reading it clears the unread count', async () => {
+    const onOpenChange = vi.fn();
+    useToasts.getState().push({
+      id: 'a',
+      tone: 'ok',
+      kind: 'answer',
+      title: 'Answer ready',
+      body: 'x',
+      conversationId: 'c1',
+    });
+    expect(unreadCount(useToasts.getState())).toBe(1);
+    render(<NotificationsPanel open onOpenChange={onOpenChange} />);
+    const title = screen.getByRole('heading', { name: 'Notifications' });
+    expect(title.className).not.toContain('sr-only');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(unreadCount(useToasts.getState())).toBe(0);
+  });
+});
+
+describe('the bell', () => {
+  const bar = () =>
+    render(
+      <MemoryRouter>
+        <TopBar />
+      </MemoryRouter>,
+    );
+
+  it('counts what came after the list was last opened, and opens the list', async () => {
+    bar();
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeTruthy();
+    act(() => {
+      for (const id of ['a', 'b']) {
+        useToasts.getState().push({
+          id,
+          tone: 'ok',
+          kind: 'answer',
+          title: 'Answer ready',
+          body: id,
+          conversationId: id,
+        });
+      }
+    });
+    const bell = screen.getByRole('button', { name: 'Notifications, 2 new' });
+    expect(bell.textContent).toBe('2');
+    fireEvent.click(bell);
+    expect(await screen.findByRole('dialog', { name: 'Notifications' })).toBeTruthy();
+    // Opening it is reading it.
+    expect(unreadCount(useToasts.getState())).toBe(0);
+  });
+});
+
+describe('what the history keeps', () => {
+  const notice = (id: string, at: number) => ({
+    id,
+    tone: 'ok' as const,
+    kind: 'answer' as const,
+    title: 'Answer ready',
+    body: id,
+    conversationId: id,
+    at,
+  });
+
+  it('survives a reload for the account, bounded, and is forgotten with the rest on reset', () => {
+    useToasts.getState().hydrate('oid-1');
+    for (let i = 0; i < MAX_HISTORY + 5; i += 1)
+      useToasts.getState().push(notice(`n${i}`, 1_000 + i));
+    useToasts.getState().markSeen();
+    const kept = JSON.parse(localStorage.getItem('chemclaw3.notices.v1.oid-1') ?? 'null') as {
+      history: unknown[];
+    };
+    expect(kept.history).toHaveLength(MAX_HISTORY);
+
+    // A reload: the store starts empty and the account's slot is read.
+    useToasts.setState({ items: [], history: [], seenAt: 0 });
+    useToasts.getState().hydrate('oid-1');
+    expect(useToasts.getState().history).toHaveLength(MAX_HISTORY);
+    expect(useToasts.getState().history[0]?.id).toBe(`n${MAX_HISTORY + 4}`);
+    expect(unreadCount(useToasts.getState())).toBe(0);
+    // Another account does not see it.
+    useToasts.getState().hydrate('oid-2');
+    expect(useToasts.getState().history).toEqual([]);
+
+    forgetLocalHistory();
+    expect(localStorage.getItem('chemclaw3.notices.v1.oid-1')).toBeNull();
+  });
+
+  it('does not trust what storage hands back', () => {
+    localStorage.setItem(
+      'chemclaw3.notices.v1.oid-3',
+      JSON.stringify({ history: [{ id: 5 }, null, notice('ok', 5)], seenAt: 'x' }),
+    );
+    useToasts.getState().hydrate('oid-3');
+    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['ok']);
+    expect(useToasts.getState().seenAt).toBe(0);
+    localStorage.removeItem('chemclaw3.notices.v1.oid-3');
   });
 });
 

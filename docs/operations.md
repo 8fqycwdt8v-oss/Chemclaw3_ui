@@ -144,7 +144,7 @@ measurement behind each.
 | `HEADERS_TIMEOUT_MS`          | `30000`    | A client's time to send request headers; clamped to `REQUEST_TIMEOUT_MS`.                        |
 | `MAX_CONNECTIONS`             | `1024`     | Client connections held at once; the surplus is dropped without a response.                      |
 | `MAX_UPSTREAM_SOCKETS`        | `512`      | Upstream sockets for ordinary calls.                                                             |
-| `MAX_UPSTREAM_STREAM_SOCKETS` | `1024`     | Upstream sockets for SSE (one per turn and per job stream).                                      |
+| `MAX_UPSTREAM_STREAM_SOCKETS` | `1024`     | Upstream sockets for SSE (one per turn, and one per signed-in person's user event stream).       |
 | `UPSTREAM_QUEUE_TIMEOUT_MS`   | `10000`    | Wait for a free upstream socket before answering 503 `EPOOLTIMEOUT`.                             |
 | `MAX_BODY_BYTES`              | `2097152`  | Largest request body forwarded (413 above it).                                                   |
 | `MAX_UPLOAD_BYTES`            | `33554432` | Largest attachment upload forwarded.                                                             |
@@ -210,6 +210,21 @@ later release is Jenkins re-pointing the Deployment by digest
   429 over either, which the SPA backs off from. The UI's own stream pool
   (`MAX_UPSTREAM_STREAM_SOCKETS`, 1024) is sized for 200 chemists × 4 streams, so at that load the
   backend's per-process cap binds first: scale the backend, not only the UI.
+- **Which streams a person holds.** `GET /events` is the one per-user stream (every conversation's
+  job starts and endings, open questions and artefact writes, read by cursor, claiming nothing); the
+  BFF treats it like the per-conversation stream (`sse: true` in `server/routes.ts`: the stream pool,
+  no buffering, a heartbeat, `Last-Event-ID` forwarded). One browser holds one (its leader tab, the
+  others read what it relays), and each turn followed after a reload holds one more, at most four:
+  five slots, one person. Two browsers or devices open at once are two `/events` streams; four
+  followed turns on top is six and the sixth is refused with 429, which the SPA backs off from. A
+  backend that answers `/events` with 404 (an older one) makes the SPA hold up to three streams per
+  conversation instead (`eventStreamBudget`), so the pool is sized for either. The stream is
+  at-least-once and a notification: the SPA reads `GET /activity` on connect, after any gap and
+  every 25 s while a tab is in front (6 s for a while after a send), which is where a turn running
+  in another tab or on another device shows.
+- **An upstream that dies mid-stream** (a restarted pod, a reset connection) makes the BFF hang up on
+  the browser at once, which is what lets the SPA reconnect and resume from its last cursor; it does
+  not leave the stream open and silent.
 - **The backend can run more than one replica behind its Service.** The BFF reaches it through
   the Service, not the Route, so no affinity cookie applies — and none is needed: uploaded
   attachments are stored in Postgres (Chemclaw3 `session_attachments`, migration 120), and a

@@ -21,7 +21,8 @@ import { configureHeldSender, holdSend, returnUnsent } from './heldSends.ts';
 import { MAX_PARALLEL_TURNS, runningTurnCount } from './turns.ts';
 import { logger } from '../lib/logger.ts';
 import { backoff } from '../lib/backoff.ts';
-import { nudgeActivity } from './activitySync.ts';
+import { nudgeActivity, refreshActivity } from './activitySync.ts';
+import { useKnownJobs } from './knownJobs.ts';
 import { linePlace } from './turnActivity.ts';
 import { endedError, endingOfTurn } from './transcript.ts';
 import type { UnansweredEnding } from './transcript.ts';
@@ -910,6 +911,13 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
   } finally {
     if (useChatStore.getState().turns[conversationId]?.messageId === messageId) {
       useChatStore.getState().setTurn(conversationId, null);
+      // The snapshot read while it ran said it was running; it is not, and must not read as another
+      // window's turn until the next read. Read again once the service has let go of the slot.
+      const ended = useChatStore.getState().conversations[conversationId]?.sessionId;
+      if (ended) {
+        useKnownJobs.getState().endTurn(ended);
+        setTimeout(() => void refreshActivity(auth), 1_500);
+      }
     }
     // However the turn ended — answered, stopped, failed, recovered — a draft whose `exhibit` frame
     // never came is not a document anybody has, and it leaves the pane now.

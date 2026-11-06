@@ -27,6 +27,9 @@ const auth: AuthProvider = {
 
 const SID = 'a'.repeat(32);
 
+/** A reconnect waits out a backoff of one to two seconds, which fake timers advance in real time. */
+const WAIT_MS = 8_000;
+
 const frame = (id: string, event: Record<string, unknown>): string =>
   `${id ? `id: ${id}\n` : ''}event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`;
 
@@ -160,7 +163,7 @@ describe('the user stream', () => {
     const { sink: s, seen } = sink();
     const memory = newUserStreamMemory();
     const run = runUserStream(auth, stop.signal, memory, s);
-    await vi.waitFor(() => expect(memory.lastId).toBe('7-0'));
+    await vi.waitFor(() => expect(memory.lastId).toBe('7-0'), { timeout: WAIT_MS });
     stop.abort();
     await run;
     expect(calls[0]?.url).toMatch(/\/events$/);
@@ -178,7 +181,7 @@ describe('the user stream', () => {
     const { sink: s, seen } = sink();
     const memory = newUserStreamMemory();
     const run = runUserStream(auth, stop.signal, memory, s);
-    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2));
+    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2), { timeout: WAIT_MS });
     stop.abort();
     await drive(run);
     expect(calls[1]?.headers['last-event-id']).toBe('8-0');
@@ -196,8 +199,8 @@ describe('the user stream', () => {
     const { sink: s, seen } = sink();
     const memory = newUserStreamMemory();
     const run = runUserStream(auth, stop.signal, memory, s);
-    await vi.waitFor(() => expect(calls).toHaveLength(2));
-    await vi.waitFor(() => expect(memory.lastId).toBe('3-0'));
+    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: WAIT_MS });
+    await vi.waitFor(() => expect(memory.lastId).toBe('3-0'), { timeout: WAIT_MS });
     stop.abort();
     await drive(run);
     // First open, and the resume whose `stream_ready` named another position than `8-0`.
@@ -216,7 +219,7 @@ describe('the user stream', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2));
+    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2), { timeout: WAIT_MS });
     stop.abort();
     await drive(run);
     expect(seen.jobs.map(([id]) => id)).toEqual(['j1', 'j2']);
@@ -249,7 +252,7 @@ describe('the user stream', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.exhibits).toEqual([SID]));
+    await vi.waitFor(() => expect(seen.exhibits).toEqual([SID]), { timeout: WAIT_MS });
     expect(seen.awaiting).toEqual(['await-1:waiting']);
     // The open of the stream, and the start in another window.
     expect(seen.refreshes).toBe(2);
@@ -270,7 +273,7 @@ describe('the user stream', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.refreshes).toBe(2));
+    await vi.waitFor(() => expect(seen.refreshes).toBe(2), { timeout: WAIT_MS });
     expect(seen.jobs).toEqual([]);
     stop.abort();
     await run;
@@ -291,7 +294,7 @@ describe('the user stream', () => {
     const memory = newUserStreamMemory();
     memory.lastId = 'garbage';
     const run = runUserStream(auth, stop.signal, memory, sink().sink);
-    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: WAIT_MS });
     stop.abort();
     await run;
     expect(calls[0]?.headers['last-event-id']).toBe('garbage');
@@ -326,7 +329,7 @@ describe('the user stream', () => {
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
     const watch = vi.advanceTimersByTimeAsync(120_000);
-    await vi.waitFor(() => expect(seen.health).toEqual([true, false]));
+    await vi.waitFor(() => expect(seen.health).toEqual([true, false]), { timeout: WAIT_MS });
     stop.abort();
     await run;
     await watch;

@@ -83,7 +83,7 @@ export default defineConfig({
   //
   // `e2e/kind/` is the whole-system workflow suite (`playwright.kind.config.ts`) and needs a
   // running kind cluster; nothing in it can pass against the fixture service.
-  testIgnore: [/(full-stack|oidc-mock)\.spec\.ts/, /[\\/]kind[\\/]/],
+  testIgnore: [/(full-stack|oidc-mock|multi-project-stack)\.spec\.ts/, /[\\/]kind[\\/]/],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,

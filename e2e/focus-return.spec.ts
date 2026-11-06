@@ -75,6 +75,15 @@ const OVERLAYS: Overlay[] = [
     },
   },
   {
+    name: 'notifications panel, opened from the bell',
+    open: async (page) => {
+      const bell = page.getByRole('button', { name: /^Notifications/ });
+      await bell.click();
+      await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible();
+      return bell;
+    },
+  },
+  {
     name: 'reset confirmation, opened from the account menu',
     escapes: 2,
     open: async (page) => {

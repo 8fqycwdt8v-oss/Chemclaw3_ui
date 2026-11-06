@@ -105,3 +105,34 @@ test('a calculation that ends elsewhere is a card, not a second notice, and the 
   const history = page.getByRole('dialog', { name: 'Notifications' });
   await expect(history.getByText('Calculation finished', { exact: true })).toBeVisible();
 });
+
+test('the bell counts what is new, clears when the list is opened, and the list survives a reload', async ({
+  page,
+  request,
+  isMobile,
+}) => {
+  await twoConversations(page, request, { durationMs: 1_500, text: 'Quick result' });
+  await ask(page, 'Alpha question');
+  await openConversation(page, isMobile, 'Beta');
+  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText('Answer ready', {
+    timeout: 15_000,
+  });
+  const bell = page.getByRole('button', { name: 'Notifications, 1 new' });
+  await expect(bell).toBeVisible();
+
+  await bell.click();
+  const panel = page.getByRole('dialog', { name: 'Notifications' });
+  // A title and a way to close it that are on screen, not only named.
+  await expect(panel.getByRole('heading', { name: 'Notifications' })).toBeVisible();
+  await expect(panel.getByText('Answer ready', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeFocused();
+
+  // The count started again from the opening, and the list is still there after a reload.
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Notifications', exact: true }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Notifications' }).getByText('Answer ready', { exact: true }),
+  ).toBeVisible();
+});

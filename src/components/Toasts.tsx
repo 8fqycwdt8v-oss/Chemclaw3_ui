@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { openPath } from '../lib/navigateRef.ts';
+import { announceStatus } from '../state/announce.ts';
 import { MAX_TOASTS, useToasts, type Toast } from '../state/toasts.ts';
 import { EDGE, KIND_ICON } from './toastIcons.tsx';
 import { Button } from '@/components/ui/button';
@@ -56,7 +57,7 @@ function ToastCard({ toast, paused }: { toast: Toast; paused: boolean }): React.
         <Button
           variant="outline"
           size="xs"
-          className="mt-2"
+          className="tap-target mt-2"
           onClick={() => {
             openPath(`/c/${toast.conversationId}`);
             dismiss(toast.id);
@@ -78,18 +79,26 @@ function ToastCard({ toast, paused }: { toast: Toast; paused: boolean }): React.
   );
 }
 
-/** What a burst of notices adds up to: "2 finished, 1 needs you". */
+/** What each kind of notice is called when several of one kind pile up. */
+const PLURAL: Record<Toast['kind'], string> = {
+  answer: 'answers ready',
+  needs_you: 'need you',
+  answer_failed: 'answers failed',
+  job_completed: 'calculations finished',
+  job_failed: 'calculations failed',
+  job_ended: 'calculations ended',
+};
+
+/**
+ * What a burst of notices adds up to, with the noun of what happened ("3 answers ready"); mixed
+ * kinds are just "3 updates", because a sum of different things has no better name.
+ */
 export function summarise(items: readonly Toast[]): string {
-  const finished = items.filter((t) => t.kind === 'answer' || t.kind === 'job_completed').length;
-  const needs = items.filter((t) => t.kind === 'needs_you').length;
-  const failed = items.filter((t) => t.kind === 'answer_failed' || t.kind === 'job_failed').length;
-  return [
-    finished > 0 && `${finished} finished`,
-    needs > 0 && `${needs} ${needs === 1 ? 'needs' : 'need'} you`,
-    failed > 0 && `${failed} failed`,
-  ]
-    .filter(Boolean)
-    .join(', ');
+  const kinds = new Set(items.map((t) => t.kind));
+  const [only] = [...kinds];
+  return only && kinds.size === 1
+    ? `${items.length} ${PLURAL[only]}`
+    : `${items.length} ${items.length === 1 ? 'update' : 'updates'}`;
 }
 
 /** Several at once are one card: the board lists them, so the stack does not cover the page. */
@@ -108,6 +117,11 @@ function BurstCard({
       : 'ok';
   const all = (): void => items.forEach((t) => dismiss(t.id));
   useCountdown(TOAST_MS, paused, all);
+  const said = summarise(items);
+  // The stack is not a live region; the burst is said once, as one sentence with its count.
+  useEffect(() => {
+    announceStatus(`${said}. Open the board to see them.`);
+  }, [said]);
   return (
     <li
       className={cn(
@@ -117,11 +131,11 @@ function BurstCard({
       )}
     >
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold">{summarise(items)}</p>
+        <p className="text-sm font-semibold">{said}</p>
         <Button
           variant="outline"
           size="xs"
-          className="mt-2"
+          className="tap-target mt-2"
           onClick={() => {
             openPath('/activity');
             all();

@@ -4,6 +4,7 @@
  */
 
 import { Dialog as D } from 'radix-ui';
+import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useReturnFocus } from './returnFocus';
 
@@ -14,11 +15,14 @@ export function DialogContent({
   children,
   title,
   description,
+  titleVisible = false,
   ...props
 }: Omit<React.ComponentProps<typeof D.Content>, 'title'> & {
-  /** Required: the panel is named for assistive tech, not by a visible heading. */
+  /** Required: the panel is named for assistive tech, and by a visible heading when `titleVisible`. */
   title: string;
   description: string;
+  /** Show the title as a heading with a Close button (a panel, as against a quick prompt). */
+  titleVisible?: boolean;
 }): React.JSX.Element {
   const focus = useReturnFocus(props);
   return (
@@ -42,7 +46,19 @@ export function DialogContent({
         {...props}
         {...focus}
       >
-        <D.Title className="sr-only-live">{title}</D.Title>
+        {titleVisible ? (
+          <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
+            <D.Title className="text-base font-semibold">{title}</D.Title>
+            <D.Close
+              aria-label="Close"
+              className="tap-target focus-ring inline-flex size-6 items-center justify-center rounded-sm text-ink-muted hover:text-ink"
+            >
+              <X className="size-4" />
+            </D.Close>
+          </div>
+        ) : (
+          <D.Title className="sr-only-live">{title}</D.Title>
+        )}
         <D.Description className="sr-only-live">{description}</D.Description>
         {children}
       </D.Content>

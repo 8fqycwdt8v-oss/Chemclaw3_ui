@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TOAST_MS, Toasts } from '../src/components/Toasts.tsx';
+import { registerAnnouncer } from '../src/state/announce.ts';
 import { useToasts, type Toast } from '../src/state/toasts.ts';
 import { setNavigator } from '../src/lib/navigateRef.ts';
 
@@ -61,12 +62,29 @@ describe('the toast stack', () => {
     });
     expect(useToasts.getState().items).toHaveLength(3);
     expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
-    expect(screen.getByText('2 finished, 1 needs you')).toBeTruthy();
+    // Mixed kinds are "updates"; three of one kind name the noun (next test).
+    expect(screen.getByText('3 updates')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open board' }));
     expect(navigate).toHaveBeenCalledWith('/activity');
     expect(useToasts.getState().items).toEqual([]);
     // Nothing that disappeared is lost: all five are in the history.
     expect(useToasts.getState().history).toHaveLength(5);
+  });
+
+  it('names what a burst of one kind is, and says it once with its count', () => {
+    const said: string[] = [];
+    const stop = registerAnnouncer((message) => said.push(message));
+    try {
+      render(<Toasts />);
+      act(() => {
+        for (const id of ['a', 'b', 'c'])
+          useToasts.getState().push(toast(id, { conversationId: id }));
+      });
+      expect(screen.getByText('3 answers ready')).toBeTruthy();
+      expect(said).toEqual(['3 answers ready. Open the board to see them.']);
+    } finally {
+      stop();
+    }
   });
 
   it('does not stack a notice another surface already shows, but keeps it in the history', () => {

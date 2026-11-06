@@ -12,6 +12,7 @@ import { useAuth } from '../auth/AuthContext.tsx';
 import { keys, useApiQuery } from '../api/queryClient.ts';
 import { forgetLocalHistory, useChatStore } from '../state/chatStore.ts';
 import { usePrefsStore } from '../state/prefsStore.ts';
+import { unreadCount, useToasts } from '../state/toasts.ts';
 import { useThemeStore, type ThemeChoice } from '../state/themeStore.ts';
 import { useOffline } from '../hooks/useOffline.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
@@ -92,7 +93,9 @@ export function TopBar({
 }): React.JSX.Element {
   const { auth, refresh, failure } = useAuth();
   const [drawer, setDrawer] = useState(false);
-  const [notices, setNotices] = useState(false);
+  /** Open, and what opened it (focus goes back there when it closes). */
+  const [notices, setNotices] = useState<'bell' | 'menu' | null>(null);
+  const unreadNotices = useToasts(unreadCount);
   const phone = useIsPhone();
   const header = useRef<HTMLElement>(null);
   const accountTrigger = useRef<HTMLButtonElement>(null);
@@ -235,6 +238,31 @@ export function TopBar({
               <TooltipContent>Switch conversation ({modKey()} K)</TooltipContent>
             </Tooltip>
           )}
+          {/* What the app told the person while they were elsewhere, and how much of it is new. */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={
+                  unreadNotices > 0 ? `Notifications, ${unreadNotices} new` : 'Notifications'
+                }
+                className="relative"
+                onClick={() => setNotices('bell')}
+              >
+                <Bell />
+                {unreadNotices > 0 && (
+                  <span
+                    aria-hidden
+                    className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-brand px-1 text-center text-[10px] leading-4 font-semibold text-brand-fg tabular-nums"
+                  >
+                    {unreadNotices > 9 ? '9+' : unreadNotices}
+                  </span>
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Notifications</TooltipContent>
+          </Tooltip>
           {/* Before the theme toggle: content controls first. */}
           {/* The artefacts toggle (column at `lg`, sheet below); absent where the deployment has none. */}
           {conversationId && <ExhibitPaneTrigger conversationId={conversationId} />}
@@ -325,7 +353,7 @@ export function TopBar({
                   <DropdownMenuSeparator />
                 </>
               )}
-              <DropdownMenuItem onSelect={() => setNotices(true)}>
+              <DropdownMenuItem onSelect={() => setNotices('menu')}>
                 <Bell />
                 Notifications
               </DropdownMenuItem>
@@ -348,9 +376,9 @@ export function TopBar({
           {notices && (
             <Suspense fallback={null}>
               <NotificationsPanel
-                open={notices}
-                onOpenChange={setNotices}
-                returnFocusTo={accountTrigger}
+                open
+                onOpenChange={(open) => setNotices(open ? notices : null)}
+                returnFocusTo={notices === 'menu' ? accountTrigger : undefined}
               />
             </Suspense>
           )}

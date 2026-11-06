@@ -1,7 +1,6 @@
 /**
  * Edge-anchored panel. Used for the conversation list below `lg`, where the sidebar has nowhere
- * to live — it previously just `display:none`d, taking the conversation switcher, "New
- * conversation" and the "Reset app" recovery control off the phone entirely.
+ * to live, so the conversation list, "New conversation" and the other views stay on a phone.
  */
 
 import { Dialog as D } from 'radix-ui';

@@ -270,8 +270,8 @@ describe('the board', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText(/All quiet/)).toBeTruthy();
-    // One message, a way to start, and the jump key; nothing says "nothing" twice.
-    expect(screen.getAllByText(/Nothing/)).toHaveLength(1);
+    // A way to start, not a second statement of the same emptiness: no card, no section.
+    expect(screen.queryByRole('region')).toBeNull();
     expect(screen.getByRole('button', { name: /New conversation/ })).toBeTruthy();
     restore();
   });

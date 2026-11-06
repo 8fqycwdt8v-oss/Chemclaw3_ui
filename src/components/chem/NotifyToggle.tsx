@@ -1,9 +1,10 @@
 /**
  * Opt in to a desktop notification when work finishes while the tab is in the background.
  *
- * Lives in the sidebar footer — a settings-shaped place people go on purpose. Not the composer,
- * which is crowded and is not where you think about jobs; and not the job-feed band, which only
- * exists *after* a completion has already landed, far too late to arm the feature for that job.
+ * Lives in the notifications panel of the account menu — a settings-shaped place people go on
+ * purpose. Not the composer, which is crowded and is not where you think about jobs; and not the
+ * job-feed band, which only exists *after* a completion has already landed, far too late to arm
+ * the feature for that job.
  *
  * `requestPermission()` is called inside the click handler and nowhere else. Chrome requires a
  * user gesture, and an unprompted dialog at load is how an app earns a permanent `denied`.

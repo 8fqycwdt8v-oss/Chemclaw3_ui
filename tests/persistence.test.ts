@@ -195,4 +195,59 @@ describe('migratePersisted', () => {
     const next = migratePersisted(v2State({ conversations: { a: v2Conversation('a') } }), 3);
     expect(next.conversations.a).toMatchObject({ lastViewedAt: 2, lastActivityAt: 2 });
   });
+
+  it('gives a save written before the read-state fields existed its read marks on a real load', async () => {
+    // `migrate` is skipped when the stored version is the current one, so this goes through
+    // `rehydrate`, which is the path a returning reader's browser takes. The answer ended after the
+    // conversation's last edit stamp, which without a mark would read as news.
+    const { useChatStore, chatStorageKey } = await import('../src/state/chatStore.ts');
+    const conversation = v2Conversation('a', {
+      sessionOrigin: 'local',
+      updatedAt: 500,
+      messages: [
+        { id: 'u1', role: 'user', text: 'q', at: 1 },
+        {
+          id: 'a1',
+          role: 'assistant',
+          at: 2,
+          status: 'done',
+          streamedText: '',
+          finalText: 'Answer.',
+          confidence: null,
+          unsupportedClaims: [],
+          reviewRequired: false,
+          verifiedBy: null,
+          degradedConnectors: [],
+          partialReason: null,
+          queued: false,
+          trace: [],
+          latestPlan: null,
+          latestPlanHash: null,
+          latestPlanScope: null,
+          endedAt: 900,
+          error: null,
+        },
+      ],
+    });
+    localStorage.setItem(
+      chatStorageKey(null),
+      JSON.stringify({
+        version: 3,
+        state: { conversations: { a: conversation }, order: ['a'], activeId: 'a' },
+      }),
+    );
+    await useChatStore.persist.rehydrate();
+
+    const loaded = useChatStore.getState().conversations.a as Conversation;
+    expect(loaded.lastViewedAt).toBe(900);
+    expect(
+      conversationStatus(loaded, {
+        turn: undefined,
+        held: undefined,
+        jobFeed: [],
+        viewing: false,
+      }).state,
+    ).toBe('idle');
+    localStorage.removeItem(chatStorageKey(null));
+  });
 });

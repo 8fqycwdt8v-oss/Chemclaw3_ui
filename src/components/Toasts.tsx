@@ -150,9 +150,10 @@ export function Toasts(): React.JSX.Element {
   return (
     <section
       aria-label="Notifications"
-      // Under the header, where nothing is being typed: the bottom edge is the composer and its
-      // Send button, and at 200% zoom the stack would cover the whole of it.
-      className="pointer-events-none fixed top-[calc(env(safe-area-inset-top)+3.5rem)] right-4 left-4 z-40 flex justify-end sm:left-auto"
+      // Under the header, wherever it ends (`--topbar-bottom`; two rows on a phone), where nothing
+      // is being typed: the bottom edge is the composer and its Send button, and at 200% zoom the
+      // stack would cover the whole of it.
+      className="pointer-events-none fixed top-[calc(var(--topbar-bottom,3.5rem)+0.5rem)] right-4 left-4 z-40 flex justify-end sm:left-auto"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}

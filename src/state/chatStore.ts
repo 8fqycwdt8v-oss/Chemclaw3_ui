@@ -23,6 +23,7 @@ import type {
 } from './types.ts';
 import { mergeTranscript } from './transcript.ts';
 import { forgetLiveActivity, useKnownJobs } from './knownJobs.ts';
+import { usePrefsStore } from './prefsStore.ts';
 import { useToasts } from './toasts.ts';
 import { useExhibitPane } from './exhibitPane.ts';
 import { dropAllDrafts, dropDraftsForSession } from './exhibitDrafts.ts';
@@ -1215,9 +1216,11 @@ const chatStorage: PersistStorage<PersistedState> = {
  */
 export function forgetLocalHistory(): void {
   useChatStore.getState().clearAll();
-  // What the account's activity and the notices said belongs to the person who is leaving.
+  // What the account's activity and the notices said belongs to the person who is leaving, and so
+  // does their choice to see details in notifications (the next person's opt-in must not inherit it).
   forgetLiveActivity();
   useToasts.getState().clear();
+  usePrefsStore.getState().setNotifyDetails(false);
   useChatStore.persist.clearStorage();
 }
 
@@ -2236,6 +2239,14 @@ export const useChatStore = create<ChatState>()(
       skipHydration: true,
 
       migrate: migratePersisted,
+
+      // `migrate` runs only when the stored version differs from `version`, and the schema stays
+      // at 3, so a save written before the read-state fields existed never passes through it. The
+      // fields are given here, on every load, in the one place every load goes through.
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<PersistedState> | undefined;
+        return { ...current, ...(saved?.conversations ? withReadState(saved) : saved) };
+      },
 
       partialize: (state) => {
         // Keep only the newest conversations, and never persist a message still marked

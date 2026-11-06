@@ -5,7 +5,7 @@
  * the tab is in front but the work belongs to another conversation, and a desktop notification
  * when the tab is in the background and they opted in (`notifyEvents.ts` decides which). This hook
  * never calls `requestPermission()`: an unprompted dialog risks a permanent `denied`, so the request
- * happens on an explicit opt-in click (sidebar footer). Here we only read `Notification.permission`.
+ * happens on an explicit opt-in click (the notifications panel). Here we only read `Notification.permission`.
  * It is the one writer of `document.title` and of the tab icon.
  */
 

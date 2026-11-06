@@ -5,7 +5,7 @@
  * `reset` and `reauth` actions.
  */
 
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Bell, Menu, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import { config } from '../env.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
@@ -94,6 +94,25 @@ export function TopBar({
   const [drawer, setDrawer] = useState(false);
   const [notices, setNotices] = useState(false);
   const phone = useIsPhone();
+  const header = useRef<HTMLElement>(null);
+  // Where the bar ends, for whatever must sit just below it (the notices): on a phone it is two
+  // rows and a fixed offset would cover the second.
+  useEffect(() => {
+    const el = header.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const publish = (): void =>
+      document.documentElement.style.setProperty(
+        '--topbar-bottom',
+        `${Math.ceil(el.getBoundingClientRect().bottom)}px`,
+      );
+    const observer = new ResizeObserver(publish);
+    observer.observe(el);
+    publish();
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--topbar-bottom');
+    };
+  }, []);
   const draw = usePrefsStore((s) => s.drawStructures);
   const setDraw = usePrefsStore((s) => s.setDrawStructures);
   const theme = useThemeStore((s) => s.choice);
@@ -128,7 +147,10 @@ export function TopBar({
   const meta = HEALTH[health];
 
   return (
-    <header className="border-b border-border-subtle bg-surface-raised/85 backdrop-blur-sm">
+    <header
+      ref={header}
+      className="border-b border-border-subtle bg-surface-raised/85 backdrop-blur-sm"
+    >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-4">
         <Sheet open={drawer} onOpenChange={setDrawer}>
           <SheetTrigger asChild>

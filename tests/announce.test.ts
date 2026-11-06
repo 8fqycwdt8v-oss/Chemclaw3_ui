@@ -49,6 +49,7 @@ beforeEach(() => {
     },
     order: ['c1'],
     activeId: 'c1',
+    screenId: 'c1',
     drafts: {},
     turns: {},
     budgetLocked: {},

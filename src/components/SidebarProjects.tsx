@@ -219,7 +219,7 @@ function ProjectMenu({
   onRename: () => void;
 }): React.JSX.Element {
   const { auth } = useAuth();
-  // The field opens once the menu has finished closing; a modal menu would pull focus back out.
+  // The field opens once the menu has finished closing; the menu would pull focus back out.
   const renaming = useRef(false);
   return (
     <DropdownMenu>

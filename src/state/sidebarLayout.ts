@@ -11,7 +11,7 @@
 
 import type { Project } from '../api/projects.ts';
 import type { ChatState } from './chatStore.ts';
-import { conversationStatus, laneOf, statusContext } from './conversationStatus.ts';
+import { IDLE, laneOf, statusOf } from './conversationStatus.ts';
 import { visibleConversationIds } from './search.ts';
 
 export const NO_PROJECT = 'none';
@@ -98,7 +98,7 @@ export function sidebarLayout(
   for (const id of s.order) {
     const conv = s.conversations[id];
     if (!conv) continue;
-    const status = conversationStatus(conv, statusContext(s, id, viewing));
+    const status = (statusOf(s, id, viewing) ?? IDLE);
     const lane = laneOf(status.state);
     states.set(id, { lane, running: lane === 'running' || status.runningJobs > 0 });
     if (lane === 'running') working += 1;

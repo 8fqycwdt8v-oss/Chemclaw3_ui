@@ -1,8 +1,9 @@
 /**
  * A report's ending names the artefact it wrote (`exhibit_id`) and its note, and the card offers
- * Open report from it. The user stream's ending may predate carrying them; the run registry, asked
- * for the run in its own conversation, still has them. So a completion that lacks them is read
- * once more before it is published, and published as it came if that read fails.
+ * Open report from it. A completion built from the launch record rather than the conversation's own
+ * push-back lacks them; the run registry, asked for the run in its own conversation, has them. So
+ * a report's completion that lacks them is read once more before it is published, and published as
+ * it came if that read fails.
  */
 
 import type { TokenGetter } from '../api/client.ts';
@@ -11,19 +12,20 @@ import type { JobSummary, JobTerminalEvent } from '../../shared/events.ts';
 import { useChatStore } from './chatStore.ts';
 import { useActivitySnapshot } from './knownJobs.ts';
 
-/**
- * What a report's summary carries beyond the headline. Taken from the registry's result by name,
- * never wholesale, so a result cannot overwrite what the ending itself said.
- */
 /** How long an ending waits for the registry's read of its report before it is published without. */
 const REPORT_READ_MS = 4_000;
 
-const REPORT_FIELDS = ['exhibit_id', 'note_id', 'note_ref', 'template', 'degraded'] as const;
-
 /**
- * The kind of a run, from the snapshot or the launch row of its conversation; `''` when neither
- * says. The contract names no report kind, so a kind that names one is read as one.
+ * What a report's registry result carries that its ending may lack, taken by name and never
+ * wholesale, so a result cannot overwrite what the ending itself said. `note_id` is not among them:
+ * only the push-back has it.
  */
+const REPORT_FIELDS = ['exhibit_id', 'note_ref'] as const;
+
+/** The `kind` core records for a development report, and the `job` its push-back names. */
+export const REPORT_JOB = 'report';
+
+/** The kind of a run, from the snapshot or the launch row of its conversation; `''` when neither says. */
 export function kindOfRun(jobId: string, sessionId: string): string {
   const snapshot = useActivitySnapshot.getState().result;
   if (snapshot?.state === 'ok') {
@@ -46,13 +48,12 @@ export function kindOfRun(jobId: string, sessionId: string): string {
   return '';
 }
 
-/** Whether a completion should be read again for its report: it names no artefact and may be one. */
+/** Whether a completion should be read again for its report: it is one and names no artefact. */
 export function wantsReportLink(event: JobTerminalEvent, sessionId: string): boolean {
   if (event.type !== 'job_completed') return false;
   const summary = event.summary as JobSummary | undefined;
   if (typeof summary?.exhibit_id === 'string' && summary.exhibit_id) return false;
-  const kind = kindOfRun(event.job_id, sessionId);
-  return kind === '' || /report/i.test(kind);
+  return summary?.job === REPORT_JOB || kindOfRun(event.job_id, sessionId) === REPORT_JOB;
 }
 
 export async function withReportLink(

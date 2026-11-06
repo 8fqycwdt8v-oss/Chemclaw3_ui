@@ -51,6 +51,10 @@
       "ActivityOut": {
         "description": "`GET /activity`: the caller's conversations that are doing something, in one answer.",
         "properties": {
+          "durable": {
+            "title": "Durable",
+            "type": "boolean"
+          },
           "generated_at": {
             "format": "date-time",
             "title": "Generated At",
@@ -72,6 +76,7 @@
         "required": [
           "since",
           "generated_at",
+          "durable",
           "sessions"
         ],
         "title": "ActivityOut",
@@ -2478,6 +2483,16 @@
         "properties": {
           "job_id": {
             "title": "Job Id",
+            "type": "string"
+          },
+          "outcome": {
+            "default": "failed",
+            "enum": [
+              "failed",
+              "cancelled",
+              "unknown"
+            ],
+            "title": "Outcome",
             "type": "string"
           },
           "reason": {
@@ -6126,7 +6141,7 @@
   "paths": {
     "/activity": {
       "get": {
-        "description": "The caller's conversations that have something live or recent, in one answer.\n\nA conversation is listed when a turn is running on it (whoever sent it), the caller has a\nmessage queued in it, a job launched from it is running or ended since `since`, or a question\nin it waits on the caller. Scoped to conversations the caller owns or was let into; nothing of\nanyone else's appears. A deployment with the in-process session store has no conversation list\nand answers an empty one, as `GET /sessions` does.",
+        "description": "The caller's conversations that have something live or recent, in one answer.\n\nA conversation is listed when a turn is running on it (whoever sent it), the caller has a\nmessage queued in it, a job launched from it is running or ended since `since`, or a question\nin it waits on the caller. Scoped to conversations the caller owns or was let into; nothing of\nanyone else's appears. A deployment with the in-process session store has no conversation list\nand answers an empty one with `durable: false`, as `GET /sessions` does.",
         "operationId": "get_activity_activity_get",
         "parameters": [
           {
@@ -6263,7 +6278,7 @@
     },
     "/events": {
       "get": {
-        "description": "ONE server-sent stream of everything that happens in the caller's conversations.\n\nJob starts and outcomes (`job_started`, `job_completed`, `job_failed`), open questions\n(`awaiting_answer`) and artefact writes (`exhibit`), each carrying its `session_id`; the first\nframe is `stream_ready`. Every frame's `id:` is a cursor; reconnecting with `Last-Event-ID`\n(or `?after=`) resumes from there and may repeat a recent frame, never skip one still stored.\nWithout a cursor it starts at \"now\". It claims nothing, so the per-conversation stream and the\nmodel's own pickup of results are unaffected. It is a notification: the state to render is\n`GET /activity`. Holds one slot of `service_max_event_streams_per_user` (429 past it).",
+        "description": "ONE server-sent stream of everything that happens in the caller's conversations.\n\nJob starts and outcomes (`job_started`, `job_completed`, `job_failed`), open questions\n(`awaiting_answer`) and artefact writes (`exhibit`), each carrying its `session_id`; the first\nframe is `stream_ready`. Every frame's `id:` is a cursor; reconnecting with `Last-Event-ID`\n(or `?after=`) resumes from there and may repeat a recent frame, never skip one still stored.\nWithout a cursor it starts at \"now\". It claims nothing, so the per-conversation stream and the\nmodel's own pickup of results are unaffected. It is a notification: the state to render is\n`GET /activity`. Holds one slot of `service_max_event_streams_per_user`: 429 past it, marked by\n`X-Chemclaw-Stream-Cap` and without `Retry-After`. 501 on a deployment with no durable session\nstore, where there is nothing to follow.",
         "operationId": "user_events_events_get",
         "parameters": [
           {
@@ -6310,15 +6325,24 @@
             "description": "Validation Error"
           },
           "429": {
-            "description": "The caller already holds the most event streams allowed (shared with the per-conversation streams).",
+            "description": "Either the request rate limit (`Retry-After`, seconds) or the caller already holds the most event streams allowed, shared with the per-conversation streams (`X-Chemclaw-Stream-Cap: 1`, no `Retry-After`). A cap refusal clears when one of the caller's own streams closes, so waiting does not help.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds.",
                 "schema": {
                   "type": "string"
                 }
+              },
+              "X-Chemclaw-Stream-Cap": {
+                "description": "`1` on the stream-cap refusal only.",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
+          },
+          "501": {
+            "description": "This deployment has no durable session store, so there is no conversation list to follow. The per-conversation streams (`GET /sessions/{id}/events`) need Postgres for their mailbox too; this refusal is the signal that this route is not available here."
           }
         },
         "summary": "User Events"

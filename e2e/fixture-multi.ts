@@ -288,6 +288,7 @@ function activitySnapshot(): unknown {
   return {
     since: new Date(now - 3_600_000).toISOString(),
     generated_at: new Date(now).toISOString(),
+    durable: true,
     sessions,
   };
 }

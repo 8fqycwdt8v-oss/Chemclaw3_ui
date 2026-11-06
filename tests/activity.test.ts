@@ -10,6 +10,7 @@ import {
 const snapshot = {
   since: '2026-11-05T10:00:00Z',
   generated_at: '2026-11-05T11:00:00Z',
+  durable: true,
   sessions: [
     {
       session_id: 's1',
@@ -143,6 +144,22 @@ describe('fetchActivity', () => {
     vi.stubGlobal('fetch', respond(200, snapshot));
     const result = await fetchActivity(auth);
     expect(result.state).toBe('ok');
+  });
+
+  it('reads `durable: false` as a service that cannot tell, and remembers it', async () => {
+    const fetchMock = respond(200, { ...snapshot, durable: false, sessions: [] });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await fetchActivity(auth)).toEqual({ state: 'absent', nonDurable: true });
+    expect(await fetchActivity(auth)).toEqual({ state: 'absent', nonDurable: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads an empty snapshot that is durable as "nothing is running"', async () => {
+    vi.stubGlobal('fetch', respond(200, { ...snapshot, sessions: [] }));
+    expect(await fetchActivity(auth)).toMatchObject({
+      state: 'ok',
+      activity: { sessions: [], jobs: [] },
+    });
   });
 
   it('asks since the service’s own clock, as an ISO instant the BFF admits', async () => {

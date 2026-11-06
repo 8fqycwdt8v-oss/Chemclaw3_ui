@@ -143,7 +143,14 @@ describe('the states', () => {
       ctx({ held: { text: 'x', since: NOW - 3_000, retryAt: null, attempts: 0 } }),
     );
     expect(held).toMatchObject({ state: 'in_line', since: NOW - 3_000 });
-    expect(held.line).toMatch(/4 running answers finishes/);
+    expect(held.line).toBe('Waiting for a free slot — 4 of 4 answers are running');
+    // A hold the service asked for says so, in the same words wherever it is shown.
+    expect(
+      conversationStatus(
+        conversation({ lastViewedAt: NOW }),
+        ctx({ held: { text: 'x', since: NOW, retryAt: NOW + 5_000, attempts: 1 } }),
+      ).line,
+    ).toBe('Waiting for a free slot on the server');
 
     const queued = assistant({
       status: 'streaming',

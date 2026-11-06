@@ -112,6 +112,9 @@ const PAIRS = [
   ['ink-subtle', 'surface-raised', AA_TEXT, 'small metadata text on a card'],
   ['ink-subtle', 'surface-sunken', AA_TEXT, 'small metadata text on a sunken panel'],
 
+  // The quick switcher's highlighted row sits on `brand-soft`, and its metadata is drawn on it.
+  ['ink-muted', 'brand-soft', AA_TEXT, 'metadata on the switcher’s highlighted row'],
+
   // Filled controls: this is where `text-white` used to sit at ~2:1 in dark mode.
   ['brand-fg', 'brand', AA_TEXT, 'label on a primary button / user bubble'],
   ['ok-fg', 'ok', AA_TEXT, 'label on a success button'],

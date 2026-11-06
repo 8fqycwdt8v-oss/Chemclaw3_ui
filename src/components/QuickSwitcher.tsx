@@ -100,7 +100,7 @@ function ConversationItem({
             </span>
           )}
         </span>
-        <span className="block truncate text-2xs text-ink-subtle">
+        <span className="block truncate text-2xs text-ink-muted">
           {/* Narrow rows: the name moves down to the status line, where there is room. */}
           {projectName && <span className="sm:hidden">{projectName} · </span>}
           <LiveLine status={status} fallback="" />
@@ -372,7 +372,7 @@ export function QuickSwitcher({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{item.label}</span>
                     {item.kind === 'action' && (
-                      <span className="block truncate text-2xs text-ink-subtle">{item.hint}</span>
+                      <span className="block truncate text-2xs text-ink-muted">{item.hint}</span>
                     )}
                   </span>
                 </>
@@ -397,7 +397,8 @@ export function QuickSwitcher({
         )}
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle bg-surface-sunken px-3 py-2 text-2xs text-ink-muted">
-          <span className="flex items-center gap-1.5">
+          {/* Keys a touch screen does not have. */}
+          <span className="flex items-center gap-1.5 pointer-coarse:hidden">
             <Key>↑</Key>
             <Key>↓</Key> move <Key>Enter</Key> open <Key>Esc</Key> close
           </span>

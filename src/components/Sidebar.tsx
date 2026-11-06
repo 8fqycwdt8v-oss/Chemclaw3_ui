@@ -6,6 +6,7 @@
  * column (>= lg) and the mobile Sheet, so navigation is always reachable.
  */
 
+import { focusSoon } from '../lib/focus.ts';
 import { useServiceDown } from '../hooks/useServiceDown.ts';
 import {
   createContext,
@@ -473,8 +474,11 @@ export function ConversationRow({
       {renaming ? (
         <RenameField
           initial={title}
-          onDone={(next) => {
+          onDone={(next, byKey) => {
             setRenaming(false);
+            // Enter or Escape ends the edit where the person is typing: the focus goes to the
+            // row's actions, not to the page.
+            if (byKey) focusSoon(`[data-row-actions="${id}"]`);
             if (next !== null) {
               void import('../state/projectEdits.ts').then((m) =>
                 m.renameConversation(auth, id, next),
@@ -552,6 +556,7 @@ export function ConversationRow({
             variant="ghost"
             size="icon-xs"
             aria-label={`Actions for ${title}`}
+            data-row-actions={id}
             tabIndex={tabStop ? 0 : -1}
             className={cn(
               'tap-target absolute top-1.5 right-1.5 opacity-0 transition-opacity',
@@ -619,7 +624,8 @@ export function RenameField({
 }: {
   initial: string;
   label?: string;
-  onDone: (next: string | null) => void;
+  /** `byKey`: the edit ended with Enter or Escape, not by the field losing focus. */
+  onDone: (next: string | null, byKey: boolean) => void;
 }): React.JSX.Element {
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
@@ -627,10 +633,10 @@ export function RenameField({
     ref.current?.focus();
     ref.current?.select();
   }, []);
-  const finish = (next: string | null): void => {
+  const finish = (next: string | null, byKey = false): void => {
     if (done.current) return;
     done.current = true;
-    onDone(next);
+    onDone(next, byKey);
   };
   return (
     <input
@@ -640,10 +646,10 @@ export function RenameField({
       maxLength={120}
       className="focus-ring w-full rounded-lg border border-border-strong bg-surface px-2.5 py-2 text-sm"
       onKeyDown={(e) => {
-        if (e.key === 'Enter') finish(e.currentTarget.value);
+        if (e.key === 'Enter') finish(e.currentTarget.value, true);
         if (e.key === 'Escape') {
           e.stopPropagation();
-          finish(null);
+          finish(null, true);
         }
       }}
       onBlur={(e) => finish(e.currentTarget.value)}

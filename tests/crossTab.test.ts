@@ -110,6 +110,42 @@ describe('reading in one tab', () => {
   });
 });
 
+describe('a read mark missing on one side', () => {
+  const MARK = Date.now() - 2_000;
+  const cases: [string, number | undefined, number | undefined, number | undefined][] = [
+    // [case, ours, theirs, ours after]
+    ['theirs is missing: ours stays', MARK, undefined, MARK],
+    ['ours is missing: theirs is taken', undefined, MARK, MARK],
+    ['both are missing: nothing is invented', undefined, undefined, undefined],
+  ];
+
+  it.each(cases)('from the storage event, %s', async (_name, ours, theirs, after) => {
+    const { useChatStore } = await freshStore();
+    const { fake } = counted();
+    vi.stubGlobal('localStorage', fake);
+    const id = useChatStore.getState().createConversation();
+    useChatStore.setState((s) => ({
+      conversations: {
+        ...s.conversations,
+        [id]: { ...s.conversations[id]!, lastViewedAt: ours } as never,
+      },
+    }));
+    const held = useChatStore.getState().conversations[id];
+    const written = { ...held, lastViewedAt: theirs };
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: KEY,
+        newValue: JSON.stringify({
+          version: 3,
+          state: { conversations: { [id]: written }, order: [id] },
+        }),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useChatStore.getState().conversations[id]?.lastViewedAt).toBe(after);
+  });
+});
+
 describe('the cost of a flush', () => {
   it('reads the disk once, and again only after another tab wrote', async () => {
     const { useChatStore, flushChatPersistence } = await freshStore();

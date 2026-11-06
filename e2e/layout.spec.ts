@@ -1,0 +1,65 @@
+import { expect, test } from '@playwright/test';
+import { answered, asking, newSessionId, seedConversations } from './multi.ts';
+
+/**
+ * The app is a viewport-high shell whose panes scroll on their own. The page itself never scrolls:
+ * if it did, the top bar, the attention strip and the sidebar would leave with it, and the offset
+ * would follow the person into the next conversation.
+ */
+
+const PANELS = ['/activity', '/jobs', '/review', '/skills', '/watches', '/protocols', '/artefacts'];
+
+const pageScroll = (page: import('@playwright/test').Page) =>
+  page.evaluate(() => {
+    const el = document.scrollingElement as Element;
+    return { height: el.scrollHeight, inner: window.innerHeight, top: el.scrollTop };
+  });
+
+test('no screen scrolls the page, and the board scrolls inside its own region', async ({
+  page,
+}) => {
+  // Enough waiting conversations that the board is taller than a short window.
+  await seedConversations(
+    page,
+    Array.from({ length: 14 }, (_, i) => ({
+      id: `c-${i}`,
+      sessionId: newSessionId(),
+      title: `Solvent question ${i}`,
+      messages: answered('q', { trace: [asking()] }),
+    })),
+  );
+  await page.setViewportSize({ width: 1100, height: 380 });
+
+  for (const path of PANELS) {
+    await page.goto(path);
+    await expect(page.getByRole('group', { name: 'What needs attention' })).toBeVisible();
+    // Lazy panels fill in after the chrome; the page must stay inside the window throughout.
+    await page.waitForTimeout(600);
+    const { height, inner } = await pageScroll(page);
+    expect(height, `${path} makes the page scroll`).toBeLessThanOrEqual(inner);
+  }
+
+  await page.goto('/activity');
+  const board = page.getByRole('heading', { name: 'Activity', level: 2 });
+  await expect(board).toBeVisible();
+  await page.mouse.move(600, 300);
+  await page.mouse.wheel(0, 1_500);
+  const scroller = page.locator('main > div.overflow-y-auto');
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  // The chrome stayed where it was.
+  const strip = await page.getByRole('group', { name: 'What needs attention' }).boundingBox();
+  expect(strip?.y ?? -1).toBeGreaterThanOrEqual(0);
+  expect((await pageScroll(page)).top).toBe(0);
+
+  // Leaving the board for a conversation carries nothing over: the app still fills the window.
+  await page
+    .getByRole('link', { name: /^Solvent question 0/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/c\/c-0$/);
+  const after = await pageScroll(page);
+  expect(after.top).toBe(0);
+  expect(after.height).toBeLessThanOrEqual(after.inner);
+  const composer = await page.locator('#composer').boundingBox();
+  expect((composer?.y ?? 0) + (composer?.height ?? 0)).toBeLessThanOrEqual(after.inner + 1);
+});

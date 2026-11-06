@@ -361,52 +361,54 @@ export function ActivityBoard(): React.JSX.Element {
   const empty = model.cards.length === 0 && model.needs.length === 0 && model.away.length === 0;
 
   return (
-    <div className="mx-auto w-full max-w-wide px-4 py-8">
-      <h2 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
-        <Activity aria-hidden className="size-6" /> Activity
-      </h2>
-      {!empty && (
-        <p className="mb-1 text-sm text-ink-muted" aria-live="off">
-          {[
-            totals.needs > 0 && `${totals.needs} ${totals.needs === 1 ? 'needs' : 'need'} you`,
-            totals.running > 0 && `${totals.running} running`,
-            totals.finished > 0 && `${totals.finished} finished today`,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-wide px-4 py-8">
+        <h2 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <Activity aria-hidden className="size-6" /> Activity
+        </h2>
+        {!empty && (
+          <p className="mb-1 text-sm text-ink-muted" aria-live="off">
+            {[
+              totals.needs > 0 && `${totals.needs} ${totals.needs === 1 ? 'needs' : 'need'} you`,
+              totals.running > 0 && `${totals.running} running`,
+              totals.finished > 0 && `${totals.finished} finished today`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        )}
+        <p className="mb-6 text-xs text-ink-subtle">
+          {asked || snapshot ? source : <Loading size="xs">Checking your other devices…</Loading>}
         </p>
-      )}
-      <p className="mb-6 text-xs text-ink-subtle">
-        {asked || snapshot ? source : <Loading size="xs">Checking your other devices…</Loading>}
-      </p>
 
-      {empty ? (
-        <EmptyBoard complete={snapshot?.state === 'ok'} />
-      ) : (
-        <>
-          <Strip
-            title="Needs you"
-            icon={<CircleHelp className="text-warn" />}
-            tone="border-warn/40 bg-warn-soft/40"
-            items={model.needs}
-            showWhen={false}
-          />
-          <Strip
-            title="Finished while you were away"
-            icon={<CircleCheck className="text-ok" />}
-            tone="border-border-subtle bg-surface-raised"
-            items={model.away}
-            showWhen
-          />
-          {model.cards.length > 0 && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {model.cards.map((card) => (
-                <ProjectCard key={card.key} card={card} />
-              ))}
-            </div>
-          )}
-        </>
-      )}
+        {empty ? (
+          <EmptyBoard complete={snapshot?.state === 'ok'} />
+        ) : (
+          <>
+            <Strip
+              title="Needs you"
+              icon={<CircleHelp className="text-warn" />}
+              tone="border-warn/40 bg-warn-soft/40"
+              items={model.needs}
+              showWhen={false}
+            />
+            <Strip
+              title="Finished while you were away"
+              icon={<CircleCheck className="text-ok" />}
+              tone="border-border-subtle bg-surface-raised"
+              items={model.away}
+              showWhen
+            />
+            {model.cards.length > 0 && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {model.cards.map((card) => (
+                  <ProjectCard key={card.key} card={card} />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

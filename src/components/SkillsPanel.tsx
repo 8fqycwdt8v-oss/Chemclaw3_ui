@@ -501,38 +501,40 @@ function OrgSkills(): React.JSX.Element {
 /** The page. */
 export function SkillsPanel(): React.JSX.Element {
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8">
-      <h1 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
-        <BookOpen className="size-6" /> Skills
-      </h1>
-      <p className="mb-6 text-sm text-ink-muted">
-        Judgment the agent applies when it answers — what it is, where it came from, and what you
-        can do about it. A turn reads these and can never write one.
-      </p>
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-3xl px-4 py-8">
+        <h1 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <BookOpen className="size-6" /> Skills
+        </h1>
+        <p className="mb-6 text-sm text-ink-muted">
+          Judgment the agent applies when it answers — what it is, where it came from, and what you
+          can do about it. A turn reads these and can never write one.
+        </p>
 
-      <div className="space-y-10">
-        <section aria-labelledby="mine-heading">
-          <h2 id="mine-heading" className="mb-1 text-lg font-semibold tracking-tight">
-            Yours
-          </h2>
-          <p className="mb-3 text-sm text-ink-muted">
-            Acting on your turns and nobody else's. You accepted each of these, so removing one
-            needs nobody's agreement but your own.
-          </p>
-          <MySkills />
-        </section>
+        <div className="space-y-10">
+          <section aria-labelledby="mine-heading">
+            <h2 id="mine-heading" className="mb-1 text-lg font-semibold tracking-tight">
+              Yours
+            </h2>
+            <p className="mb-3 text-sm text-ink-muted">
+              Acting on your turns and nobody else's. You accepted each of these, so removing one
+              needs nobody's agreement but your own.
+            </p>
+            <MySkills />
+          </section>
 
-        <section aria-labelledby="org-heading">
-          <h2 id="org-heading" className="mb-1 text-lg font-semibold tracking-tight">
-            Your organisation's
-          </h2>
-          <p className="mb-3 text-sm text-ink-muted">
-            Acting on every turn every chemist here takes, including yours. Everybody can read these
-            — they shape answers people did not approve — and an administrator publishes, reverts
-            and retires them.
-          </p>
-          <OrgSkills />
-        </section>
+          <section aria-labelledby="org-heading">
+            <h2 id="org-heading" className="mb-1 text-lg font-semibold tracking-tight">
+              Your organisation's
+            </h2>
+            <p className="mb-3 text-sm text-ink-muted">
+              Acting on every turn every chemist here takes, including yours. Everybody can read
+              these — they shape answers people did not approve — and an administrator publishes,
+              reverts and retires them.
+            </p>
+            <OrgSkills />
+          </section>
+        </div>
       </div>
     </div>
   );

@@ -89,24 +89,26 @@ export function WatchesPanel(): React.JSX.Element {
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8">
-      <h1 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
-        <Eye className="size-6" /> Watches
-      </h1>
-      <p className="mb-6 text-sm text-ink-muted">
-        Standing queries: new knowledge that matches one is reported to you.
-      </p>
-      {data && !data.digests_enabled && (
-        <p
-          role="status"
-          className="mb-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn-ink"
-        >
-          This deployment does not evaluate watches at the moment, so none of these will report
-          anything until an operator turns digests on.
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-3xl px-4 py-8">
+        <h1 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <Eye className="size-6" /> Watches
+        </h1>
+        <p className="mb-6 text-sm text-ink-muted">
+          Standing queries: new knowledge that matches one is reported to you.
         </p>
-      )}
-      {failed && <p className="mb-2 text-sm text-danger">{failed}</p>}
-      {body}
+        {data && !data.digests_enabled && (
+          <p
+            role="status"
+            className="mb-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn-ink"
+          >
+            This deployment does not evaluate watches at the moment, so none of these will report
+            anything until an operator turns digests on.
+          </p>
+        )}
+        {failed && <p className="mb-2 text-sm text-danger">{failed}</p>}
+        {body}
+      </div>
     </div>
   );
 }

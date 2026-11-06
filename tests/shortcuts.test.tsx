@@ -114,6 +114,19 @@ describe('an app-level shortcut', () => {
     expect(fired).toEqual(['next', 'needs', 'stop']);
   });
 
+  it('stands down while a menu is open, which owns the arrow keys', () => {
+    renderHook(() => useShortcuts(shortcuts()));
+    const menu = document.createElement('div');
+    menu.setAttribute('data-radix-menu-content', '');
+    document.body.append(menu);
+    try {
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    } finally {
+      menu.remove();
+    }
+    expect(fired).toEqual([]);
+  });
+
   it('stands down while a modal owns the screen', () => {
     renderHook(() => useShortcuts(shortcuts()));
     document.body.setAttribute('data-scroll-locked', '1');
@@ -143,6 +156,73 @@ describe('an app-level shortcut', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
 
     expect(fired).toEqual([]);
+  });
+});
+
+describe('the Alt chords inside a text control', () => {
+  const chords = (): Shortcut[] => [
+    {
+      key: 'arrowdown',
+      alt: true,
+      shift: true,
+      inText: 'not-mac',
+      label: 'Next that needs you',
+      run: () => fired.push('needs'),
+    },
+    {
+      key: 'arrowdown',
+      mod: true,
+      alt: true,
+      inText: true,
+      label: 'Next that needs you, also while typing',
+      run: () => fired.push('needs-anywhere'),
+    },
+  ];
+
+  it('work from the composer off macOS, where nothing in a text field answers to them', () => {
+    renderHook(() => useShortcuts(chords()));
+    render(
+      <>
+        <textarea aria-label="composer" />
+        <select aria-label="pick">
+          <option>a</option>
+        </select>
+      </>,
+    );
+
+    fireEvent.keyDown(screen.getByLabelText('composer'), {
+      key: 'ArrowDown',
+      altKey: true,
+      shiftKey: true,
+    });
+    // Alt+Down opens a list in a <select>; it keeps it.
+    fireEvent.keyDown(screen.getByLabelText('pick'), {
+      key: 'ArrowDown',
+      altKey: true,
+      shiftKey: true,
+    });
+
+    expect(fired).toEqual(['needs']);
+  });
+
+  it('leave Option+Shift+arrows to the caret on a Mac, and use Cmd+Option there instead', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      renderHook(() => useShortcuts(chords()));
+      render(<textarea aria-label="composer" />);
+      const composer = screen.getByLabelText('composer');
+
+      // Extends the selection by paragraph: not ours.
+      fireEvent.keyDown(composer, { key: 'ArrowDown', altKey: true, shiftKey: true });
+      expect(fired).toEqual([]);
+      // Ctrl+Option is not the platform's own modifier there.
+      fireEvent.keyDown(composer, { key: 'ArrowDown', altKey: true, ctrlKey: true });
+      expect(fired).toEqual([]);
+      fireEvent.keyDown(composer, { key: 'ArrowDown', altKey: true, metaKey: true });
+      expect(fired).toEqual(['needs-anywhere']);
+    } finally {
+      platform.mockRestore();
+    }
   });
 });
 

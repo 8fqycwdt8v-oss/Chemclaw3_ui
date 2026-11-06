@@ -26,8 +26,9 @@ export function ShortcutSheet({
           <div>
             <h2 className="text-sm font-semibold">Keyboard shortcuts</h2>
             <p className="mt-1 text-xs text-ink-muted">
-              Only switching and Stop work while you are typing, and only with {modKey()} held, so a
-              compound name with a <span className="font-mono">k</span> in it is safe.
+              While you are typing, only switching, Stop and the jumps to what needs you work, and
+              only with {modKey()} held (the Alt chords too, except on a Mac, where Option moves the
+              caret), so a compound name with a <span className="font-mono">k</span> in it is safe.
             </p>
           </div>
           <dl className="flex flex-col gap-2">

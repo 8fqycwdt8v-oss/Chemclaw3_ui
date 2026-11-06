@@ -74,15 +74,48 @@ export function appShortcuts({
       label: 'Write a message',
       run: () => document.getElementById('composer-input')?.focus(),
     },
-    { key: 'arrowdown', alt: true, label: 'Next conversation', run: step(1) },
-    { key: 'arrowup', alt: true, label: 'Previous conversation', run: step(-1) },
-    // Not Mod+Shift+U: Edge reads the page aloud on it and Linux takes it for Unicode entry.
-    { key: 'arrowdown', alt: true, shift: true, label: 'Next that needs you', run: attention(1) },
+    // Alt chords work from the composer off macOS; on a Mac Option+arrows move the caret, so
+    // there the chords are Cmd+Option (below). Not Mod+Shift+U for any of them: Edge reads the
+    // page aloud on it and Linux takes it for Unicode entry.
+    { key: 'arrowdown', alt: true, inText: 'not-mac', label: 'Next conversation', run: step(1) },
+    {
+      key: 'arrowup',
+      alt: true,
+      inText: 'not-mac',
+      label: 'Previous conversation',
+      run: step(-1),
+    },
+    {
+      key: 'arrowdown',
+      alt: true,
+      shift: true,
+      inText: 'not-mac',
+      label: 'Next that needs you',
+      run: attention(1),
+    },
     {
       key: 'arrowup',
       alt: true,
       shift: true,
+      inText: 'not-mac',
       label: 'Previous that needs you',
+      run: attention(-1),
+    },
+    // The same two from anywhere, the composer included, on every platform.
+    {
+      key: 'arrowdown',
+      mod: true,
+      alt: true,
+      inText: true,
+      label: 'Next that needs you, also while typing',
+      run: attention(1),
+    },
+    {
+      key: 'arrowup',
+      mod: true,
+      alt: true,
+      inText: true,
+      label: 'Previous that needs you, also while typing',
       run: attention(-1),
     },
     {

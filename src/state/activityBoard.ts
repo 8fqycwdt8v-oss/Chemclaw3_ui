@@ -1,15 +1,18 @@
 /**
- * What the activity board shows: one card per project, each with four lanes — needs you, running,
- * finished today, failed — built from the same status model as the sidebar, plus whatever the
- * account-wide snapshot adds (turns running in another tab, a run's kind and plan step). Pure over
- * the store and the snapshot, so the board only renders it.
+ * What the activity board shows, as triage: what needs the person (across every project), what
+ * finished while they were away, then one card per project with what is running and what finished
+ * today, the most pressing project first. Built from the same status model and lanes as the sidebar
+ * (`conversationStatus.ts`: needs = a question, a decision, a failure, an interrupted answer), plus
+ * whatever the account-wide snapshot adds (turns running in another tab, a run's kind and plan
+ * step). Pure over the store and the snapshot, so the board only renders it.
  */
 
 import type { Activity, ActivityJob } from '../api/activity.ts';
-import type { Project } from '../api/projects.ts';
+import type { Project, ProjectColor } from '../api/projects.ts';
 import type { ChatState } from './chatStore.ts';
 import {
   conversationStatus,
+  laneOf,
   statusContext,
   type ConversationStatus,
 } from './conversationStatus.ts';
@@ -18,7 +21,9 @@ import { planPosition } from './turnActivity.ts';
 import { activityAt } from './turns.ts';
 import type { AssistantMessage, Conversation } from './types.ts';
 
-export type Lane = 'needs' | 'running' | 'finished' | 'failed';
+/** `needs` and `away` are the board's own sections; a card holds the other two. */
+export type Lane = 'needs' | 'running' | 'finished';
+export type CardLane = 'running' | 'finished';
 
 export interface BoardItem {
   /** The conversation it opens. */
@@ -33,16 +38,27 @@ export interface BoardItem {
   /** Finished and not yet looked at. */
   unread: boolean;
   /** Runs the snapshot lists for this conversation's session, open ones only. */
-  runs: { jobId: string; kind: string; planStep: string | null; startedAt: number }[];
+  runs: { jobId: string; kind: string; planStep: string | null; startedAt: number | null }[];
   /** Running in another tab or device: the snapshot says so, this browser does not hold the turn. */
   elsewhere: boolean;
+  /** The project it is filed in, so a row lifted out of its card still says whose it is. */
+  project: { name: string; color: ProjectColor } | null;
 }
 
 export interface BoardCard {
   key: string;
   name: string;
   project: Project | null;
-  lanes: Record<Lane, BoardItem[]>;
+  lanes: Record<CardLane, BoardItem[]>;
+}
+
+export interface BoardModel {
+  /** Everything that needs the person, whatever project: failures and questions first. */
+  needs: BoardItem[];
+  /** Results nobody has looked at yet, newest first. */
+  away: BoardItem[];
+  /** Projects with work in flight or finished today, most pressing first. */
+  cards: BoardCard[];
 }
 
 export const startOfDay = (now: number): number => new Date(now).setHours(0, 0, 0, 0);
@@ -55,14 +71,15 @@ const newestAssistant = (conv: Conversation): AssistantMessage | undefined => {
   return undefined;
 };
 
-const RUNNING = new Set(['answering', 'in_line', 'calculating']);
+/** Lower is more pressing within the needs section. */
+const NEEDS_ORDER: Record<string, number> = { needs_you: 0, failed: 1, interrupted: 2 };
 
 export function boardModel(
   s: ChatState,
   projects: readonly Project[] | null,
   activity: Activity | null,
   now: number,
-): BoardCard[] {
+): BoardModel {
   const today = startOfDay(now);
   const live = new Map<string, ActivityJob[]>();
   for (const job of activity?.jobs ?? []) {
@@ -83,12 +100,17 @@ export function boardModel(
         key,
         name: project ? project.name : projects ? 'No project' : 'All conversations',
         project,
-        lanes: { needs: [], running: [], finished: [], failed: [] },
+        lanes: { running: [], finished: [] },
       };
       cards.set(key, c);
     }
     return c;
   };
+
+  const needs: BoardItem[] = [];
+  const away: BoardItem[] = [];
+  /** How many of each card's conversations need the person, for ordering the cards. */
+  const pressing = new Map<string, number>();
 
   const ids = [...s.order].sort((a, b) => {
     const ca = s.conversations[a];
@@ -109,11 +131,11 @@ export function boardModel(
     }));
     const elsewhere = Boolean(conv.sessionId && turnElsewhere.has(conv.sessionId) && !s.turns[id]);
 
+    const stateLane = laneOf(status.state);
     let lane: Lane | null = null;
-    if (status.state === 'needs_you') lane = 'needs';
-    else if (status.state === 'failed' || status.state === 'interrupted') lane = 'failed';
-    else if (RUNNING.has(status.state) || elsewhere || runs.length > 0) lane = 'running';
-    else if (status.state === 'unread') lane = 'finished';
+    if (stateLane === 'needs') lane = 'needs';
+    else if (stateLane === 'running' || elsewhere || runs.length > 0) lane = 'running';
+    else if (stateLane === 'new') lane = 'finished';
     else if (
       (last?.status === 'done' && (last.endedAt ?? 0) >= today) ||
       s.jobFeed.some(
@@ -135,7 +157,7 @@ export function boardModel(
         : '';
     const projectId = conv.projectId;
     const project = projects && projectId ? (byProject.get(projectId) ?? null) : null;
-    card(project).lanes[lane].push({
+    const item: BoardItem = {
       id,
       title: conv.title,
       lane,
@@ -148,28 +170,56 @@ export function boardModel(
       unread: status.state === 'unread',
       runs,
       elsewhere,
-    });
+      project: project ? { name: project.name, color: project.color } : null,
+    };
+    if (lane === 'needs') {
+      needs.push(item);
+      const key = project ? `project:${project.id}` : 'none';
+      pressing.set(key, (pressing.get(key) ?? 0) + 1);
+    } else if (item.unread) {
+      away.push(item);
+    } else {
+      card(project).lanes[lane].push(item);
+    }
   }
 
-  for (const c of cards.values()) {
-    // Finished: what is new first; the lane arrives newest first already.
-    c.lanes.finished.sort((a, b) => Number(b.unread) - Number(a.unread));
-  }
-  // Projects in their own order, then the rest.
+  needs.sort(
+    (a, b) =>
+      (NEEDS_ORDER[a.status.state] ?? 9) - (NEEDS_ORDER[b.status.state] ?? 9) ||
+      (b.status.since ?? 0) - (a.status.since ?? 0),
+  );
+  away.sort((a, b) => (b.status.since ?? 0) - (a.status.since ?? 0));
+
+  // Most pressing project first: what needs the person, then what is running, then the project
+  // order the service lists them in.
   const order = [
     ...(projects ?? []).filter((p) => !p.archived).map((p) => `project:${p.id}`),
     'none',
   ];
-  return order.flatMap((key) => {
-    const c = cards.get(key);
-    return c ? [c] : [];
-  });
+  const ranked = order
+    .flatMap((key, at) => {
+      const c = cards.get(key);
+      return c ? [{ c, at }] : [];
+    })
+    .sort(
+      (a, b) =>
+        (pressing.get(b.c.key) ?? 0) - (pressing.get(a.c.key) ?? 0) ||
+        b.c.lanes.running.length - a.c.lanes.running.length ||
+        a.at - b.at,
+    );
+  return { needs, away, cards: ranked.map((x) => x.c) };
 }
 
-/** Totals across all cards, for the page's summary line. */
-export function boardTotals(cards: readonly BoardCard[]): Record<Lane, number> {
-  const totals: Record<Lane, number> = { needs: 0, running: 0, finished: 0, failed: 0 };
-  for (const c of cards)
-    for (const lane of Object.keys(totals) as Lane[]) totals[lane] += c.lanes[lane].length;
+/** Totals across the board, for the page's summary line. */
+export function boardTotals(model: BoardModel): Record<Lane, number> {
+  const totals: Record<Lane, number> = {
+    needs: model.needs.length,
+    running: 0,
+    finished: model.away.length,
+  };
+  for (const c of model.cards) {
+    totals.running += c.lanes.running.length;
+    totals.finished += c.lanes.finished.length;
+  }
   return totals;
 }

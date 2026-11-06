@@ -153,7 +153,8 @@ describe('a turn that ends while the person is elsewhere', () => {
     const { unmount } = renderHook(() => useJobNotifications());
     act(() => useChatStore.getState().setTurn('c9', null));
     expect(constructed.map((n) => n.tag)).toEqual(['answer:a9']);
-    expect(constructed[0]?.body).toBe('Ligand screen: The yield is 82 %.');
+    // Generic: the answer's words stay out of a notification unless details were opted in.
+    expect(constructed[0]?.body).toBe('Answer ready in Ligand screen');
     unmount();
   });
 });

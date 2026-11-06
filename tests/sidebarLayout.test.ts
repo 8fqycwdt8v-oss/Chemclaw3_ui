@@ -157,8 +157,8 @@ describe('the sidebar layout with projects', () => {
     const l = layout([project('p1')]);
     expect(l.strip).toEqual(['a']);
     expect(ids(l, 'project:p1')).toEqual(['b']);
-    // Still counted in its group, so the header tells the truth about the project.
-    expect(l.groups[0]?.needs).toBe(1);
+    // Counted where it is listed, which is the strip: the group's own counts cover its own rows.
+    expect(l.groups[0]).toMatchObject({ running: 0, news: 0 });
   });
 
   it('counts what is running and what is new per group, and running work overall', () => {
@@ -172,10 +172,10 @@ describe('the sidebar layout with projects', () => {
     );
     const l = layout([project('p1'), project('p2')]);
     const p1 = l.groups.find((g) => g.key === 'project:p1');
-    expect(p1).toMatchObject({ running: 1, news: 1, needs: 0 });
+    expect(p1).toMatchObject({ running: 1, news: 1 });
     expect(l.groups.find((g) => g.key === 'project:p2')).toMatchObject({ running: 0, news: 0 });
     expect(l.working).toBe(1);
-    expect(aggregate(p1 as NonNullable<typeof p1>)).toBe('1 running · 1 new');
+    expect(aggregate(p1 as NonNullable<typeof p1>)).toBe('1 running, 1 new');
   });
 
   it('searches within the same arrangement and counts the matches', () => {
@@ -200,8 +200,8 @@ describe('the layout as one string', () => {
 
 describe('aggregate', () => {
   it('names only what is non-zero, in the order a person acts on it', () => {
-    expect(aggregate({ running: 0, needs: 0, news: 0 })).toBe('');
-    expect(aggregate({ running: 2, needs: 1, news: 3 })).toBe('1 needs you · 2 running · 3 new');
-    expect(aggregate({ running: 0, needs: 2, news: 0 })).toBe('2 need you');
+    expect(aggregate({ running: 0, news: 0 })).toBe('');
+    expect(aggregate({ running: 2, news: 3 })).toBe('2 running, 3 new');
+    expect(aggregate({ running: 0, news: 1 })).toBe('1 new');
   });
 });

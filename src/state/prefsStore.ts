@@ -10,10 +10,11 @@
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'chemclaw3.draw-structures';
+const DETAILS_KEY = 'chemclaw3.notify-details';
 
-const read = (): boolean => {
+const read = (key = STORAGE_KEY): boolean => {
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'on';
+    return localStorage.getItem(key) === 'on';
   } catch {
     // Private mode, or storage denied. Non-persistent is still usable for this session.
     return false;
@@ -27,10 +28,29 @@ interface PrefsState {
    */
   drawStructures: boolean;
   setDrawStructures: (on: boolean) => void;
+  /**
+   * Put the answer's first line, the project and the run's summary in desktop notifications. Off
+   * by default: a notification shows on a locked screen and in screen shares, so what it says is
+   * generic unless the person opts in. Separate from the notification opt-in itself, which an
+   * earlier choice must not widen.
+   */
+  notifyDetails: boolean;
+  setNotifyDetails: (on: boolean) => void;
 }
 
 export const usePrefsStore = create<PrefsState>()((set) => ({
   drawStructures: read(),
+  notifyDetails: read(DETAILS_KEY),
+
+  setNotifyDetails(on) {
+    try {
+      if (on) localStorage.setItem(DETAILS_KEY, 'on');
+      else localStorage.removeItem(DETAILS_KEY);
+    } catch {
+      // As below: the session still gets the setting.
+    }
+    set({ notifyDetails: on });
+  },
 
   setDrawStructures(on) {
     try {

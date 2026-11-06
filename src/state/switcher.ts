@@ -1,14 +1,16 @@
 /**
  * What the quick switcher lists for what was typed: conversations ranked by a fuzzy match on title
- * and project, then by what was said in them; the words `running`, `new` and `needs` and `@project`
- * narrow by state and project instead of matching text; a few actions follow. Pure over the store,
- * so the dialog only renders it.
+ * and project, then by what was said in them; the filters `is:running`, `is:new` and `is:needs`
+ * (the lanes of `conversationStatus.ts`) and `@project` narrow by state and project instead of
+ * matching text, so a plain word like "new" still searches titles; a few actions follow. Pure over
+ * the store, so the dialog only renders it.
  */
 
 import type { Project } from '../api/projects.ts';
 import type { ChatState } from './chatStore.ts';
 import {
   conversationStatus,
+  laneOf,
   statusContext,
   type ConversationStatus,
 } from './conversationStatus.ts';
@@ -34,9 +36,9 @@ export function parseQuery(query: string): ParsedQuery {
     project: null,
   };
   for (const word of query.toLowerCase().split(/\s+/).filter(Boolean)) {
-    if (word === 'running') parsed.running = true;
-    else if (word === 'new') parsed.fresh = true;
-    else if (word === 'needs') parsed.needs = true;
+    if (word === 'is:running') parsed.running = true;
+    else if (word === 'is:new') parsed.fresh = true;
+    else if (word === 'is:needs') parsed.needs = true;
     else if (word.startsWith('@')) parsed.project = word.slice(1);
     else parsed.words.push(word);
   }
@@ -63,23 +65,56 @@ export function fuzzyScore(needle: string, text: string): number {
   return Math.max(1, 40 - gaps);
 }
 
+/**
+ * Where `words` hit `text`, as `[start, end)` pairs for highlighting: a word as typed where it
+ * occurs, else the letters a fuzzy match used. Both lowercased copies share the text's indices.
+ */
+export function matchRanges(words: readonly string[], text: string): [number, number][] {
+  const lower = text.toLowerCase();
+  const marked: [number, number][] = [];
+  for (const word of words) {
+    if (!word) continue;
+    const at = lower.indexOf(word);
+    if (at >= 0) {
+      marked.push([at, at + word.length]);
+      continue;
+    }
+    let from = 0;
+    const letters: [number, number][] = [];
+    for (const ch of word) {
+      const next = lower.indexOf(ch, from);
+      if (next < 0) {
+        letters.length = 0;
+        break;
+      }
+      letters.push([next, next + ch.length]);
+      from = next + ch.length;
+    }
+    marked.push(...letters);
+  }
+  marked.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const range of marked) {
+    const last = merged.at(-1);
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+    else merged.push([range[0], range[1]]);
+  }
+  return merged;
+}
+
 export interface Hit {
   id: string;
   title: string;
+  /** Where the typed words hit the title, for highlighting. */
+  marks: [number, number][];
   project: Project | null;
   status: ConversationStatus;
 }
 
-const RUNNING = new Set(['answering', 'in_line', 'calculating']);
-/** Lower comes first when nothing was typed: what needs the person, then news, then work in flight. */
-const URGENCY: Record<string, number> = {
-  needs_you: 0,
-  failed: 1,
-  unread: 2,
-  answering: 3,
-  in_line: 3,
-  calculating: 3,
-};
+/** Lower comes first: what needs the person, then news, then work in flight, then the rest. */
+const URGENCY: Record<string, number> = { needs: 0, new: 1, running: 2 };
+const urgency = (status: ConversationStatus): number =>
+  URGENCY[laneOf(status.state) ?? ''] ?? (status.runningJobs > 0 ? 2 : 3);
 
 export const MAX_HITS = 40;
 
@@ -96,9 +131,10 @@ export function rankConversations(
     if (!conv) continue;
     const status = conversationStatus(conv, statusContext(s, id, viewing));
     const project = conv.projectId ? (byId.get(conv.projectId) ?? null) : null;
-    if (query.running && !RUNNING.has(status.state) && status.runningJobs === 0) continue;
-    if (query.fresh && status.state !== 'unread') continue;
-    if (query.needs && status.state !== 'needs_you' && status.state !== 'failed') continue;
+    const lane = laneOf(status.state);
+    if (query.running && lane !== 'running' && status.runningJobs === 0) continue;
+    if (query.fresh && lane !== 'new') continue;
+    if (query.needs && lane !== 'needs') continue;
     if (query.project !== null) {
       if (!project || fuzzyScore(query.project, project.name.toLowerCase()) === 0) continue;
     }
@@ -117,16 +153,17 @@ export function rankConversations(
     }
     if (!found) continue;
     scored.push({
-      hit: { id, title: conv.title, project, status },
+      hit: { id, title: conv.title, marks: matchRanges(query.words, conv.title), project, status },
       score,
       at: activityAt(conv),
     });
   }
   const typed = query.words.length > 0;
+  // A better match first when words were typed; then what needs the person, then the newest.
   scored.sort((a, b) =>
     typed && a.score !== b.score
       ? b.score - a.score
-      : (URGENCY[a.hit.status.state] ?? 9) - (URGENCY[b.hit.status.state] ?? 9) || b.at - a.at,
+      : urgency(a.hit.status) - urgency(b.hit.status) || b.at - a.at,
   );
   return scored.slice(0, MAX_HITS).map((x) => x.hit);
 }
@@ -186,6 +223,19 @@ export function rootItems(s: ChatState, text: string, ctx: SwitcherContext): Ite
         label: `Move “${active.title}” to a project…`,
         hint: 'File the open conversation',
       });
+    }
+    // Typed text that names a project offers to go there: its most pressing conversation.
+    if (typed && ctx.projects) {
+      for (const p of ctx.projects.filter((x) => !x.archived)) {
+        if (fuzzyScore(typed, p.name.toLowerCase()) > 0) {
+          actions.push({
+            kind: 'action',
+            id: `project:${p.id}`,
+            label: `Go to project ${p.name}`,
+            hint: 'Its most pressing conversation',
+          });
+        }
+      }
     }
     for (const id of Object.keys(s.turns).slice(0, 4)) {
       const title = s.conversations[id]?.title;

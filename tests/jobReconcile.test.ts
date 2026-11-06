@@ -196,6 +196,7 @@ describe('reconciling', () => {
         kind: 'job',
         event: { type: 'job_completed', job_id: 'done', summary: {} },
         sessionId: SID,
+        backlog: false,
       },
     ]);
   });

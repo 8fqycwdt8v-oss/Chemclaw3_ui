@@ -30,8 +30,8 @@ export interface ActivityJob {
   sessionId: string;
   kind: string;
   planStep: string | null;
-  /** Epoch milliseconds the run started, or 0 when the service did not say. */
-  startedAt: number;
+  /** Epoch milliseconds the run started, or `null` when the service did not say (or said nonsense). */
+  startedAt: number | null;
   /** Whether the run is still open; a finished run is reported once, then drops out. */
   running: boolean;
 }
@@ -47,10 +47,11 @@ export type ActivityResult =
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-const millis = (value: unknown): number => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  const parsed = typeof value === 'string' ? Date.parse(value) : Number.NaN;
-  return Number.isNaN(parsed) ? 0 : parsed;
+/** A timestamp as epoch milliseconds; `null` for a missing, non-finite or non-positive one. */
+const millis = (value: unknown): number | null => {
+  const parsed =
+    typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 };
 
 const asRecords = (value: unknown): Record<string, unknown>[] =>

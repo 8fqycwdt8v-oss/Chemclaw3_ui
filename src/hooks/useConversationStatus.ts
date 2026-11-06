@@ -3,9 +3,9 @@
  * marks the conversation on screen as read.
  */
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
-import { useKnownJobs } from '../state/knownJobs.ts';
+import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import {
   newestEventAt,
   parseStatusKey,
@@ -28,7 +28,7 @@ export function useConversationStatus(conversationId: string): ConversationStatu
   const visible = useDocumentVisible();
   // Runs the activity snapshot reports are counted too; subscribing makes the row re-evaluate when
   // that set changes, and `statusKey` reads the same set.
-  useKnownJobs((s) => s.jobs);
+  useKnownJobsRevision();
   const key = useChatStore((s) => statusKey(s, conversationId, visible));
   return useMemo(() => parseStatusKey(key), [key]);
 }
@@ -39,18 +39,33 @@ export function useConversationStatus(conversationId: string): ConversationStatu
  */
 export function useMarkViewed(conversationId: string | undefined): void {
   const visible = useDocumentVisible();
+  // Only the route's own conversation can be looked at: on a panel, `activeId` is stale.
+  const onScreen = useChatStore(
+    (s) => conversationId !== undefined && s.screenId === conversationId,
+  );
   // What counts as news here, as a number that moves only when an answer ends or a run reports.
   const newest = useChatStore((s) => {
     const conv = conversationId ? s.conversations[conversationId] : undefined;
     return conv ? newestEventAt(conv, s.jobFeed) : 0;
   });
 
+  /** The newest event this conversation had when the effect last ran, to tell an arrival from an opening. */
+  const previous = useRef<{ id: string | undefined; newest: number }>({ id: undefined, newest: 0 });
+
   useEffect(() => {
-    if (!conversationId || !visible) return;
+    const before = previous.current;
+    previous.current = { id: conversationId, newest };
+    if (!conversationId || !visible || !onScreen) return;
+    // Something ended while the person was looking: they saw it end, so it is read at once and
+    // leaving within the dwell does not turn it into news. (Opening a conversation still waits.)
+    if (before.id === conversationId && newest > before.newest) {
+      useChatStore.getState().markViewed(conversationId);
+      return;
+    }
     const timer = setTimeout(
       () => useChatStore.getState().markViewed(conversationId),
       VIEW_DWELL_MS,
     );
     return () => clearTimeout(timer);
-  }, [conversationId, visible, newest]);
+  }, [conversationId, visible, onScreen, newest]);
 }

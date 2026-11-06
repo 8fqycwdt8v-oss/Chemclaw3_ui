@@ -166,7 +166,9 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
     if (!held || job.startedAt < held.startedAt) open.set(job.jobId, job);
   }
   const jobs = [...open.values()];
-  const oldestJob = jobs.length > 0 ? Math.min(...jobs.map((j) => j.startedAt)) : null;
+  // A start that is not a real time must not become "longest 20 000 d".
+  const starts = jobs.map((j) => j.startedAt).filter((t) => Number.isFinite(t) && t > 0);
+  const oldestJob = starts.length > 0 ? Math.min(...starts) : null;
   const result = (
     state: ConversationState,
     line: string,
@@ -245,15 +247,55 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
   }
 
   if (last?.interruptedByReload && !ctx.turn) {
-    return result('interrupted', 'Interrupted by reload — open to recover', last.endedAt ?? null);
+    return result('interrupted', 'A reload cut it off — open to recover', last.endedAt ?? null);
   }
 
   return result('idle', '', null);
 }
 
-/** Whether something in the conversation is news the person has not looked at. */
+/**
+ * ONE TAXONOMY. Every surface that sorts conversations by what they ask of the person (the
+ * sidebar's strip and group counts, the top bar's capsules, the switcher's `is:` filters, the
+ * activity board's lanes, the tab title and the icon dot, and which events notify) reads it from
+ * here, so they cannot disagree:
+ *
+ * - `needs`: the person has to act or look: a question, a plan awaiting a decision, a failure
+ *   (answer or calculation), or an answer a reload cut off and nothing has resumed.
+ * - `running`: work in flight for them: answering, waiting for a slot, or calculating.
+ * - `new`: a result they have not looked at.
+ * - none: idle.
+ *
+ * The state that wins a conversation (the priority above) decides its lane; a conversation that
+ * needs the person and also has a calculation open is in `needs`, and its open runs are still
+ * reported by `runningJobs`. Notifications follow the same split: `needs_you`, `answer_failed` and
+ * `job_failed` are `needs`, `answer` and `job_completed` are `new`.
+ */
+export type Lane = 'needs' | 'running' | 'new';
+
+export function laneOf(state: ConversationState): Lane | null {
+  switch (state) {
+    case 'needs_you':
+    case 'failed':
+    case 'interrupted':
+      return 'needs';
+    case 'answering':
+    case 'in_line':
+    case 'calculating':
+      return 'running';
+    case 'unread':
+      return 'new';
+    default:
+      return null;
+  }
+}
+
+/** Whether the conversation belongs in the `needs` lane. */
+export const needsYou = (state: ConversationState): boolean => laneOf(state) === 'needs';
+
+/** Whether something in the conversation is for the person: it needs them, or holds a new result. */
 export function needsAttention(state: ConversationState): boolean {
-  return state === 'needs_you' || state === 'failed' || state === 'unread';
+  const lane = laneOf(state);
+  return lane === 'needs' || lane === 'new';
 }
 
 /* ── store access ──────────────────────────────────────────────────────────── */
@@ -267,7 +309,8 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
     turn: s.turns[id],
     held: s.heldSends[id],
     jobFeed: s.jobFeed,
-    viewing: viewing && s.activeId === id,
+    // On screen means the route shows it: on a panel route `activeId` is only the last one opened.
+    viewing: viewing && s.screenId === id,
     viewer: s.viewer,
     // Runs the activity snapshot reports for this conversation's session. A selector that reads
     // this must also subscribe to `useKnownJobs` (see `useConversationStatus`).
@@ -305,19 +348,70 @@ export function parseStatusKey(key: string): ConversationStatus {
 }
 
 /**
+ * The conversations in each lane, as three counts joined by `.` — a primitive a zustand selector
+ * can compare, so a top bar subscribed to it renders on a lane change and not per token. Counts
+ * by winning state, so a conversation is in one lane only.
+ */
+export function laneCountsKey(s: ChatState, viewing: boolean): string {
+  const counts = { needs: 0, running: 0, new: 0 };
+  for (const id of s.order) {
+    const conv = s.conversations[id];
+    if (!conv) continue;
+    const lane = laneOf(conversationStatus(conv, statusContext(s, id, viewing)).state);
+    if (lane) counts[lane] += 1;
+  }
+  return `${counts.needs}.${counts.running}.${counts.new}`;
+}
+
+/** The conversation ids in a lane, most urgent first (needs), then most recent activity. */
+export function idsInLane(s: ChatState, lane: Lane, viewing: boolean): string[] {
+  const found: { id: string; at: number }[] = [];
+  for (const id of s.order) {
+    const conv = s.conversations[id];
+    if (!conv) continue;
+    const status = conversationStatus(conv, statusContext(s, id, viewing));
+    if (laneOf(status.state) === lane)
+      found.push({ id, at: conv.lastActivityAt ?? conv.updatedAt });
+  }
+  return found.sort((a, b) => b.at - a.at).map((x) => x.id);
+}
+
+/**
  * How many conversations hold news — an answer, a failure, a question — that the person has not
  * seen, as a number for the tab title. Feed items that belong to no conversation count one each.
  */
 export function attentionCount(s: ChatState, viewing: boolean): number {
+  return attentionSummary(s, viewing).count;
+}
+
+/** What the tab icon's dot says: a failure (red), something waiting on the person (amber), news (blue). */
+export type IconBadge = 'failed' | 'needs' | 'new';
+
+/** The count for the title and the kind of dot for the icon, from one pass over the conversations. */
+export function attentionSummary(
+  s: ChatState,
+  viewing: boolean,
+): { count: number; badge: IconBadge | null } {
   let count = 0;
+  let failed = false;
+  let needs = false;
   for (const id of s.order) {
     const conv = s.conversations[id];
     if (!conv) continue;
     const { state } = conversationStatus(conv, statusContext(s, id, viewing));
-    if (needsAttention(state)) count += 1;
+    if (!needsAttention(state)) continue;
+    count += 1;
+    if (state === 'failed') failed = true;
+    else if (state === 'needs_you' || state === 'interrupted') needs = true;
   }
   for (const item of s.jobFeed) {
     if (item.conversationId === null && !item.seen && !item.dismissed) count += 1;
   }
-  return count;
+  return { count, badge: count === 0 ? null : failed ? 'failed' : needs ? 'needs' : 'new' };
+}
+
+/** `attentionSummary` as a string a selector can compare: `3.failed`, or `0.` for nothing. */
+export function attentionKey(s: ChatState, viewing: boolean): string {
+  const { count, badge } = attentionSummary(s, viewing);
+  return `${count}.${badge ?? ''}`;
 }

@@ -1,6 +1,7 @@
 /**
- * What the sidebar shows and in which order: a "Needs you" strip, then the conversations grouped by
- * project (when the service has projects), "No project", and "Shared with me".
+ * What the sidebar shows and in which order: a "Needs you" strip (the `needs` lane of
+ * `conversationStatus.ts`), then the conversations grouped by project (when the service has
+ * projects), "No project", and "Shared with me".
  *
  * Built in one pass over the conversations per store write, because the strip, each group's
  * aggregate and the running count all read every conversation's status. The result is one string
@@ -10,7 +11,7 @@
 
 import type { Project } from '../api/projects.ts';
 import type { ChatState } from './chatStore.ts';
-import { conversationStatus, statusContext } from './conversationStatus.ts';
+import { conversationStatus, laneOf, statusContext } from './conversationStatus.ts';
 import { visibleConversationIds } from './search.ts';
 
 export const NO_PROJECT = 'none';
@@ -21,9 +22,11 @@ export interface SidebarGroup {
   key: string;
   projectId: string | null;
   ids: string[];
-  /** Members that are working, need the person, or hold news; counted before the strip lifts any out. */
+  /**
+   * Members of `ids` that are working, need the person, or hold news. Only the rows the group
+   * lists: one lifted into the strip counts there, not here.
+   */
   running: number;
-  needs: number;
   news: number;
 }
 
@@ -45,14 +48,13 @@ export function sidebarLayout(
   projects: readonly Project[] | null,
 ): SidebarLayout {
   const visible = visibleConversationIds(s, needle);
-  const shown = new Set(visible);
   const active = projects?.filter((p) => !p.archived) ?? [];
   const activeIds = new Set(active.map((p) => p.id));
   const groups = new Map<string, SidebarGroup>();
   const group = (key: string, projectId: string | null): SidebarGroup => {
     let g = groups.get(key);
     if (!g) {
-      g = { key, projectId, ids: [], running: 0, needs: 0, news: 0 };
+      g = { key, projectId, ids: [], running: 0, news: 0 };
       groups.set(key, g);
     }
     return g;
@@ -74,28 +76,27 @@ export function sidebarLayout(
   };
   // One status per conversation per write, in the store's own order (for the global count); the
   // visible list is newest first, so each group keeps that order when it is filled below.
-  const states = new Map<string, string>();
+  const states = new Map<string, { lane: string | null; running: boolean }>();
   for (const id of s.order) {
     const conv = s.conversations[id];
     if (!conv) continue;
     const status = conversationStatus(conv, statusContext(s, id, viewing));
-    states.set(id, status.state);
+    const lane = laneOf(status.state);
+    states.set(id, { lane, running: lane === 'running' || status.runningJobs > 0 });
     working += (s.turns[id] ? 1 : 0) + status.runningJobs;
-    const where = shown.has(id) ? placed(id) : null;
-    if (!where) continue;
-    const g = group(where.key, where.projectId);
-    if (['answering', 'in_line', 'calculating'].includes(status.state) || status.runningJobs > 0) {
-      g.running += 1;
-    }
-    if (status.state === 'needs_you' || status.state === 'failed') g.needs += 1;
-    else if (status.state === 'unread') g.news += 1;
   }
   for (const id of visible) {
     const where = placed(id);
     if (!where) continue;
     const state = states.get(id);
-    if (state === 'needs_you' || state === 'failed') strip.push(id);
-    else group(where.key, where.projectId).ids.push(id);
+    if (state?.lane === 'needs') {
+      strip.push(id);
+      continue;
+    }
+    const g = group(where.key, where.projectId);
+    g.ids.push(id);
+    if (state?.running) g.running += 1;
+    if (state?.lane === 'new') g.news += 1;
   }
 
   const ordered = [

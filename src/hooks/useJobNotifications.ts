@@ -11,9 +11,13 @@
 
 import { useEffect } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
-import { attentionCount } from '../state/conversationStatus.ts';
+import { attentionKey, type IconBadge } from '../state/conversationStatus.ts';
+import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { deliver, eventForJob, eventForTurn } from '../state/notifyEvents.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
+
+/** How many told events one page remembers; a repeat of an older one is a duplicate delivery. */
+const MAX_TOLD = 500;
 
 const BASE_TITLE = 'Chemclaw — process & analytical development assistant';
 
@@ -22,7 +26,11 @@ export function useJobNotifications(): void {
   // one conversation are one place to go. Reading is per conversation (`useMarkViewed`), so
   // surfacing the tab does not clear what was never opened.
   const visible = useDocumentVisible();
-  const attention = useChatStore((s) => attentionCount(s, visible));
+  useKnownJobsRevision();
+  const key = useChatStore((s) => attentionKey(s, visible));
+  const [countText = '0', badgeText = ''] = key.split('.');
+  const attention = Number(countText);
+  const badge = (badgeText || null) as IconBadge | null;
 
   // A completion with no conversation to open is read by surfacing the tab, and only then: not on
   // focus alone, so alt-tabbing past a window does not clear a count the reader never looked at.
@@ -43,12 +51,13 @@ export function useJobNotifications(): void {
     };
   }, [attention]);
 
-  // And of the tab icon: a dot while anything is waiting. Drawn by a chunk fetched the first time.
+  // And of the tab icon: a dot while anything is waiting, whose colour and shape say what kind.
+  // Drawn by a chunk fetched the first time.
   useEffect(() => {
-    if (attention > 0) void import('../lib/faviconBadge.ts').then((m) => m.setFaviconBadge(true));
-    else if (badged) void import('../lib/faviconBadge.ts').then((m) => m.setFaviconBadge(false));
-    badged = attention > 0;
-  }, [attention]);
+    if (badge) void import('../lib/faviconBadge.ts').then((m) => m.setFaviconBadge(badge));
+    else if (badged) void import('../lib/faviconBadge.ts').then((m) => m.setFaviconBadge(null));
+    badged = badge !== null;
+  }, [badge]);
 
   // The events themselves, outside React: a token flush must not render this hook's owner.
   useEffect(() => {
@@ -58,22 +67,30 @@ export function useJobNotifications(): void {
     // comparison is against one clock.
     const startedAt = Date.now();
     const told = new Set<string>();
+    /** Remember an event as told; the oldest are forgotten past a bound. */
+    const tell = (tag: string): boolean => {
+      if (told.has(tag)) return false;
+      told.add(tag);
+      if (told.size > MAX_TOLD) {
+        const oldest = told.values().next().value;
+        if (oldest !== undefined) told.delete(oldest);
+      }
+      return true;
+    };
     return useChatStore.subscribe((s, prev) => {
       if (s.turns !== prev.turns) {
         for (const [id, ended] of Object.entries(prev.turns)) {
           if (s.turns[id]) continue;
           const conv = s.conversations[id];
           const event = conv ? eventForTurn(conv, ended.messageId) : null;
-          if (!event || told.has(event.tag)) continue;
-          told.add(event.tag);
+          if (!event || !tell(event.tag)) continue;
           deliver(event);
         }
       }
       if (s.jobFeed !== prev.jobFeed) {
         for (const item of s.jobFeed) {
           if (item.seen || item.dismissed || item.receivedAt < startedAt) continue;
-          if (told.has(item.event.job_id)) continue;
-          told.add(item.event.job_id);
+          if (!tell(item.event.job_id)) continue;
           deliver(eventForJob(item));
         }
       }

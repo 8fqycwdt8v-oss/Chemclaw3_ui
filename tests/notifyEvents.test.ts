@@ -10,6 +10,7 @@ import {
   eventForJob,
   eventForTurn,
   firstLine,
+  genericBodyOf,
   setLeaderCheck,
   summaryLine,
   type NotifyEvent,
@@ -17,6 +18,7 @@ import {
 import { newConversation, useChatStore, type JobFeedItem } from '../src/state/chatStore.ts';
 import { resetProjects, useProjects } from '../src/state/projects.ts';
 import { useToasts } from '../src/state/toasts.ts';
+import { usePrefsStore } from '../src/state/prefsStore.ts';
 import { setNavigator } from '../src/lib/navigateRef.ts';
 import type { AssistantMessage, Conversation } from '../src/state/types.ts';
 
@@ -86,11 +88,15 @@ const event = (over: Partial<NotifyEvent> = {}): NotifyEvent => ({
   ...over,
 });
 
+/** A narrow window: no sidebar column, so nothing is already on screen for a needs-you event. */
+const narrow = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+
 beforeEach(() => {
+  window.matchMedia = narrow;
   shown = [];
   (globalThis as Record<string, unknown>).Notification = FakeNotification;
   resetProjects();
-  useToasts.setState({ items: [] });
+  useToasts.setState({ items: [], history: [] });
   const c = conv();
   useChatStore.setState({
     conversations: { c1: c, c2: { ...conv({ id: 'c2', title: 'Other' }) } },
@@ -103,6 +109,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete (globalThis as Record<string, unknown>).Notification;
+  window.matchMedia = narrow;
   hide(false);
   setLeaderCheck(() => true);
   setNavigator(null);
@@ -236,10 +243,36 @@ describe('what an ended run means', () => {
 
 describe('where it is shown', () => {
   it('nowhere for the conversation in front of the person', () => {
-    useChatStore.setState({ activeId: 'c1' });
+    useChatStore.setState({ activeId: 'c1', screenId: 'c1' });
     deliver(event());
     expect(useToasts.getState().items).toEqual([]);
     expect(shown).toEqual([]);
+  });
+
+  it('a toast, not silence, on a panel route where the last conversation opened is not in front', () => {
+    useChatStore.setState({ activeId: 'c1', screenId: null });
+    deliver(event());
+    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['answer:a1']);
+  });
+
+  it('does not stack what a visible surface already says, and keeps it in the history', () => {
+    // A run's ending is a card under the transcript while a conversation is open.
+    useChatStore.setState({ screenId: 'c2' });
+    deliver(
+      event({ tag: 'j1', kind: 'job_completed', title: 'Calculation finished', local: false }),
+    );
+    expect(useToasts.getState().items).toEqual([]);
+    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['j1']);
+    // What needs the person is a row in the sidebar column once there is one.
+    useChatStore.setState({ screenId: null });
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('1024'),
+    })) as typeof window.matchMedia;
+    deliver(event({ tag: 'f1', kind: 'answer_failed', title: 'Answer failed' }));
+    expect(useToasts.getState().items).toEqual([]);
+    // News alone has no row, so it still gets its notice.
+    deliver(event({ tag: 'n1' }));
+    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['n1']);
   });
 
   it('as a toast when the tab is in front but the work is elsewhere, one per event', () => {
@@ -261,10 +294,43 @@ describe('where it is shown', () => {
   it('as an OS notification when the tab is hidden, opted in, and permitted', () => {
     hide(true);
     deliver(event());
+    // Generic unless details were asked for: nothing of the answer, the project or the summary.
     expect(shown.map((n) => [n.title, n.tag, n.body])).toEqual([
-      ['Answer ready', 'answer:a1', 'Ligand screen: The yield is 82 %.'],
+      ['Chemclaw', 'answer:a1', 'Answer ready in Ligand screen'],
     ]);
     expect(useToasts.getState().items).toEqual([]);
+  });
+
+  it('says what it is about only when the person opted in to details', () => {
+    hide(true);
+    usePrefsStore.getState().setNotifyDetails(true);
+    deliver(event());
+    expect(shown.map((n) => [n.title, n.body])).toEqual([
+      ['Answer ready', 'Ligand screen: The yield is 82 %.'],
+    ]);
+    usePrefsStore.getState().setNotifyDetails(false);
+  });
+
+  it('keeps every generic body free of the content', () => {
+    for (const [kind, body] of [
+      ['needs_you', 'Needs your input'],
+      ['job_completed', 'Calculation finished'],
+      ['job_failed', 'Calculation failed'],
+    ] as const) {
+      expect(genericBodyOf(event({ kind, detail: 'secret detail' }))).toBe(body);
+    }
+  });
+
+  it('reads a malformed run ending as saying nothing rather than throwing', () => {
+    const item = {
+      event: { type: 'job_failed', job_id: 7, reason: { not: 'a string' } },
+      sessionId: 's',
+      conversationId: 5,
+      receivedAt: 1,
+      seen: false,
+      dismissed: false,
+    } as unknown as JobFeedItem;
+    expect(eventForJob(item)).toMatchObject({ detail: 'The run failed', conversationId: null });
   });
 
   it('not without the opt-in, or without permission', () => {

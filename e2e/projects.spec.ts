@@ -4,23 +4,22 @@ import {
   newSessionId,
   openConversation,
   openSidebar,
-  routeNewBackend,
   script,
   seedConversations,
-  switchBackend,
+  withBackend,
 } from './multi.ts';
 
 /**
- * Projects, against the fixture's stubs for the routes the service does not have yet. The flags are
- * left on: the stubs answer only requests the page routes to them (`routeNewBackend`), so no other
- * spec sees them.
+ * Projects, against the fixture's stubs of the project routes, which answer in the shapes the pinned
+ * contract gives them and only once switched on, so a spec that does not switch them on sees a
+ * service without projects.
  */
 test('projects: create one, move a conversation into it from its menu, rename it in place', async ({
   page,
   request,
   isMobile,
 }) => {
-  await switchBackend(request, { projects: true, rename: true });
+  await withBackend(page, ['projects', 'rename']);
   const stamp = Date.now().toString(36);
   const sa = newSessionId();
   const sb = newSessionId();
@@ -34,7 +33,6 @@ test('projects: create one, move a conversation into it from its menu, rename it
     ],
     `alpha-${sa.slice(0, 6)}`,
   );
-  await routeNewBackend(page, request);
   await page.goto(`/c/alpha-${sa.slice(0, 6)}`);
   await openSidebar(page, isMobile);
 
@@ -82,10 +80,11 @@ test('projects: a new conversation is made in the project being worked in', asyn
   request,
   isMobile,
 }) => {
-  await switchBackend(request, { projects: true, rename: true });
+  await withBackend(page, ['projects', 'rename']);
   const stamp = Date.now().toString(36);
   const sa = newSessionId();
   const created = await request.post('http://127.0.0.1:4322/projects', {
+    headers: { 'x-fixture-backend': 'projects' },
     data: { name: `Heck ${stamp}`, color: 'rose' },
   });
   const project = (await created.json()) as { id: string; name: string };
@@ -95,7 +94,6 @@ test('projects: a new conversation is made in the project being worked in', asyn
     [{ id: `alpha-${sa.slice(0, 6)}`, sessionId: sa, title: 'Alpha', projectId: project.id }],
     `alpha-${sa.slice(0, 6)}`,
   );
-  await routeNewBackend(page, request);
   await page.goto(`/c/alpha-${sa.slice(0, 6)}`);
   await openSidebar(page, isMobile);
   await page.getByRole('button', { name: 'New conversation', exact: true }).click();

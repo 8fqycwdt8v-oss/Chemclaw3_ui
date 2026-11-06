@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { FIXTURE, fixtureState, newSessionId, script, switchBackend } from './multi.ts';
+import { FIXTURE, fixtureState, newSessionId, script } from './multi.ts';
 
 /**
  * The scripted fixture itself (`e2e/fixture-multi.ts`), driven over HTTP. Every multi-conversation
@@ -67,17 +67,21 @@ test('a job ends through the session stream and through GET /jobs/{id}', async (
   expect(new TextDecoder().decode(first?.value)).toContain('event: job_completed');
 });
 
-test('the new-backend stubs answer only while switched on', async ({ request, isMobile }) => {
-  // The switch is global to the fixture process and both projects run at once: one project owns it.
-  test.skip(isMobile, 'the desktop run owns the global stub switch');
+test('the new-backend stubs answer only for a request that switches them on', async ({
+  request,
+}) => {
   const off = await request.get(`${FIXTURE}/activity`);
   expect(off.status()).toBe(404);
-  await switchBackend(request, { activity: true });
-  try {
-    const on = await request.get(`${FIXTURE}/activity`);
-    expect(on.status()).toBe(200);
-    expect(await on.json()).toMatchObject({ sessions: expect.any(Array), jobs: expect.any(Array) });
-  } finally {
-    await switchBackend(request, { activity: false });
-  }
+  const on = await request.get(`${FIXTURE}/activity`, {
+    headers: { 'x-fixture-backend': 'activity' },
+  });
+  expect(on.status()).toBe(200);
+  // The shape the pinned contract gives it: the service's clock, jobs nested under a session.
+  expect(await on.json()).toMatchObject({
+    since: expect.any(String),
+    generated_at: expect.any(String),
+    sessions: expect.any(Array),
+  });
+  // And the other spec's service is unchanged.
+  expect((await request.get(`${FIXTURE}/activity`)).status()).toBe(404);
 });

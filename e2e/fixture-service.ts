@@ -1736,7 +1736,8 @@ createServer(async (req, res) => {
   // `remote.length` was undefined, `remote.filter` threw, and every browser test quietly ran the
   // sidebar's degraded branch — the fixture was exercising the error path by accident. Typing it
   // as `SessionSummary[]` is what stops that recurring silently.
-  if (path === '/sessions' && req.method === 'GET') return json(res, 200, withPlacements(SESSIONS));
+  if (path === '/sessions' && req.method === 'GET')
+    return json(res, 200, withPlacements(SESSIONS, req));
   // Before any `/sessions/{id}/…` match: `shared` is not a session id, and the service registers
   // this route without one.
   if (path === '/sessions/shared' && req.method === 'GET') return json(res, 200, SHARED_WITH_ME);

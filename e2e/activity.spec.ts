@@ -5,10 +5,9 @@ import {
   asking,
   newSessionId,
   openSidebar,
-  routeNewBackend,
   script,
   seedConversations,
-  switchBackend,
+  withBackend,
 } from './multi.ts';
 
 /**
@@ -85,11 +84,12 @@ test('cards sit side by side on a desktop and stack on a phone', async ({
   request,
   isMobile,
 }) => {
-  await switchBackend(request, { projects: true, rename: true });
+  await withBackend(page, ['projects', 'rename']);
   const stamp = Date.now().toString(36);
   const made = await Promise.all(
     ['Suzuki', 'Buchwald'].map(async (name) => {
       const res = await request.post('http://127.0.0.1:4322/projects', {
+        headers: { 'x-fixture-backend': 'projects' },
         data: { name: `${name} ${stamp}`, color: 'teal' },
       });
       return (await res.json()) as { id: string; name: string };
@@ -112,7 +112,6 @@ test('cards sit side by side on a desktop and stack on a phone', async ({
       projectId: made[1]?.id as string,
     },
   ]);
-  await routeNewBackend(page, request);
   await page.goto('/activity');
   const first = page.getByRole('region', { name: made[0]?.name as string });
   const second = page.getByRole('region', { name: made[1]?.name as string });

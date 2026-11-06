@@ -30,6 +30,7 @@ import {
   addProject,
   editProject,
   moveToProject,
+  removeProject,
   renameConversation,
 } from '../src/state/projectEdits.ts';
 
@@ -329,5 +330,76 @@ describe('editing projects', () => {
     await renameConversation(auth, id, '  Ligand screen  ');
     useChatStore.getState().appendUserMessage(id, 'a long first question about palladium');
     expect(useChatStore.getState().conversations[id]?.title).toBe('Ligand screen');
+  });
+});
+
+describe('the real service’s refusals', () => {
+  it('says what to do about the per-person cap (409), not that it may work later', async () => {
+    ready();
+    vi.stubGlobal('fetch', respond(409));
+    expect(await addProject(auth, 'Heck', 'rose')).toBeNull();
+    expect(JSON.stringify(useChatStore.getState().accountBanner)).toContain('as many projects');
+  });
+
+  it('asks for the listing with archived projects, which the sidebar keeps in a group', async () => {
+    const fetchMock = respond(200, []);
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchProjects(auth);
+    expect(String((fetchMock.mock.calls[0] as unknown as [string])[0])).toMatch(
+      /\/projects\?include_archived=true$/,
+    );
+  });
+
+  it('sends only the fields that changed, in the contract’s names', async () => {
+    ready();
+    const fetchMock = respond(200, {});
+    vi.stubGlobal('fetch', fetchMock);
+    await editProject(auth, 'p1', { archived: true });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/projects\/p1$/);
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(init.body as string)).toEqual({ archived: true });
+  });
+
+  it('does not take a 404 on a write for a missing route', async () => {
+    ready();
+    const id = seedConversation();
+    vi.stubGlobal('fetch', respond(404));
+    await moveToProject(auth, id, 'p1');
+    // Refused: put back, and the feature is still on.
+    expect(useChatStore.getState().conversations[id]?.projectId ?? null).toBeNull();
+    expect(useProjects.getState().status).toBe('ready');
+  });
+
+  it('deletes a project, leaving its conversations listed and unfiled', async () => {
+    ready();
+    const id = seedConversation();
+    patchConversation(id, { projectId: 'p1' });
+    const fetchMock = respond(204);
+    vi.stubGlobal('fetch', fetchMock);
+    await removeProject(auth, 'p1');
+    expect(useProjects.getState().projects).toEqual([]);
+    expect(useChatStore.getState().conversations[id]?.projectId ?? null).toBeNull();
+    expect((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].method).toBe('DELETE');
+  });
+
+  it('brings a project back when the service will not delete it', async () => {
+    ready();
+    vi.stubGlobal('fetch', respond(500));
+    await removeProject(auth, 'p1');
+    expect(useProjects.getState().projects.map((p) => p.id)).toEqual(['p1']);
+  });
+
+  it.each([
+    [403, /Only the owner/],
+    [501, /keeps no conversation list/],
+    [500, /did not take it/],
+  ])('keeps a rename here and says why when the service answers %i', async (status, words) => {
+    ready();
+    const id = seedConversation();
+    vi.stubGlobal('fetch', respond(status));
+    await renameConversation(auth, id, 'Ligand screen');
+    expect(useChatStore.getState().conversations[id]?.title).toBe('Ligand screen');
+    expect(JSON.stringify(useChatStore.getState().accountBanner)).toMatch(words);
   });
 });

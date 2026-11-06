@@ -394,7 +394,9 @@ export function QuickSwitcher({
         {/* Said, not only shown: the list changes under a caret that never leaves the input. */}
         <p role="status" className="sr-only-live">
           {mode.kind === 'root' && text
-            ? `${matches} ${matches === 1 ? 'conversation' : 'conversations'}`
+            ? matches === 0
+              ? 'No conversation matches. New conversation is the first option.'
+              : `${matches} ${matches === 1 ? 'conversation' : 'conversations'}`
             : ''}
         </p>
         {mode.kind === 'root' && text.trim() !== '' && matches === 0 && (
@@ -410,7 +412,21 @@ export function QuickSwitcher({
             <Key>↓</Key> move <Key>Enter</Key> open <Key>Esc</Key> close
           </span>
           <span className="ml-auto flex flex-wrap items-center gap-1.5">
-            Filter <Key>is:needs</Key> <Key>is:running</Key> <Key>is:new</Key> <Key>@project</Key>
+            Filter
+            {['is:needs', 'is:running', 'is:new', '@project'].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                className="focus-ring tap-target rounded"
+                onClick={() => {
+                  setText(chip === '@project' ? '@' : `${chip} `);
+                  setActiveKey(null);
+                  input.current?.focus();
+                }}
+              >
+                <Key>{chip}</Key>
+              </button>
+            ))}
           </span>
         </div>
       </DialogContent>

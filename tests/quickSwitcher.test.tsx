@@ -234,3 +234,23 @@ describe('the quick switcher', () => {
     await waitFor(() => expect(patches).toEqual([{ project_id: 'p1' }]));
   });
 });
+
+describe('the switcher’s filter chips', () => {
+  it('apply their filter when tapped, so a touch screen needs no keyboard for them', () => {
+    const { input } = open();
+    fireEvent.click(screen.getByRole('button', { name: 'is:needs' }));
+    expect(input.value).toBe('is:needs ');
+    expect(document.activeElement).toBe(input);
+    for (const option of screen.getAllByRole('option')) {
+      if (option.textContent?.includes('New conversation')) continue;
+      expect(option.textContent).toBeTruthy();
+    }
+  });
+
+  it('tells a listener that no conversation matches and that New conversation is first', () => {
+    const { input } = open();
+    fireEvent.change(input, { target: { value: 'zzzzqqqq' } });
+    expect(screen.getByRole('status').textContent).toMatch(/No conversation matches/);
+    expect(screen.getAllByRole('option')[0]?.textContent).toContain('New conversation');
+  });
+});

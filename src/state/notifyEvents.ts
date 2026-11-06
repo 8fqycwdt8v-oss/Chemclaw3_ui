@@ -34,6 +34,8 @@ export interface NotifyEvent {
   detail: string;
   /** Known to this tab alone (a turn ending) rather than relayed to every tab (a run ending). */
   local: boolean;
+  /** The reply ended but a calculation it launched is still open: "ready" would overstate it. */
+  running?: boolean;
 }
 
 const TITLE: Record<NotifyKind, string> = {
@@ -135,10 +137,15 @@ export function eventForTurn(conv: Conversation, messageId: string): NotifyEvent
       detail: question ? 'A question for you' : 'A plan needs your decision',
     };
   }
+  // A reply that launched a calculation which has not reported is not the finished result.
+  const running = message.trace.some(
+    (e) => e.kind === 'job_started' && e.job?.jobId && !e.job.settled && e.job.kind !== 'awaiting',
+  );
   return {
     ...base,
     kind: 'answer',
-    title: TITLE.answer,
+    title: running ? 'Started a calculation' : TITLE.answer,
+    ...(running ? { running: true } : {}),
     detail: firstLine(message.finalText || message.streamedText),
   };
 }
@@ -200,7 +207,7 @@ export function genericBodyOf(event: NotifyEvent): string {
   const where = conv?.customTitle && conv.title ? ` in ${conv.title}` : '';
   switch (event.kind) {
     case 'answer':
-      return `Answer ready${where}`;
+      return event.running ? `Reply ready, calculation running${where}` : `Answer ready${where}`;
     case 'needs_you':
       return 'Needs your input';
     case 'answer_failed':

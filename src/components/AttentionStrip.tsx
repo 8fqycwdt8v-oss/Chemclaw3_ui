@@ -95,7 +95,8 @@ function Capsule({
       <Glyph lane={lane} live={count > 0 && !stale} />
       <span className="tabular-nums">{stale && count === 0 ? '–' : count}</span>
       <span className="hidden sm:inline">
-        {lane === 'needs' && count === 1 ? words.one : words.short}
+        {/* A space in the text, so the visible name reads "2 new" and the accessible name starts with it. */}
+        {` ${lane === 'needs' && count === 1 ? words.one : words.short}`}
       </span>
     </>
   );

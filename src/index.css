@@ -380,6 +380,27 @@
   }
 }
 
+/* The same, for a control that is big enough for a pointer and only needs the finger's room: it
+   changes nothing on a fine pointer, and leaves alone a control that is already positioned (the
+   row's absolutely placed actions button). */
+@utility tap-target-coarse {
+  @media (pointer: coarse) {
+    &:where(:not(.absolute, .fixed, .sticky)) {
+      position: relative;
+    }
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      translate: -50% -50%;
+      width: max(100%, 2.75rem);
+      height: max(100%, 2.75rem);
+    }
+  }
+}
+
 /* The sweep of an indeterminate progress line (`RunProgress`). */
 @keyframes run-progress {
   from {

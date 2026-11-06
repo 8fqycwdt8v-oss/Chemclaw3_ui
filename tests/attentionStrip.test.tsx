@@ -211,8 +211,10 @@ describe('the strip', () => {
     );
     const group = screen.getByRole('group', { name: 'What needs attention' });
     // The words are drawn from `sm` up; the accessible name stays the full sentence.
-    expect(within(group).getByRole('button', { name: '3 need you' }).textContent).toBe('3need you');
-    expect(within(group).getByRole('button', { name: '1 new result' }).textContent).toBe('1new');
+    expect(within(group).getByRole('button', { name: '3 need you' }).textContent).toBe(
+      '3 need you',
+    );
+    expect(within(group).getByRole('button', { name: '1 new result' }).textContent).toBe('1 new');
 
     fireEvent.keyDown(within(group).getByRole('button', { name: '3 need you' }), {
       key: 'Enter',

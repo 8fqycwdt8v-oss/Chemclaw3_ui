@@ -78,7 +78,10 @@ test('two conversations answer at once, are filed in a project and renamed, and 
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
   await newConversation(page);
   await ask(page, `[[a-cheap]] base screen ${stamp}`);
-  await expect(page.getByText('2 of 4 answers running')).toBeVisible({ timeout: 20_000 });
+  // The count is in the control's accessible name; its visible text omits the word "running".
+  await expect(page.getByRole('button', { name: /^2 of 4 answers running/ })).toBeVisible({
+    timeout: 20_000,
+  });
 
   // The service says so too: both conversations have a turn running, in one read.
   await expect
@@ -157,13 +160,26 @@ test('two conversations answer at once, are filed in a project and renamed, and 
   }
 });
 
-test('a turn running in one window shows as answering in another', async ({ page, browser }) => {
+test('a turn running in one window shows as answering in another', async ({
+  page,
+  browser,
+  request,
+}) => {
   test.setTimeout(120_000);
   const stamp = Date.now().toString(36);
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeVisible();
   await ask(page, `[[f-slow]] long one ${stamp}`);
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+  // The Stop button is the browser's own state; a second window lists what the service has. Open it
+  // only once the service lists this conversation as running, or its one read can precede that.
+  await expect
+    .poll(async () =>
+      (await sessions(request)).some(
+        (r) => r.title?.includes(`long one ${stamp}`) && r.turn_running,
+      ),
+    )
+    .toBe(true);
 
   const other = await browser.newContext();
   try {
@@ -194,6 +210,8 @@ test('a run that ends in a conversation nobody is looking at arrives on the user
   await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toBeVisible({
     timeout: 60_000,
   });
+  // A conversation is listed once its first turn is written, which is when the answer is over.
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden({ timeout: 60_000 });
   await newConversation(page);
   await ask(page, `[[a-cheap]] nothing here ${stamp}`);
   await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toBeVisible({
@@ -241,6 +259,8 @@ async function leftBehind(page: Page, request: APIRequestContext, label: string)
   await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toBeVisible({
     timeout: 60_000,
   });
+  // A conversation is listed once its first turn is written, which is when the answer is over.
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden({ timeout: 60_000 });
   await newConversation(page);
   await ask(page, `[[a-cheap]] somewhere else ${Date.now().toString(36)}`);
   await expect(page.getByRole('article', { name: 'Assistant answer' }).last()).toBeVisible({
@@ -249,6 +269,16 @@ async function leftBehind(page: Page, request: APIRequestContext, label: string)
   const target = (await sessions(request)).find((r) => r.title?.includes(label));
   expect(target, 'the first conversation is listed by the service').toBeDefined();
   return target?.session_id as string;
+}
+
+/**
+ * The band of finished runs, opened. A person's own stop is seen on arrival, so the band stays
+ * folded behind "N finished · Show"; this waits for it to be folded, then opens it.
+ */
+async function openFinishedBand(page: Page): Promise<void> {
+  const toggle = page.getByRole('button', { name: /^\d+ finished · (Show|Hide)$/ });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 });
+  await toggle.click();
 }
 
 const launch = (job: string, sid: string): string =>
@@ -272,7 +302,7 @@ const relaunch = (job: string): string =>
       `seq = nextval('job_launches_seq') WHERE job_id = '${job}'`,
   );
 
-test('a run the person cancelled arrives as a neutral card and raises no failure', async ({
+test('a run the person cancelled arrives as a neutral card in the finished band and raises no failure', async ({
   page,
   request,
 }) => {
@@ -287,10 +317,13 @@ test('a run the person cancelled arrives as a neutral card and raises no failure
   await expect(rowOf(page, label)).toContainText(/1 calculation/, { timeout: 30_000 });
   close(job, 'cancelled');
 
-  // The ending: the person's own stop, said neutrally. Nothing reads it as a failure: no card, no
-  // toast and no row status of that name.
-  await expect(page.getByText('Calculation cancelled')).toBeVisible({ timeout: 30_000 });
-  await expect(rowOf(page, label)).not.toContainText(/1 calculation/);
+  // The ending: the person's own stop, said neutrally. It is seen on arrival, so it raises no
+  // toast and leaves the band folded; opened, the band lists it as cancelled, not as a failure.
+  await expect(rowOf(page, label)).not.toContainText(/1 calculation/, { timeout: 30_000 });
+  await expect(page.getByText('Calculation cancelled')).toHaveCount(0);
+  await openFinishedBand(page);
+  await expect(page.getByText('Calculation cancelled')).toBeVisible();
+  await expect(page.getByText(job)).toHaveCount(1);
   await expect(page.getByText('Calculation failed')).toHaveCount(0);
   await expect(rowOf(page, label)).not.toContainText(/fail/i);
 });
@@ -317,9 +350,11 @@ test('a run launched again under the same id shows its second ending', async ({
   await expect(rowOf(page, label)).toContainText(/1 calculation/, { timeout: 30_000 });
   // ...and its second ending replaces the first card instead of being taken for a repeat of it.
   close(job, 'cancelled');
-  await expect(page.getByText('Calculation cancelled')).toBeVisible({ timeout: 30_000 });
+  await expect(rowOf(page, label)).not.toContainText(/1 calculation/, { timeout: 30_000 });
+  await openFinishedBand(page);
+  await expect(page.getByText('Calculation cancelled')).toBeVisible();
+  await expect(page.getByText('Calculation failed')).toHaveCount(0);
   await expect(page.getByText(job)).toHaveCount(1);
-  await expect(rowOf(page, label)).not.toContainText(/1 calculation/);
 });
 
 test('a snapshot from the Postgres store says it is a record', async ({ request }) => {

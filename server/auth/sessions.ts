@@ -119,6 +119,22 @@ export class SessionStore {
   }
 
   /**
+   * The live session for an id WITHOUT marking it used, for a request the page makes on its own
+   * (a poll, an always-open stream): it must not hold off the idle timeout. A session past a
+   * lifetime is ended here too, as in `get`.
+   */
+  peek(id: string): Session | undefined {
+    if (!id) return undefined;
+    const session = this.sessions.get(id);
+    if (!session) return undefined;
+    if (this.expired(session, this.now())) {
+      this.delete(id);
+      return undefined;
+    }
+    return session;
+  }
+
+  /**
    * Register the end of a live request made under `session`; returns how to withdraw it, or `null`
    * when the session is already gone.
    */

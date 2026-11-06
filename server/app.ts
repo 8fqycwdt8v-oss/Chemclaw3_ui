@@ -221,20 +221,38 @@ function proxyAsSession(
   auth: AuthService,
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  route: { path: string; sse: boolean; upload: boolean },
+  route: { path: string; sse: boolean; upload: boolean; background: boolean; capped: boolean },
   query: string,
   trace: RequestTrace,
+  eventStreams: Map<string, number>,
 ): void {
   const refusal = csrfRefusal(req, cfg.appOrigin);
   if (refusal) {
     auth.refuse(res, refusal);
     return;
   }
-  const session = auth.sessionFor(req);
+  // A read the page makes on its own schedule does not count as the person being there.
+  const session = auth.sessionFor(req, { touch: !route.background });
   if (!session) {
     authEventRecorded('session_missing');
     res.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end('{"detail":"sign-in required","code":"session_required"}');
+    return;
+  }
+  if (route.capped && !holdEventStream(eventStreams, session.id, res)) {
+    // Not `Retry-After`: that is the request limiter's word, and waiting does not free a slot that
+    // another tab of this person holds. The header says which refusal this is.
+    log.warn('refused event stream over the per-session cap', {
+      route: trace.route,
+      cap: MAX_EVENT_STREAMS_PER_SESSION,
+      correlation_id: trace.correlationId,
+    });
+    res.writeHead(429, {
+      'content-type': 'application/json',
+      'cache-control': 'no-store',
+      [STREAM_CAP_HEADER]: '1',
+    });
+    res.end('{"detail":"too many open event streams","code":"stream_cap"}');
     return;
   }
   void auth.custody
@@ -252,7 +270,7 @@ function proxyAsSession(
           renew: (refused) => auth.custody.renewAfterRefusal(session, refused),
           replayable: !route.upload,
           watch: (end) => auth.sessions.watch(session, end),
-          touch: () => void auth.sessions.get(session.id),
+          touch: route.background ? () => undefined : () => void auth.sessions.get(session.id),
           touchEveryMs: Math.max(250, Math.min(60_000, cfg.sessionIdleMs / 4)),
           endedSetCookie: clearCookie(cfg.sessionCookieName, {
             secure: cfg.cookieSecure,
@@ -285,8 +303,41 @@ function proxyAsSession(
     });
 }
 
+/**
+ * How many `GET /events` streams one signed-in session may hold at once. The service caps a
+ * person's streams, but cannot tell this process's tabs apart, so a runaway page (or a script with
+ * a cookie) would otherwise open as many as the pool allows. One tab holds one; the margin is for
+ * a reconnect that overlaps the stream it replaces.
+ */
+export const MAX_EVENT_STREAMS_PER_SESSION = 6;
+
+/** The header that tells a refusal for the stream cap from one for the request limiter. */
+export const STREAM_CAP_HEADER = 'x-chemclaw-stream-cap';
+
+/**
+ * Count one more stream for a session, or say it is over the cap. The slot is given back exactly
+ * once when the response closes however it ends (finished, aborted, answered early with an error,
+ * ended with its session), so a refused or abandoned request cannot leak one.
+ */
+function holdEventStream(
+  held: Map<string, number>,
+  sessionId: string,
+  res: http.ServerResponse,
+): boolean {
+  const open = held.get(sessionId) ?? 0;
+  if (open >= MAX_EVENT_STREAMS_PER_SESSION) return false;
+  held.set(sessionId, open + 1);
+  res.once('close', () => {
+    const left = (held.get(sessionId) ?? 1) - 1;
+    if (left > 0) held.set(sessionId, left);
+    else held.delete(sessionId);
+  });
+  return true;
+}
+
 export function createRequestListener(): http.RequestListener {
   const assets = createAssetHandler();
+  const eventStreams = new Map<string, number>();
   // Sessions live in this object, so exactly one per process, and only when the mode needs it.
   const auth = cfg.authMode === 'bff' ? new AuthService() : null;
   if (auth) sessionsCountedBy(() => auth.sessions.live());
@@ -383,7 +434,7 @@ export function createRequestListener(): http.RequestListener {
       // would be a confusing bug the day it does.
       const query = rawUrl.slice(path.length);
       if (auth && !route.public) {
-        proxyAsSession(auth, req, res, route, query, trace);
+        proxyAsSession(auth, req, res, route, query, trace, eventStreams);
         return;
       }
       proxy(

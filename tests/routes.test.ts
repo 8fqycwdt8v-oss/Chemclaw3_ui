@@ -766,6 +766,33 @@ describe('the multi-project routes', () => {
     expect(at('?owner=someone')).toBeNull();
   });
 
+  it.each([
+    ['POST', '/api/projects'],
+    ['PATCH', `/api/projects/${PID}`],
+    ['DELETE', `/api/projects/${PID}`],
+    ['PATCH', `/api/sessions/${SID}`],
+  ])('takes %s %s with a body and no query, and refuses any', (method, path) => {
+    expect(resolveRoute(method, path, ''), 'bare').not.toBeNull();
+    expect(resolveRoute(method, path, '?'), 'empty query').not.toBeNull();
+    for (const bad of ['?x=1', '?owner=someone', '?project=' + PID, '?include_archived=true']) {
+      expect(resolveRoute(method, path, bad), bad).toBeNull();
+    }
+  });
+
+  it('marks the page’s own reads as background and only the user stream as capped', () => {
+    const at = (path: string) => resolveRoute('GET', path);
+    expect(at('/api/events')).toMatchObject({ background: true, capped: true });
+    expect(at('/api/activity')).toMatchObject({ background: true, capped: false });
+    expect(at(`/api/sessions/${SID}/events`)).toMatchObject({ background: true, capped: false });
+    // A held turn is the person being there, and so is any ordinary request.
+    expect(resolveRoute('POST', `/api/sessions/${SID}/messages`)).toMatchObject({
+      background: false,
+      capped: false,
+    });
+    expect(at(`/api/sessions/${SID}/turn/stream`)).toMatchObject({ background: false });
+    expect(at('/api/sessions')).toMatchObject({ background: false });
+  });
+
   it('pages sessions by cursor and by project, and refuses other keys', () => {
     const at = (search: string) => resolveRoute('GET', '/api/sessions', search);
     expect(at('')).not.toBeNull();

@@ -51,9 +51,6 @@ the per-conversation streams. What is not built:
   artefacts, not starts.
 - A hidden leader tab shows the OS notification for a run's ending while another visible tab shows
   the toast: tabs do not tell each other which one is in front.
-- The contract is pinned to a commit on core's `feat/multi-project-activity` branch
-  (`contracts/core.lock`). Re-pin to core's `main` when that branch is merged: a squash merge makes
-  the pinned commit unreachable and `contract:check` fails under `CHEMCLAW3_REQUIRED=1` until then.
 
 ### Readings the pinned contract does not type
 

@@ -515,6 +515,8 @@ describe('sendMessage', () => {
               { status: 200, headers: { 'content-type': 'application/json' } },
             );
           }
+          // The account's activity snapshot, read when a turn ends, is not a turn.
+          if (url.includes('/activity')) return new Response('{}', { status: 404 });
           turnAttempts += 1;
           return Promise.reject(new TypeError('Failed to fetch'));
         });

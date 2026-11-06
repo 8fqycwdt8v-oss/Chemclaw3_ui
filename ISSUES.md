@@ -18,35 +18,29 @@ the history. File new ones at https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/iss
   `PendingRequestOut.reminders`, and `DesignListOut.total` / `.truncated` (the protocols panel has no
   copy for a truncated listing; its owner decides).
 
-### Running-work status and projects wait on the service
+### Running work across conversations: what is still open
 
-Several conversations answer at once and the status layer (`conversationStatus`, `jobTracker`)
-derives what it can from this browser's own transcripts and `GET /jobs/{id}`. What it cannot derive
-is read defensively and falls back, until core ships it and the contract is bumped:
+Several conversations answer at once; the status layer (`conversationStatus`, `jobTracker`,
+`knownJobs`) combines this browser's transcripts with the account's `GET /activity` snapshot and the
+per-user `GET /events` stream. A service that predates them (404) leaves the UI on its local view and
+the per-conversation streams. What is not built:
 
-- `GET /activity` (running turns and runs across tabs and devices; read when this tab takes over the
-  job streams and while the activity board is open) and the per-user event stream:
-  `src/api/activity.ts` treats a 404 as absent.
-- Projects: `GET/POST/PATCH /projects`, `PATCH /sessions/{id}` (`title`, `project_id`) and
-  `project_id` on session summaries, read by `src/api/projects.ts`. The BFF whitelist
-  (`server/routes.ts`) forwards none of these, because `tests/pinnedContract.test.ts` refuses a
-  whitelisted route the pinned contract lacks, so **on a real stack the UI takes the fallback**: the
-  flat list, no project actions, rename kept in this browser. These routes are listed in
-  `PROVISIONAL_ROUTES` (`tests/clientRequests.ts`); a test fails while one is in the whitelist or
-  the contract, so the step that adds it deletes its entry. Still open once they ship: a
-  server-backed conversation index (the sidebar lists what `GET /sessions` pages and what this
-  browser holds; the transcript cache still keeps 30), and `GET /sessions?project=`.
-- `budget_exhausted` names the spent budget only if the error frame carries `scope`
-  (`shared/events.ts`); the 429 response does not, so there one conversation is locked and the
-  account once a second hits it (`lockBudget`).
-- `awaiting_answer` carries no session id, so "needs you" comes only from a question or approval in
-  the conversation's newest answer. A rejected plan reads as still waiting until the person writes.
-- A turn running in another tab is invisible here until `/activity` reports it.
+- **A server-backed conversation index.** The sidebar lists what `GET /sessions` pages, what each
+  active project's own first page adds (`GET /sessions?project=`, read once per project for the
+  twelve first), and what this browser holds; a project's conversations beyond that first page are
+  not paged in its group, and the transcript cache still keeps 30.
 - The activity board only opens a conversation. Approving a plan, answering a question or retrying
   a failed answer from the board itself (inline actions) is not built: each needs the same
   confirmation and author checks as the conversation's own cards, so it is a feature of its own.
+- A rejected plan reads as still waiting until the person writes.
+- A tab that does not lead the streams learns of a run started elsewhere from its own snapshot read
+  (25 s while in front), not from the leader's stream: the leader relays endings, questions and
+  artefacts, not starts.
 - A hidden leader tab shows the OS notification for a run's ending while another visible tab shows
   the toast: tabs do not tell each other which one is in front.
+- The contract is pinned to a commit on core's `feat/multi-project-activity` branch
+  (`contracts/core.lock`). Re-pin to core's `main` when that branch is merged: a squash merge makes
+  the pinned commit unreachable and `contract:check` fails under `CHEMCLAW3_REQUIRED=1` until then.
 
 ### Issue 28: ESLint 10 waits on eslint-plugin-jsx-a11y
 

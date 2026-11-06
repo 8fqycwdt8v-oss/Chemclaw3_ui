@@ -85,6 +85,28 @@ describe('a turn running somewhere else', () => {
     expect(status.line).not.toBe('Answering in another window');
   });
 
+  it('stops reading as running here the moment this browser’s own turn ends', () => {
+    const id = seedConversation();
+    useKnownJobs
+      .getState()
+      .ingestActivity(readActivity(snapshot([session({ turn_running: true })]))!);
+    useKnownJobs.getState().endTurn(SID);
+    const status = conversationStatus(
+      useChatStore.getState().conversations[id]!,
+      statusContext(useChatStore.getState(), id, false),
+    );
+    expect(status.state).toBe('idle');
+    // A waiting question in the same conversation is not forgotten with it.
+    useKnownJobs
+      .getState()
+      .ingestActivity(readActivity(snapshot([session({ turn_running: true, awaiting: 1 })]))!);
+    useKnownJobs.getState().endTurn(SID);
+    expect(remoteStateOf(useKnownJobs.getState(), SID)).toEqual({
+      turnRunning: false,
+      awaiting: 1,
+    });
+  });
+
   it('is seeded from a session listing only until a snapshot has been read', () => {
     useKnownJobs.getState().seedFromListing([{ session_id: SID, turn_running: true }]);
     expect(remoteStateOf(useKnownJobs.getState(), SID).turnRunning).toBe(true);

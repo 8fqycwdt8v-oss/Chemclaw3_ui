@@ -53,6 +53,8 @@ interface KnownJobsState {
    * old by the time it is shown, and the snapshot is what keeps the flag true.
    */
   seedFromListing: (rows: readonly { session_id: string; turn_running?: boolean }[]) => void;
+  /** This browser's own turn in the conversation ended: it no longer reads as running elsewhere. */
+  endTurn: (sessionId: string) => void;
   /** A question opened (`waiting`) or closed in a conversation. */
   noteAwaitingRequest: (requestId: string, sessionId: string | null, open: boolean) => void;
   /** The waiting questions the service lists for this person, replacing what was held. */
@@ -108,6 +110,16 @@ export const useKnownJobs = create<KnownJobsState>()((set) => ({
         }
       }
       return sameSessions(s.sessions, next) ? {} : { sessions: next, revision: s.revision + 1 };
+    });
+  },
+  endTurn(sessionId) {
+    set((s) => {
+      const held = s.sessions[sessionId];
+      if (!held?.turnRunning) return {};
+      const { [sessionId]: _gone, ...rest } = s.sessions;
+      const sessions =
+        held.awaiting > 0 ? { ...rest, [sessionId]: { ...held, turnRunning: false } } : rest;
+      return { sessions, revision: s.revision + 1 };
     });
   },
   noteAwaitingRequest(requestId, sessionId, open) {

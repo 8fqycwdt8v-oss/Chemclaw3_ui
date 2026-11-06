@@ -84,7 +84,7 @@ function RunLine({ run }: { run: BoardItem['runs'][number] }): React.JSX.Element
   );
 }
 
-function ItemRow({
+export function ItemRow({
   item,
   showProject = false,
   showWhen = false,
@@ -234,7 +234,7 @@ function ProjectCard({ card }: { card: BoardCard }): React.JSX.Element {
 }
 
 /** The two sections that span the page: what needs the person, and what finished unseen. */
-function Strip({
+export function Strip({
   title,
   icon,
   tone,
@@ -360,7 +360,19 @@ export function greeting(at: Date, name?: string | null): string {
   return first ? `${part}, ${first}.` : `${part}.`;
 }
 
-export function ActivityBoard(): React.JSX.Element {
+/**
+ * The board's data and how it is kept fresh, for every screen that shows it (the board and the
+ * overview): the model from this browser's conversations and the account-wide snapshot, polled
+ * gently while the screen is open and in front, and the sentence saying which of the two it is.
+ */
+export function useBoard(): {
+  model: BoardModel;
+  totals: ReturnType<typeof boardTotals>;
+  source: string;
+  asked: boolean;
+  snapshot: ReturnType<typeof useActivitySnapshot.getState>['result'];
+  account: string | null | undefined;
+} {
   const { auth, ready } = useAuth();
   const visible = useDocumentVisible();
   const enabled = useProjects(projectsEnabled);
@@ -377,7 +389,6 @@ export function ActivityBoard(): React.JSX.Element {
   const model = useMemo(() => JSON.parse(key) as BoardModel, [key]);
   const totals = boardTotals(model);
   const [asked, setAsked] = useState(false);
-  const decision = useBoardDecision();
 
   // Read the account-wide snapshot now and gently while the board is open and in front.
   useEffect(() => {
@@ -406,6 +417,12 @@ export function ActivityBoard(): React.JSX.Element {
           ? 'The service did not answer, so this shows only what this browser knows.'
           : 'This browser only: work started in another tab or on another device is not shown.'
         : '';
+  return { model, totals, source, asked, snapshot, account: auth.account?.name };
+}
+
+export function ActivityBoard(): React.JSX.Element {
+  const { model, totals, source, asked, snapshot, account } = useBoard();
+  const decision = useBoardDecision();
   const empty = model.cards.length === 0 && model.needs.length === 0 && model.away.length === 0;
 
   return (
@@ -417,7 +434,7 @@ export function ActivityBoard(): React.JSX.Element {
         <h2 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
           <Activity aria-hidden className="size-6" /> Activity
         </h2>
-        <p className="mb-1 text-base text-ink">{greeting(new Date(), auth.account?.name)}</p>
+        <p className="mb-1 text-base text-ink">{greeting(new Date(), account)}</p>
         {!empty && (
           <p className="mb-1 text-sm text-ink-muted" aria-live="off">
             {[

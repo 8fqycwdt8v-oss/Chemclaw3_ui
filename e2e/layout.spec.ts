@@ -7,7 +7,16 @@ import { answered, asking, newSessionId, seedConversations } from './multi.ts';
  * would follow the person into the next conversation.
  */
 
-const PANELS = ['/activity', '/jobs', '/review', '/skills', '/watches', '/protocols', '/artefacts'];
+const PANELS = [
+  '/activity',
+  '/overview',
+  '/jobs',
+  '/review',
+  '/skills',
+  '/watches',
+  '/protocols',
+  '/artefacts',
+];
 
 const pageScroll = (page: import('@playwright/test').Page) =>
   page.evaluate(() => {

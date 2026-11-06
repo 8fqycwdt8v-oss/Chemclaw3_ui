@@ -12,6 +12,7 @@ import { lazy, Suspense } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
 import { laneCountsKey, type Lane } from '../state/conversationStatus.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
+import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { altName, modKey } from '../hooks/useShortcuts.ts';
 import {
@@ -156,6 +157,7 @@ export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JS
   const visible = useDocumentVisible();
   // The counts include runs the activity snapshot reports, which the chat store cannot signal.
   useKnownJobsRevision();
+  usePlanDecisionsRevision();
   const key = useChatStore((s) => laneCountsKey(s, visible));
   const [needs = 0, running = 0, fresh = 0] = key.split('.').map(Number);
   return (

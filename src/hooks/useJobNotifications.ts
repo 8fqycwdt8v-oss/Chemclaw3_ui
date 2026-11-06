@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
 import { attentionKey, type IconBadge } from '../state/conversationStatus.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
+import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import { deliver, eventForJob, eventForTurn } from '../state/notifyEvents.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 
@@ -27,6 +28,7 @@ export function useJobNotifications(): void {
   // surfacing the tab does not clear what was never opened.
   const visible = useDocumentVisible();
   useKnownJobsRevision();
+  usePlanDecisionsRevision();
   const key = useChatStore((s) => attentionKey(s, visible));
   const [countText = '0', badgeText = ''] = key.split('.');
   const attention = Number(countText);

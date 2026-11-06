@@ -49,11 +49,18 @@ function DecisionControls({
   state,
   error,
   onDecide,
+  onContinue,
   lockedReason = null,
 }: {
   state: 'idle' | 'sending' | 'approved' | 'rejected' | 'failed';
   error: string | null;
   onDecide: (approved: boolean) => void;
+  /**
+   * What "Continue" does after an approval. Absent: send the continuing message through the
+   * composer (the card is in its conversation). Present: the card is shown away from it (the
+   * overview), where no composer is mounted for this conversation, so it opens the conversation.
+   */
+  onContinue?: { label: string; run: () => void };
   /**
    * Why this reader may not decide (in a shared conversation only the plan's author decides). The
    * buttons stay, disabled and described, so the card still reads as waiting on somebody.
@@ -78,9 +85,11 @@ function DecisionControls({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => prefillAndSend('Go ahead with the approved plan.')}
+            onClick={() =>
+              onContinue ? onContinue.run() : prefillAndSend('Go ahead with the approved plan.')
+            }
           >
-            Continue
+            {onContinue?.label ?? 'Continue'}
           </Button>
         </div>
       </div>
@@ -145,17 +154,26 @@ function DecisionControls({
 }
 
 import { planDecisionLock } from '../state/planDecision.ts';
+import { usePlanDecisions } from '../state/planDecisions.ts';
 
 export { planDecisionLock };
 
-function PlanApprovalPrompt({
+export function PlanApprovalPrompt({
   sessionId,
   planTodos,
   planHash,
   planScope,
   planAuthor,
+  openConversation,
 }: {
   sessionId: string | null;
+  /**
+   * Set when the card is shown outside its conversation. Nothing then listens for the composer
+   * events the in-conversation card uses, so "Continue" opens the conversation instead, and a
+   * service without the plan route offers only that: a message-based approval would be sent into
+   * whichever composer is mounted, which is not necessarily this conversation's.
+   */
+  openConversation?: () => void;
   /** The plan this message rendered, from its own `plan` event. */
   planTodos?: string[] | null;
   /**
@@ -276,6 +294,7 @@ function PlanApprovalPrompt({
     setError(null);
     try {
       await api.decidePlan(sessionId, approved, plan.hash, currentAuth);
+      usePlanDecisions.getState().record(plan.hash, approved);
       setState(approved ? 'approved' : 'rejected');
       return;
     } catch (err) {
@@ -314,6 +333,22 @@ function PlanApprovalPrompt({
   const me = auth.account?.id ?? null;
 
   if (state === 'loading') return <Loading size="xs">Reading the plan…</Loading>;
+
+  if (state === 'unavailable' && openConversation) {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-xs text-ink-muted">
+          This service cannot record a plan decision, so it can only be answered in the
+          conversation.
+        </p>
+        <div>
+          <Button variant="outline" size="sm" onClick={openConversation}>
+            Open the conversation
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (state === 'unavailable') {
     return (
@@ -387,6 +422,9 @@ function PlanApprovalPrompt({
         state={state}
         error={error}
         onDecide={(approved) => void decide(approved)}
+        {...(openConversation
+          ? { onContinue: { label: 'Open the conversation', run: openConversation } }
+          : {})}
         lockedReason={refusal ?? planDecisionLock(author, me, membership)}
       />
     </>

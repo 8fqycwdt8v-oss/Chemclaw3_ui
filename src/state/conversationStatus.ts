@@ -9,6 +9,7 @@
 
 import { turnActivity } from './turnActivity.ts';
 import { planDecisionLock } from './planDecision.ts';
+import { decisionOf } from './planDecisions.ts';
 import { RECONCILE_WINDOW_MS } from './jobRules.ts';
 import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
 import { knownJobsOf, remoteStateOf, useKnownJobs } from './knownJobs.ts';
@@ -223,8 +224,11 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
 
   // A plan only its author (or the owner) may decide is not waiting on someone else in a shared
   // conversation: the card tells them so, and the sidebar must not call it theirs.
+  // A plan this browser has seen decided is no longer waiting, though its request is still the
+  // transcript's last message.
   const mayDecide =
     scan.asksApproval &&
+    decisionOf(last?.latestPlanHash) === undefined &&
     planDecisionLock(last?.latestPlanAuthor, ctx.viewer ?? null, conv.membership) === null;
   if ((scan.asksQuestion || mayDecide) && !ctx.turn) {
     return result(

@@ -55,6 +55,7 @@ import { openSwitcher } from '../state/switcherEvents.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
 import { ProjectMonogram } from '@/components/chem/ProjectDot';
 import { useKnownJobs, useKnownJobsRevision } from '../state/knownJobs.ts';
+import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import { relativeTime } from '../lib/format.ts';
 import { logger } from '../lib/logger.ts';
 import { leaveConversation } from './MembersPanel.tsx';
@@ -901,6 +902,7 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
   const projects = useProjects((s) => s.projects);
   // The layout counts runs the activity snapshot reports, which the chat store cannot signal.
   useKnownJobsRevision();
+  usePlanDecisionsRevision();
   const layoutKey = useChatStore((s) =>
     sidebarLayoutKey(s, needle, visibleTab, enabled ? projects : null),
   );

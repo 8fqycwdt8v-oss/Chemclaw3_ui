@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
+import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import {
   newestEventAt,
   parseStatusKey,
@@ -29,6 +30,7 @@ export function useConversationStatus(conversationId: string): ConversationStatu
   // Runs the activity snapshot reports are counted too; subscribing makes the row re-evaluate when
   // that set changes, and `statusKey` reads the same set.
   useKnownJobsRevision();
+  usePlanDecisionsRevision();
   const key = useChatStore((s) => statusKey(s, conversationId, visible));
   return useMemo(() => parseStatusKey(key), [key]);
 }

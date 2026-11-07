@@ -79,7 +79,11 @@ export function frameKey(event: ChemclawEvent, frameId?: string | null): string 
     case 'awaiting_answer':
       return id ? `awaiting:${id.eventId}` : `awaiting:${event.request_id}:${event.state}`;
     case 'exhibit':
-      return id ? `exhibit:${id.eventId}` : `exhibit:${event.exhibit_id}:${event.revision}`;
+      // The op is part of the key: a delete names the head revision it removed, the same one the
+      // write it follows carried.
+      return id
+        ? `exhibit:${id.eventId}`
+        : `exhibit:${event.exhibit_id}:${event.revision}:${event.op}`;
     default:
       return null;
   }

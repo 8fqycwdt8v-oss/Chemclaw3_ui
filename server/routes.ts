@@ -585,8 +585,8 @@ export const ROUTES: readonly Route[] = [
     sse: false,
   },
 
-  // Artefacts: session-scoped upstream (owner or member). No DELETE; revisions are POSTed against a
-  // `parent_revision`.
+  // Artefacts: session-scoped upstream (owner or member). Revisions are POSTed against a
+  // `parent_revision`; a DELETE removes the artefact and its revisions (owner or creator upstream).
   {
     method: 'GET',
     pattern: new RegExp(`^/api/sessions/${SID}/exhibits$`),
@@ -602,6 +602,13 @@ export const ROUTES: readonly Route[] = [
   },
   {
     method: 'GET',
+    pattern: new RegExp(`^/api/sessions/${SID}/exhibits/${XID}$`),
+    target: (m) => `/sessions/${m[1]}/exhibits/${m[2]}`,
+    labels: ['{id}', '{xid}'],
+    sse: false,
+  },
+  {
+    method: 'DELETE',
     pattern: new RegExp(`^/api/sessions/${SID}/exhibits/${XID}$`),
     target: (m) => `/sessions/${m[1]}/exhibits/${m[2]}`,
     labels: ['{id}', '{xid}'],

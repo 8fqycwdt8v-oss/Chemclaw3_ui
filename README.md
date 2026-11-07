@@ -32,7 +32,8 @@ Operators: building, configuring, deploying, verifying and troubleshooting are i
 - **Experiment protocols** (`/protocols`) are editable documents; a save is a new revision bound to
   the revision it was written on, so concurrent edits get a refusal and a re-read.
 - **Artefacts** (code and API name `exhibit`): versioned working documents in a right-hand pane,
-  editable by the chemist, exportable, listed at `/artefacts`. Off when the service has
+  editable by the chemist, exportable, listed at `/artefacts`, deletable (after a confirmation) by
+  the conversation's owner or the artefact's creator. Off when the service has
   `agent_exhibits_enabled` off. Not to be confused with **calculation files** (API name calc
   artifact, `/calc-artifacts/content`): a job's stored by-products, downloaded from its result.
   The name mapping is in `CLAUDE.md`, "Names: product vs code".

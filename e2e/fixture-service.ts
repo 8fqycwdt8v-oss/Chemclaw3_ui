@@ -1187,6 +1187,13 @@ async function exhibits(
     json(res, 200, exhibitView(sid, revisions, Number(url.searchParams.get('revision') ?? 0)));
     return true;
   }
+  // The owner's delete: the artefact and its revisions go, and the session lists none.
+  if (!tail && req.method === 'DELETE') {
+    exhibitState.delete(sid);
+    res.writeHead(204);
+    res.end();
+    return true;
+  }
   if (tail === '/revisions' && req.method === 'GET') {
     json(res, 200, { revisions: revisions.map((r) => r.record) });
     return true;

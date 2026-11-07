@@ -16,7 +16,7 @@
 import type { TokenGetter } from '../api/client.ts';
 import { ApiError } from '../api/errors.ts';
 import { awaitedJobs, checkJob, type AwaitedJob } from './jobReconcile.ts';
-import { useKnownJobs } from './knownJobs.ts';
+import { recentlyGoneJobs, useKnownJobs } from './knownJobs.ts';
 import { closedBy, feedEndings, runKey } from './runs.ts';
 import type { ChatState } from './chatStore.ts';
 import type { StreamLeader } from './jobStreamLeader.ts';
@@ -92,7 +92,9 @@ export function createJobTracker(deps: JobTrackerDeps): JobTracker {
       byId.set(runKey(job.jobId, job.sessionId), job);
     }
     const ended = feedEndings(state.jobFeed);
-    for (const record of Object.values(useKnownJobs.getState().jobs)) {
+    const open = Object.values(useKnownJobs.getState().jobs);
+    // A run the last snapshot stopped listing may have ended since: ask until it is seen to.
+    for (const record of [...open, ...recentlyGoneJobs(clock())]) {
       const key = runKey(record.jobId, record.sessionId);
       // An ending seen after the launch closes it; one before it was an earlier run, and this one
       // is still to be asked about.

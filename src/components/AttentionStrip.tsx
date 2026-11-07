@@ -8,6 +8,8 @@
  * an empty lane reads "–", not a zero nobody has checked.
  */
 
+import { TriangleAlert } from 'lucide-react';
+import { focusComposerAfterChoice } from '../state/menuFocus.ts';
 import { lazy, Suspense } from 'react';
 import { useChatStore } from '../state/chatStore.ts';
 import { laneCountsKey, type Lane } from '../state/conversationStatus.ts';
@@ -23,9 +25,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 
 /** What the strip says while the service does not answer: the counts are this browser's last knowledge. */
-const STALE = 'Can’t reach the service — counts may be out of date.';
+export const STALE = 'Can’t reach the service — counts may be out of date.';
 
 const AttentionList = lazy(() => import('./AttentionList.tsx'));
+/** Loaded only where it can show: a touch screen with something in the strip. */
+const TouchHint = lazy(() => import('./StripHint.tsx'));
 
 /** `one` / `many` name the count for assistive tech; `short` is what the capsule shows from `sm` up. */
 const WORDS: Record<Lane, { one: string; many: string; short: string; hint: string }> = {
@@ -74,7 +78,7 @@ function Glyph({ lane, live }: { lane: Lane; live: boolean }): React.JSX.Element
       </svg>
     );
   }
-  return <span className="size-2 rounded-full bg-brand" />;
+  return <span data-dot="" className="size-2 rounded-full bg-brand" />;
 }
 
 function Capsule({
@@ -107,7 +111,7 @@ function Capsule({
   const look = cn(
     'inline-flex h-7 items-center gap-1 rounded-full border px-2 text-xs font-medium',
     count === 0
-      ? 'border-transparent text-ink-subtle'
+      ? 'border-transparent text-ink-subtle [&_svg]:text-ink-subtle [&_[data-dot]]:bg-ink-subtle'
       : lane === 'needs'
         ? 'border-warn/40 bg-warn-soft text-warn-ink'
         : lane === 'new'
@@ -143,7 +147,11 @@ function Capsule({
         </TooltipTrigger>
         <TooltipContent>{`${label} — ${words.hint}`}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
+      <DropdownMenuContent
+        align="start"
+        className="max-h-80 overflow-y-auto"
+        onCloseAutoFocus={focusComposerAfterChoice}
+      >
         <Suspense fallback={<p className="px-2 py-1.5 text-xs text-ink-muted">Reading…</p>}>
           <AttentionList lane={lane} revision={revision} />
         </Suspense>
@@ -158,17 +166,31 @@ export function AttentionStrip({ stale = false }: { stale?: boolean }): React.JS
   useKnownJobsRevision();
   const key = useChatStore((s) => laneCountsKey(s, visible));
   const [needs = 0, running = 0, fresh = 0] = key.split('.').map(Number);
+  const touch = needs + running + fresh > 0 && !!window.matchMedia?.('(pointer: coarse)').matches;
   return (
     <div
       role="group"
+      id="attention"
+      tabIndex={-1}
       aria-label="What needs attention"
-      title={stale ? STALE : undefined}
-      className={cn('flex items-center gap-0.5', stale && 'opacity-60')}
+      className="relative flex items-center gap-0.5"
     >
-      {stale && <span className="sr-only-live">{STALE}</span>}
+      {/* Staleness is a mark and words, not a fade: faded text fails contrast. */}
+      {stale && (
+        <span className="inline-flex items-center gap-1 pr-1 text-xs text-warn-ink">
+          <TriangleAlert aria-hidden className="size-3.5" />
+          <span className="hidden sm:inline">last known</span>
+          <span className="sr-only-live">{STALE}</span>
+        </span>
+      )}
       <Capsule lane="needs" count={needs} revision={key} stale={stale} />
       <Capsule lane="running" count={running} revision={key} stale={stale} />
       <Capsule lane="new" count={fresh} revision={key} stale={stale} />
+      {touch && (
+        <Suspense fallback={null}>
+          <TouchHint />
+        </Suspense>
+      )}
     </div>
   );
 }

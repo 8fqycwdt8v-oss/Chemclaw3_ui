@@ -19,7 +19,6 @@ import { useVisualViewport } from './hooks/useVisualViewport.ts';
 import { appShortcuts } from './hooks/appShortcuts.ts';
 import { setSwitcherOpener } from './state/switcherEvents.ts';
 import { useShortcuts, type Shortcut } from './hooks/useShortcuts.ts';
-import { ShortcutSheet } from './components/ShortcutSheet.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { MessageList } from './components/MessageList.tsx';
@@ -31,12 +30,16 @@ import { resumeInterruptedTurn } from './state/sendMessage.ts';
 import { useToasts } from './state/toasts.ts';
 import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
-import { flushPlacements, pendingPlacementKey } from './state/projects.ts';
+import { pendingPlacementKey } from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
 
 const Toasts = lazy(() => import('./components/Toasts.tsx').then((m) => ({ default: m.Toasts })));
 const JobFeed = lazy(() =>
   import('./components/JobFeed.tsx').then((m) => ({ default: m.JobFeed })),
+);
+
+const ShortcutSheet = lazy(() =>
+  import('./components/ShortcutSheet.tsx').then((m) => ({ default: m.ShortcutSheet })),
 );
 
 const loadQuickSwitcher = () => import('./components/QuickSwitcher.tsx');
@@ -187,15 +190,14 @@ function usePlacementSync(): void {
   const pending = useChatStore((s) => pendingPlacementKey(s.conversations));
   useEffect(() => {
     if (!ready || !pending) return;
-    void flushPlacements(auth);
-    // A write the service did not answer stays pending; ask again until it does.
-    const timer = setInterval(() => void flushPlacements(auth), PLACEMENT_RETRY_MS);
-    return () => clearInterval(timer);
+    // A write the service did not answer stays pending; it is asked again after a growing wait.
+    const stop = new AbortController();
+    void import('./state/placementRetry.ts').then((m) =>
+      m.keepFlushingPlacements(auth, stop.signal),
+    );
+    return () => stop.abort();
   }, [auth, ready, pending]);
 }
-
-/** How often a filing the service did not answer is written again. */
-const PLACEMENT_RETRY_MS = 30_000;
 
 /**
  * How long the shell trusts an owned conversation's roster; the people panel invalidates it on
@@ -375,6 +377,9 @@ export function AppShell({
 }): React.JSX.Element {
   const [rehydrateNonce, setRehydrateNonce] = useState(0);
   const [showingShortcuts, setShowingShortcuts] = useState(false);
+  // The sheet's chunk is fetched the first time it is asked for, and stays mounted after.
+  const [sheetLoaded, setSheetLoaded] = useState(false);
+  if (showingShortcuts && !sheetLoaded) setSheetLoaded(true);
   const navigate = useNavigate();
 
   // The switcher chunk loads the first time it is asked for; each opening starts from an empty
@@ -393,8 +398,11 @@ export function AppShell({
   );
   useShortcuts(shortcuts);
   const toasting = useToasts((s) => s.items.length > 0);
-  // The finished-jobs band loads when there is a result to show, and then stays (its undo lives in it).
-  const anyFinished = useChatStore((s) => s.jobFeed.some((j) => !j.dismissed));
+  // The finished-jobs band loads when the conversation on screen has a result to show, and then stays
+  // (its undo lives in it). Its place is held while the chunk arrives, so nothing moves.
+  const anyFinished = useChatStore((s) =>
+    s.jobFeed.some((j) => !j.dismissed && s.screenId !== null && j.conversationId === s.screenId),
+  );
   const [feedLoaded, setFeedLoaded] = useState(false);
   if (anyFinished && !feedLoaded) setFeedLoaded(true);
   // The sidebar's search field opens the switcher too.
@@ -422,19 +430,23 @@ export function AppShell({
 
   // What the banner's Retry does: clear it and let the transcript read run again.
   const onRetry = useCallback(() => {
-    const { activeId } = useChatStore.getState();
-    useChatStore.getState().setBanner(null, activeId ?? undefined);
+    const { screenId } = useChatStore.getState();
+    useChatStore.getState().setBanner(null, screenId ?? undefined);
     useChatStore.getState().setBanner(null);
     setRehydrateNonce((n) => n + 1);
   }, []);
 
   return (
-    <div className="flex h-full">
-      <ShortcutSheet
-        shortcuts={shortcuts}
-        open={showingShortcuts}
-        onOpenChange={setShowingShortcuts}
-      />
+    <div className="relative flex h-full overflow-hidden">
+      {sheetLoaded && (
+        <Suspense fallback={null}>
+          <ShortcutSheet
+            shortcuts={shortcuts}
+            open={showingShortcuts}
+            onOpenChange={setShowingShortcuts}
+          />
+        </Suspense>
+      )}
       {switcher.loaded && (
         <Suspense fallback={null}>
           <QuickSwitcher
@@ -454,6 +466,7 @@ export function AppShell({
         <TopBar
           onRetry={onRetry}
           onOpenSwitcher={() => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 }))}
+          onShowShortcuts={() => setShowingShortcuts(true)}
           conversationId={children ? undefined : conversationId}
         />
         {/* The rail is a sibling of <main>, not inside it, and takes the same `conversationId` as the transcript. */}
@@ -465,12 +478,13 @@ export function AppShell({
                   {/* Keyed so switching conversations resets the window, the scroll pin and the
                       scroll position together, rather than three effects racing to do it. */}
                   <MessageList key={conversationId} conversationId={conversationId} />
+                  <Composer conversationId={conversationId} />
+                  {/* Below the composer, so it never stands above a decision in the transcript. */}
                   {feedLoaded && (
-                    <Suspense fallback={null}>
+                    <Suspense fallback={<div aria-hidden className="h-9 shrink-0" />}>
                       <JobFeed />
                     </Suspense>
                   )}
-                  <Composer conversationId={conversationId} />
                 </>
               ))}
           </main>

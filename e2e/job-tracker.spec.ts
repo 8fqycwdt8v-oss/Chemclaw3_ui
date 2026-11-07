@@ -46,8 +46,12 @@ test('a run that ends through the event stream shows up while another conversati
   test.setTimeout(45_000);
   await launchThenLeave(page, request, isMobile, 'events', 2_000);
 
-  await expect(page).toHaveTitle(/^\(1\) Chemclaw/, { timeout: 20_000 });
-  await expect(page.getByRole('button', { name: /from “Alpha question”/ })).toBeVisible();
+  await expect(page).toHaveTitle(/^\(1 new\) Chemclaw/, { timeout: 20_000 });
+  await expect(
+    page
+      .getByRole('group', { name: 'What needs attention' })
+      .getByRole('button', { name: '1 new result' }),
+  ).toBeVisible();
 });
 
 test('a run whose ending the stream never delivers is found by the tracker', async ({
@@ -59,6 +63,10 @@ test('a run whose ending the stream never delivers is found by the tracker', asy
   await launchThenLeave(page, request, isMobile, 'poll', 1_000);
 
   // The first read comes a cadence (15 s) after the tracker sees the run.
-  await expect(page).toHaveTitle(/^\(1\) Chemclaw/, { timeout: 50_000 });
-  await expect(page.getByRole('button', { name: /from “Alpha question”/ })).toBeVisible();
+  await expect(page).toHaveTitle(/^\(1 new\) Chemclaw/, { timeout: 50_000 });
+  await expect(
+    page
+      .getByRole('group', { name: 'What needs attention' })
+      .getByRole('button', { name: '1 new result' }),
+  ).toBeVisible();
 });

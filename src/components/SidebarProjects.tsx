@@ -4,6 +4,7 @@
  * service has projects (`api/projects.ts`); without them the sidebar is the flat list.
  */
 
+import { focusSoon } from '../lib/focus.ts';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -144,7 +145,11 @@ function NewProject(): React.JSX.Element {
   const field = useRef<HTMLInputElement>(null);
   // The form opens because a person asked for it, so the name field is where they are going.
   useEffect(() => field.current?.focus(), []);
-  const close = (): void => useProjects.setState({ creating: null });
+  const close = (): void => {
+    useProjects.setState({ creating: null });
+    // The form was opened from this button; it is gone now, and focus goes back to it.
+    focusSoon('[data-new-project]');
+  };
 
   return (
     <form
@@ -228,6 +233,7 @@ function ProjectMenu({
           variant="ghost"
           size="icon-xs"
           aria-label={`Actions for project ${project.name}`}
+          data-project-actions={project.id}
           className="shrink-0"
         >
           <MoreHorizontal />
@@ -326,8 +332,9 @@ function GroupHeader({
           <RenameField
             initial={project.name}
             label="Project name"
-            onDone={(next) => {
+            onDone={(next, byKey) => {
               setRenaming(false);
+              if (byKey) focusSoon(`[data-project-actions="${project.id}"]`);
               if (next?.trim() && next.trim() !== project.name) {
                 void editProject(auth, project.id, { name: next.trim() });
               }
@@ -478,6 +485,7 @@ export function ProjectGroups({
             variant="ghost"
             size="icon-xs"
             aria-label="New project"
+            data-new-project=""
             onClick={() => useProjects.setState({ creating: { move: null } })}
           >
             <FolderPlus />
@@ -491,6 +499,7 @@ export function ProjectGroups({
               variant="ghost"
               size="sm"
               className="w-full justify-start text-ink-muted"
+              data-new-project=""
               onClick={() => useProjects.setState({ creating: { move: null } })}
             >
               <FolderPlus />

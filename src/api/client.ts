@@ -7,6 +7,7 @@
  * is a real fault.
  */
 
+import { POLL_HEADER } from '../../shared/auth.ts';
 import { config } from '../env.ts';
 import { logger } from '../lib/logger.ts';
 import type { AuthProvider } from '../auth/types.ts';
@@ -155,6 +156,14 @@ async function send(path: string, auth: TokenGetter, init: RequestInit): Promise
   }
 }
 
+/** A read the page repeats on a timer: the BFF then leaves the session's idle clock alone. */
+interface PollOption {
+  poll?: boolean;
+}
+
+const pollInit = (options: PollOption): RequestInit =>
+  options.poll ? { headers: { [POLL_HEADER]: '1' } } : {};
+
 async function request<T>(path: string, auth: TokenGetter, init: RequestInit = {}): Promise<T> {
   let res = await send(path, auth, init);
   // One retry, only on 401, only when the caller can recover; a second attempt would be a redirect
@@ -184,6 +193,7 @@ async function request<T>(path: string, auth: TokenGetter, init: RequestInit = {
       failure.correlationId,
       failure.code,
       res.headers.get('x-budget-scope'),
+      res.headers.get('x-chemclaw-stream-cap'),
     );
   }
   if (res.status === 204) return undefined as T;
@@ -210,6 +220,7 @@ async function requestPage<T>(path: string, auth: TokenGetter): Promise<{ body: 
       failure.correlationId,
       failure.code,
       res.headers.get('x-budget-scope'),
+      res.headers.get('x-chemclaw-stream-cap'),
     );
   }
   return { body: (await res.json()) as T, next: res.headers.get('x-next-cursor') ?? '' };
@@ -620,11 +631,16 @@ export const api = {
    * A shared session's line — `GET /sessions/{id}/queue`. `null` on 404 (older service or no longer
    * a member): the caller stops polling without a banner.
    */
-  async getQueue(sessionId: string, getToken: TokenGetter): Promise<SessionQueueOut | null> {
+  async getQueue(
+    sessionId: string,
+    getToken: TokenGetter,
+    options: PollOption = {},
+  ): Promise<SessionQueueOut | null> {
     try {
       return await request<SessionQueueOut>(
         `/sessions/${encodeURIComponent(sessionId)}/queue`,
         getToken,
+        pollInit(options),
       );
     } catch (err) {
       if (err instanceof ApiError && err.kind === 'session_not_found') return null;
@@ -838,12 +854,21 @@ export const api = {
    * a result's `exhibit_id` only to a caller naming the run's origin session. Only a session id is
    * ever sent; the BFF refuses other queries.
    */
-  getJob(jobId: string, getToken: TokenGetter, sessionId?: string): Promise<DurableJobStatus> {
+  getJob(
+    jobId: string,
+    getToken: TokenGetter,
+    sessionId?: string,
+    options: PollOption = {},
+  ): Promise<DurableJobStatus> {
     const suffix =
       sessionId && SESSION_ID_RE.test(sessionId)
         ? `?session_id=${encodeURIComponent(sessionId)}`
         : '';
-    return request<DurableJobStatus>(`/jobs/${encodeURIComponent(jobId)}${suffix}`, getToken);
+    return request<DurableJobStatus>(
+      `/jobs/${encodeURIComponent(jobId)}${suffix}`,
+      getToken,
+      pollInit(options),
+    );
   },
 
   /**
@@ -1145,6 +1170,19 @@ export const api = {
       throw asInvalidSpec(err);
     }
     return (await exhibitDecoders()).decodeExhibitView(body);
+  },
+
+  /**
+   * Delete an artefact and every revision of it: the session's owner or its creator. A 403 names
+   * that rule; a 404 means it is already gone, which the caller treats as done.
+   */
+  async deleteExhibit(sessionId: string, exhibitId: string, getToken: TokenGetter): Promise<void> {
+    // The URL written out whole at the call, for the contract check (see `postExhibitRevision`).
+    await request<void>(
+      `/sessions/${encodeURIComponent(sessionId)}/exhibits/${encodeURIComponent(exhibitId)}`,
+      getToken,
+      { method: 'DELETE' },
+    );
   },
 
   /**

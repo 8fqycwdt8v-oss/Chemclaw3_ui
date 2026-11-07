@@ -27,6 +27,8 @@ import { prefill, prefillAndSend } from '../state/composerEvents.ts';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { useChatStore } from '../state/chatStore.ts';
 import { cancelHeldSend } from '../state/heldSends.ts';
+import { heldLine } from '../state/heldCopy.ts';
+import { runningTurnCount } from '../state/turns.ts';
 import { entitiesOf, messagesFor, useEntityStore } from '../chem/entities.ts';
 import { returnedFigures } from '../chem/provenance.ts';
 import { formatDuration } from '../state/turnActivity.ts';
@@ -506,13 +508,19 @@ function PendingBubble({
   conversationId: string;
   text: string;
 }): React.JSX.Element {
+  // The same words as the sidebar row and the composer (`heldLine`), as one string so a token
+  // flush elsewhere does not render this.
+  const line = useChatStore((s) => {
+    const held = s.heldSends[conversationId];
+    return held ? heldLine(held, runningTurnCount(s)) : 'Waiting for a free slot';
+  });
   return (
     <div role="group" aria-label="Message waiting to be sent" className="flex flex-col items-end">
       <div className="max-w-[min(85%,42rem)] rounded-2xl rounded-br-md border border-dashed border-border-strong bg-surface-sunken px-4 py-2.5 text-ink-muted select-none">
         <p className="text-base whitespace-pre-wrap">{text}</p>
       </div>
       <p className="mt-1 flex items-center gap-1.5 text-2xs text-ink-muted">
-        Waiting for a free slot ·
+        {line} ·
         <Button
           variant="link"
           size="xs"

@@ -515,6 +515,8 @@ const auth: AuthProvider = {
 // counts the streams' own requests.
 vi.mock('../src/state/activitySync.ts', () => ({
   refreshActivity: () => Promise.resolve({ state: 'absent' }),
+  setActivityShare: () => undefined,
+  adoptSharedActivity: () => undefined,
 }));
 
 vi.mock('../src/auth/AuthContext.tsx', () => ({
@@ -1027,6 +1029,9 @@ describe('two tabs watching different conversations', () => {
     // no lease at all passes the first assertion and holds a dead tab's stream for ever.
     //
     // On a clock: the lease is five minutes, which is not a wait a real-timer test can afford.
+    // The leader's chunk is imported when the hook mounts, which cannot settle under fake timers:
+    // load it first so no order of tests leaves it cold.
+    await import('../src/state/leaderStreams.ts');
     vi.useFakeTimers();
     try {
       seedConversations([SID, SID2, SID3]);

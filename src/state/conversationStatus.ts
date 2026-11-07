@@ -10,7 +10,8 @@
 import { turnActivity } from './turnActivity.ts';
 import { planDecisionLock } from './planDecision.ts';
 import { RECONCILE_WINDOW_MS } from './jobRules.ts';
-import { MAX_PARALLEL_TURNS, viewedAt } from './turns.ts';
+import { heldLine } from './heldCopy.ts';
+import { MAX_PARALLEL_TURNS, runningTurnCount, viewedAt } from './turns.ts';
 import { knownJobsOf, remoteStateOf, useKnownJobs } from './knownJobs.ts';
 import { closedBy } from './runs.ts';
 import { outcomeOf } from '../../shared/events.ts';
@@ -24,6 +25,7 @@ export type ConversationState =
   | 'in_line'
   | 'calculating'
   | 'unread'
+  | 'stopped'
   | 'interrupted'
   | 'idle';
 
@@ -52,6 +54,8 @@ export interface StatusContext {
   turn: LiveTurn | undefined;
   /** A message of this conversation waiting for a free slot. */
   held: HeldSend | undefined;
+  /** How many turns this browser has running, for what a held message says it waits on. */
+  runningTurns?: number;
   /** Endings this browser has received; an ending here closes the run in any transcript. */
   jobFeed: readonly JobFeedItem[];
   /** The conversation is on screen and the tab visible: nothing in it is news. */
@@ -82,8 +86,10 @@ interface Scan {
   asksQuestion: boolean;
   /** ... or puts a plan to them for a decision. */
   asksApproval: boolean;
-  /** Time of the newest failed-run row in any transcript. */
+  /** Time of the newest failed-run row in any transcript (the person's own stop is not one). */
   lastJobFailureAt: number;
+  /** Time of the newest run the person stopped. */
+  lastStoppedAt: number;
 }
 
 const scans = new WeakMap<readonly ChatMessage[], Scan>();
@@ -95,6 +101,7 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
   const open = new Map<string, KnownJob>();
   const ended = new Map<string, number>();
   let lastJobFailureAt = 0;
+  let lastStoppedAt = 0;
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const entry of message.trace) {
@@ -105,7 +112,8 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
       if (entry.kind === 'job_failed' && entry.jobFailure?.jobId) {
         ended.set(entry.jobFailure.jobId, entry.at);
         open.delete(entry.jobFailure.jobId);
-        lastJobFailureAt = Math.max(lastJobFailureAt, entry.at);
+        if (entry.jobFailure.cancelled) lastStoppedAt = Math.max(lastStoppedAt, entry.at);
+        else lastJobFailureAt = Math.max(lastJobFailureAt, entry.at);
       }
       // A pending question is listed with the runs but is not a calculation.
       if (
@@ -132,6 +140,7 @@ function scanMessages(messages: readonly ChatMessage[], now: number): Scan {
     asksQuestion,
     asksApproval,
     lastJobFailureAt,
+    lastStoppedAt,
   };
   scans.set(messages, scan);
   return scan;
@@ -158,8 +167,32 @@ const newFeed = (conv: Conversation, feed: readonly JobFeedItem[]): JobFeedItem[
   const viewed = viewedAt(conv);
   return feed.filter(
     (item) =>
-      item.conversationId === conv.id && !item.dismissed && !item.seen && item.receivedAt > viewed,
+      item.conversationId === conv.id &&
+      !item.dismissed &&
+      !item.seen &&
+      item.receivedAt > viewed &&
+      endingOf(item) !== 'cancelled',
   );
+};
+
+/** The newest run the person stopped here since it was last looked at, or 0. */
+const stoppedSince = (
+  conv: Conversation,
+  feed: readonly JobFeedItem[],
+  scanned: number,
+): number => {
+  const viewed = viewedAt(conv);
+  let at = scanned > viewed ? scanned : 0;
+  for (const item of feed) {
+    if (
+      item.conversationId === conv.id &&
+      !item.dismissed &&
+      item.receivedAt > viewed &&
+      endingOf(item) === 'cancelled'
+    )
+      at = Math.max(at, item.receivedAt);
+  }
+  return at;
 };
 
 /**
@@ -279,7 +312,7 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
   if (ctx.held) {
     return result(
       'in_line',
-      `Starts when one of your ${MAX_PARALLEL_TURNS} running answers finishes`,
+      heldLine(ctx.held, ctx.runningTurns ?? MAX_PARALLEL_TURNS),
       ctx.held.since,
     );
   }
@@ -306,6 +339,11 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
     }
   }
 
+  if (!ctx.viewing) {
+    const stoppedAt = stoppedSince(conv, ctx.jobFeed, scan.lastStoppedAt);
+    if (stoppedAt > 0) return result('stopped', 'Calculation stopped', stoppedAt);
+  }
+
   if (last?.interruptedByReload && !ctx.turn) {
     return result('interrupted', 'A reload cut it off — open to recover', last.endedAt ?? null);
   }
@@ -324,12 +362,20 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
  * | `needs`   | needs_you, failed, interrupted          | conversations        | "need you"            |
  * | `running` | answering, in_line, calculating         | conversations        | "running"             |
  * | `new`     | unread                                  | conversations        | "new" / "new results" |
+ * | (none)    | stopped, idle                           | not counted          | "Calculation stopped" |
+ *
+ * `stopped` is a run the person ended themselves: it has its own line and glyph, is quiet (no
+ * lane, no count, no notification) and clears once the conversation is looked at.
  *
  * Read from here: the top bar's capsules, the sidebar's strip and group counts and the Activity
  * link's badge (the `running` count), the switcher's `is:` filters, the board's sections, the tab
  * title and icon dot, and which events notify (`needs_you`, `answer_failed` and `job_failed` are
  * `needs`; `answer` and `job_completed` are `new`). The board adds one measure of its own, "finished
  * today": results from today that were already looked at, so it is never the same words as "new".
+ *
+ * Two counts are not lanes and never say "new" for something else: the bell counts unread notices
+ * (what the app told the person, in its own list), and the tab title reads `(N need you · M new)`
+ * from the `needs` and `new` lanes, with the real numbers.
  */
 export type Lane = 'needs' | 'running' | 'new';
 
@@ -369,6 +415,7 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
   return {
     turn: s.turns[id],
     held: s.heldSends[id],
+    runningTurns: runningTurnCount(s),
     jobFeed: s.jobFeed,
     // On screen means the route shows it: on a panel route `activeId` is only the last one opened.
     viewing: viewing && s.screenId === id,
@@ -380,19 +427,60 @@ export function statusContext(s: ChatState, id: string, viewing: boolean): Statu
   };
 }
 
+const memos = new Map<string, { deps: readonly unknown[]; status: ConversationStatus }>();
+const MAX_MEMOS = 1_000;
+
+/** How many statuses `statusOf` has worked out rather than remembered, for tests of that. */
+let computations = 0;
+export const statusComputations = (): number => computations;
+
+/**
+ * `conversationStatus` for a conversation of the store, remembered while nothing it reads has
+ * changed. A token changes one conversation's messages and nothing else, so every surface that
+ * walks all conversations (the strip, the sidebar, the title, the switcher) recomputes one status
+ * per token instead of all of them. Keyed on the identity of each input: the conversation (its
+ * messages), its turn and held message (and the turns map while one is held, since its words count
+ * them), the feed, the viewer, and the known-run maps.
+ */
+export function statusOf(s: ChatState, id: string, viewing: boolean): ConversationStatus | null {
+  const conv = Object.hasOwn(s.conversations, id) ? s.conversations[id] : undefined;
+  if (!conv) return null;
+  const known = useKnownJobs.getState();
+  const screen = viewing && s.screenId === id;
+  const key = screen ? `${id}\u0000v` : id;
+  const held = s.heldSends[id];
+  const deps = [
+    conv,
+    s.turns[id],
+    held,
+    held ? s.turns : null,
+    s.jobFeed,
+    s.viewer,
+    known.jobs,
+    known.sessions,
+    known.awaitingRequests,
+  ];
+  const hit = memos.get(key);
+  if (hit && hit.deps.every((dep, i) => dep === deps[i])) return hit.status;
+  computations += 1;
+  const status = conversationStatus(conv, statusContext(s, id, viewing));
+  if (memos.size >= MAX_MEMOS) memos.clear();
+  memos.set(key, { deps, status });
+  return status;
+}
+
 /**
  * The conversation's status as one string, for a zustand selector: it changes when the state, the
  * line, the count or the start does, and not when a token arrives, so a row subscribed to it does
  * not render per token. Decode with `parseStatusKey`. Empty for an unknown conversation.
  */
 export function statusKey(s: ChatState, id: string, viewing: boolean): string {
-  const conv = s.conversations[id];
-  if (!conv) return '';
-  const status = conversationStatus(conv, statusContext(s, id, viewing));
+  const status = statusOf(s, id, viewing);
+  if (!status) return '';
   return JSON.stringify([status.state, status.runningJobs, status.line, status.since]);
 }
 
-const IDLE: ConversationStatus = { state: 'idle', runningJobs: 0, line: '', since: null };
+export const IDLE: ConversationStatus = { state: 'idle', runningJobs: 0, line: '', since: null };
 
 export function parseStatusKey(key: string): ConversationStatus {
   if (!key) return IDLE;
@@ -417,9 +505,8 @@ export function parseStatusKey(key: string): ConversationStatus {
 export function laneCountsKey(s: ChatState, viewing: boolean): string {
   const counts = { needs: 0, running: 0, new: 0 };
   for (const id of s.order) {
-    const conv = s.conversations[id];
-    if (!conv) continue;
-    const lane = laneOf(conversationStatus(conv, statusContext(s, id, viewing)).state);
+    const status = statusOf(s, id, viewing);
+    const lane = status ? laneOf(status.state) : null;
     if (lane) counts[lane] += 1;
   }
   return `${counts.needs}.${counts.running}.${counts.new}`;
@@ -430,9 +517,8 @@ export function idsInLane(s: ChatState, lane: Lane, viewing: boolean): string[] 
   const found: { id: string; at: number }[] = [];
   for (const id of s.order) {
     const conv = s.conversations[id];
-    if (!conv) continue;
-    const status = conversationStatus(conv, statusContext(s, id, viewing));
-    if (laneOf(status.state) === lane)
+    const status = statusOf(s, id, viewing);
+    if (conv && status && laneOf(status.state) === lane)
       found.push({ id, at: conv.lastActivityAt ?? conv.updatedAt });
   }
   return found.sort((a, b) => b.at - a.at).map((x) => x.id);
@@ -453,27 +539,36 @@ export type IconBadge = 'failed' | 'needs' | 'new';
 export function attentionSummary(
   s: ChatState,
   viewing: boolean,
-): { count: number; badge: IconBadge | null } {
-  let count = 0;
+): { count: number; needs: number; fresh: number; badge: IconBadge | null } {
+  let needs = 0;
+  let fresh = 0;
   let failed = false;
-  let needs = false;
+  let asked = false;
   for (const id of s.order) {
-    const conv = s.conversations[id];
-    if (!conv) continue;
-    const { state } = conversationStatus(conv, statusContext(s, id, viewing));
-    if (!needsAttention(state)) continue;
-    count += 1;
+    const state = statusOf(s, id, viewing)?.state;
+    if (!state || !needsAttention(state)) continue;
+    if (laneOf(state) === 'needs') needs += 1;
+    else fresh += 1;
     if (state === 'failed') failed = true;
-    else if (state === 'needs_you' || state === 'interrupted') needs = true;
+    else if (state === 'needs_you' || state === 'interrupted') asked = true;
   }
   for (const item of s.jobFeed) {
-    if (item.conversationId === null && !item.seen && !item.dismissed) count += 1;
+    if (item.conversationId === null && !item.seen && !item.dismissed) fresh += 1;
   }
-  return { count, badge: count === 0 ? null : failed ? 'failed' : needs ? 'needs' : 'new' };
+  const count = needs + fresh;
+  return {
+    count,
+    needs,
+    fresh,
+    badge: count === 0 ? null : failed ? 'failed' : asked ? 'needs' : 'new',
+  };
 }
 
-/** `attentionSummary` as a string a selector can compare: `3.failed`, or `0.` for nothing. */
+/**
+ * `attentionSummary` as a string a selector can compare: `needs.new.badge`, e.g. `2.5.failed`, or
+ * `0.0.` for nothing. The tab title reads both counts from it.
+ */
 export function attentionKey(s: ChatState, viewing: boolean): string {
-  const { count, badge } = attentionSummary(s, viewing);
-  return `${count}.${badge ?? ''}`;
+  const { needs, fresh, badge } = attentionSummary(s, viewing);
+  return `${needs}.${fresh}.${badge ?? ''}`;
 }

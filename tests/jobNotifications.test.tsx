@@ -10,7 +10,7 @@
  * Measured before the fix: 12 persisted-unseen items aged six days constructed **12** OS
  * notifications on mount — stacked rather than collapsed, because the `tag` is per `job_id`, so
  * the reader gets twelve separate claims that something just finished. Afterwards: **0**, with
- * `document.title` still reading `(9+) Chemclaw`, which is the channel that can honestly say
+ * `document.title` still reading `(12 new) Chemclaw`, which is the channel that can honestly say
  * "there are things here" without dating any of them.
  *
  * The rule is a watermark on `receivedAt` — when THIS client took delivery — rather than an age
@@ -78,7 +78,7 @@ describe('a tab restored in the background', () => {
 
     expect(constructed).toHaveLength(0);
     // The count is not lost — it is carried by the channel that never claims novelty.
-    expect(document.title).toBe('(9+) Chemclaw');
+    expect(document.title).toBe('(12 new) Chemclaw');
     unmount();
   });
 
@@ -97,7 +97,8 @@ describe('a tab restored in the background', () => {
         );
     });
 
-    expect(constructed.map((n) => n.tag)).toEqual(['fresh']);
+    expect(constructed).toHaveLength(1);
+    expect(constructed[0]?.tag.startsWith(`fresh:${SID}:`)).toBe(true);
     unmount();
   });
 });
@@ -156,5 +157,15 @@ describe('a turn that ends while the person is elsewhere', () => {
     // Generic: the answer's words stay out of a notification unless details were opted in.
     expect(constructed[0]?.body).toBe('Answer ready');
     unmount();
+  });
+});
+
+describe('the tab title', () => {
+  it('says how many need the person and how many are new, with real numbers', async () => {
+    const { tabTitle } = await import('../src/hooks/useJobNotifications.ts');
+    expect(tabTitle(0, 0)).toMatch(/^Chemclaw/);
+    expect(tabTitle(2, 0)).toBe('(2 need you) Chemclaw');
+    expect(tabTitle(0, 14)).toBe('(14 new) Chemclaw');
+    expect(tabTitle(3, 11)).toBe('(3 need you · 11 new) Chemclaw');
   });
 });

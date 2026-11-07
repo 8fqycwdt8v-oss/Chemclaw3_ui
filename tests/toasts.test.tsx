@@ -51,7 +51,7 @@ describe('the toast stack', () => {
     expect(useToasts.getState().items.map((t) => t.id)).toEqual(['a']);
   });
 
-  it('keeps three at most, and shows a burst as one card that opens the board', () => {
+  it('shows a burst as one card that counts every notice and opens the board', () => {
     const navigate = vi.fn();
     setNavigator(navigate);
     render(<Toasts />);
@@ -60,10 +60,9 @@ describe('the toast stack', () => {
         useToasts.getState().push(toast(id, { conversationId: id }));
       useToasts.getState().push(toast('e', { kind: 'needs_you', tone: 'warn' }));
     });
-    expect(useToasts.getState().items).toHaveLength(3);
     expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
-    // Mixed kinds are "updates"; three of one kind name the noun (next test).
-    expect(screen.getByText('3 updates')).toBeTruthy();
+    // Mixed kinds are "updates"; three of one kind name the noun (next test). All five are counted.
+    expect(screen.getByText('5 updates')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open board' }));
     expect(navigate).toHaveBeenCalledWith('/activity');
     expect(useToasts.getState().items).toEqual([]);
@@ -133,5 +132,52 @@ describe('the toast stack', () => {
     act(() => useToasts.getState().push(toast('a')));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Answer ready a' }));
     expect(useToasts.getState().items).toHaveLength(0);
+  });
+});
+
+describe('notices read back from storage', () => {
+  const good = { ...toast('g'), at: 5 };
+
+  it('keeps well-formed ones and drops anything this build could not have written', () => {
+    localStorage.setItem(
+      'chemclaw3.notices.v1.oid-x',
+      JSON.stringify({
+        history: [
+          good,
+          { ...good, id: 'k', kind: 'constructor' },
+          { ...good, id: 't', tone: 'loud' },
+          { ...good, id: 'b', body: 42 },
+          { ...good, id: 'c', conversationId: '../x' },
+          { ...good, id: 'p', conversationId: '__proto__x/..' },
+          'text',
+          null,
+        ],
+        seenAt: 1,
+      }),
+    );
+    useToasts.getState().hydrate('oid-x');
+    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['g']);
+    localStorage.clear();
+  });
+
+  it('shows no icon or words for a kind it does not know', async () => {
+    const { iconFor, wordFor } = await import('../src/components/toastIcons.tsx');
+    expect(iconFor('constructor')).toBeUndefined();
+    expect(wordFor('constructor')).toBe('');
+    expect(wordFor('answer')).toBe('Answer ready');
+  });
+
+  it('hands focus to the next control when the one that held it is replaced', () => {
+    render(<Toasts />);
+    act(() => {
+      useToasts.getState().push(toast('a', { conversationId: 'a' }));
+      useToasts.getState().push(toast('b', { conversationId: 'b' }));
+    });
+    const open = screen.getAllByRole('button', { name: 'Open' })[0] as HTMLElement;
+    open.focus();
+    expect(document.activeElement).toBe(open);
+    // A third notice folds the two cards into one; the focused button is gone.
+    act(() => useToasts.getState().push(toast('c', { conversationId: 'c' })));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open board' }));
   });
 });

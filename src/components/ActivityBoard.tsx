@@ -6,10 +6,12 @@
  * other devices); it says which of the two it is showing. Every item is a link to its conversation.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Activity, CircleCheck, CircleHelp, Loader, Plus } from 'lucide-react';
+import { Activity, CircleCheck, CircleHelp, Loader, Plus, TriangleAlert } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.tsx';
+import { keys, queryClient } from '../api/queryClient.ts';
+import { STALE } from './AttentionStrip.tsx';
 import { useChatStore } from '../state/chatStore.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { projectsEnabled, useProjects } from '../state/projects.ts';
@@ -35,9 +37,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Loading } from '@/components/chem/Feedback';
 import { cn } from '@/lib/utils';
-
-/** How often the account-wide snapshot is read while the board is open and in front. */
-export const BOARD_POLL_MS = 20_000;
 
 /** The two lanes a project card holds; each says its state in words and in an icon. */
 const LANES: {
@@ -212,9 +211,11 @@ function ProjectCard({ card }: { card: BoardCard }): React.JSX.Element {
       aria-label={card.name}
       className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface-raised p-3 shadow-xs"
     >
-      <h3 className="flex items-center gap-2 px-1 text-sm font-semibold">
+      <h3 className="flex items-start gap-2 px-1 text-sm font-semibold">
         {card.project && <ProjectMonogram name={card.project.name} color={card.project.color} />}
-        <span className="min-w-0 truncate">{card.name}</span>
+        <span className="min-w-0 break-words" title={card.name}>
+          {card.name}
+        </span>
       </h3>
       {LANES.map((lane) => (
         <LaneList key={lane.lane} lane={lane} items={card.lanes[lane.lane]} />
@@ -349,6 +350,13 @@ export function ActivityBoard(): React.JSX.Element {
   const projects = useProjects((s) => s.projects);
   const snapshot = useActivitySnapshot((s) => s.result);
   const activity = snapshot?.state === 'ok' ? snapshot.activity : null;
+  // The top bar's probe, read and never started from here. With the service unreachable, or its
+  // snapshot not answering, the counts are what this browser last knew.
+  const reachable = useSyncExternalStore(
+    (notify) => queryClient.getQueryCache().subscribe(notify),
+    () => queryClient.getQueryData<boolean>(keys.health),
+  );
+  const stale = reachable === false || snapshot?.state === 'failed';
   // The cards as one string, so a token flush that changes nothing here renders nothing.
   // The runs the snapshot reports are counted by the status model, which the chat store cannot signal.
   useKnownJobsRevision();
@@ -359,22 +367,15 @@ export function ActivityBoard(): React.JSX.Element {
   const totals = boardTotals(model);
   const [asked, setAsked] = useState(false);
 
-  // Read the account-wide snapshot now and gently while the board is open and in front.
+  // Read the account-wide snapshot on opening; the page's own poll keeps it current after that.
   useEffect(() => {
     if (!ready || !visible) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = (): void => {
-      void refreshActivity(auth).then(() => {
-        if (stopped) return;
-        setAsked(true);
-        timer = setTimeout(tick, BOARD_POLL_MS);
-      });
-    };
-    tick();
+    void refreshActivity(auth).then(() => {
+      if (!stopped) setAsked(true);
+    });
     return () => {
       stopped = true;
-      clearTimeout(timer);
     };
   }, [auth, ready, visible]);
 
@@ -398,6 +399,13 @@ export function ActivityBoard(): React.JSX.Element {
           <Activity aria-hidden className="size-6" /> Activity
         </h2>
         <p className="mb-1 text-base text-ink">{greeting(new Date(), auth.account?.name)}</p>
+        {stale && (
+          <p className="mb-1 inline-flex items-center gap-1 text-xs text-warn-ink">
+            <TriangleAlert aria-hidden className="size-3.5" />
+            last known
+            <span className="sr-only-live">{STALE}</span>
+          </p>
+        )}
         {!empty && (
           <p className="mb-1 text-sm text-ink-muted" aria-live="off">
             {[

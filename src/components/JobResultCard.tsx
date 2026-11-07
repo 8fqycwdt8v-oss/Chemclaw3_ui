@@ -64,9 +64,12 @@ export function JobResultCard({
   summary,
   sessionId = null,
   conversationId = null,
+  showId = true,
 }: {
   jobId: string;
   summary: JobSummary | undefined;
+  /** Whether the run's id is printed (a trace row keeps it for a ticket; a band names the kind). */
+  showId?: boolean;
   /** The session the job belongs to — what "Open report" opens the artefact in. */
   sessionId?: string | null;
   /** The conversation holding that session, when the card may be shown outside it. */
@@ -87,7 +90,7 @@ export function JobResultCard({
         {converged === false && <Badge tone="warn">not converged</Badge>}
         {/* Second line, quiet: the id is what a chemist copies into a ticket, not what they read.
             It stays the sole content of its element, which the job tests match exactly. */}
-        <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>
+        {showId && <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>}
       </div>
 
       {smiles && <Molecule smiles={smiles} className="my-1" />}
@@ -113,9 +116,12 @@ export function JobFailureCard({
   jobId,
   reason,
   outcome = 'failed',
+  showId = true,
 }: {
   jobId: string;
   reason: string;
+  /** See `JobResultCard`. */
+  showId?: boolean;
   /** How it ended. Only `failed` is a failure; the person's own stop and an unrecorded end are not. */
   outcome?: JobOutcome;
 }): React.JSX.Element {
@@ -132,7 +138,7 @@ export function JobFailureCard({
           {stopped ? 'Calculation cancelled' : 'Calculation ended — no result recorded'}
         </span>
         <Badge tone={stopped ? 'neutral' : 'warn'}>{stopped ? 'cancelled' : 'no result'}</Badge>
-        <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>
+        {showId && <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>}
       </div>
     );
   }
@@ -142,7 +148,7 @@ export function JobFailureCard({
         <CircleX aria-hidden className="size-3.5 shrink-0 text-danger-ink" />
         <span className="text-sm font-medium">Calculation failed</span>
         <Badge tone="danger">failed</Badge>
-        <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>
+        {showId && <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>}
       </div>
       <p className="text-2xs text-danger-ink">
         {reason.trim() ||

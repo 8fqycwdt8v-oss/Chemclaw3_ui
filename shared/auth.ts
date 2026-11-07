@@ -24,6 +24,12 @@ export const CSRF_HEADER = 'x-chemclaw-csrf';
 export const CSRF_VALUE = '1';
 
 /**
+ * Marks a timer-driven read of a `pollable` route, so the BFF does not count it as the person
+ * being there (it does not renew the session's idle clock). Read by the BFF, never forwarded.
+ */
+export const POLL_HEADER = 'x-chemclaw-poll';
+
+/**
  * Appended to the page a sign-in returns to, so the SPA can tell "just came back from the identity
  * provider and still have no session" (a cookie that was not stored) from "never signed in", and
  * stop instead of redirecting again, for ever.

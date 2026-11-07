@@ -79,10 +79,10 @@ spec:
               value: 0.0.0.0
             - name: METRICS_PORT
               value: '8082'
-            # Off: an agent-written page runs nothing until somebody presses "Run scripts"
-            # (README, "HTML sandbox"; ISSUES.md Issue 25). `on` runs it as soon as it is shown.
+            # On by the owner's decision of 2026-10-03; `off` is the kill switch that puts back
+            # "Run scripts" (README, "HTML sandbox").
             - name: HTML_SCRIPTS_DEFAULT
-              value: 'off'
+              value: 'on'
           ports:
             - name: http
               containerPort: 8080

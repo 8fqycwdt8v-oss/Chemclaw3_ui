@@ -6,6 +6,7 @@
  * column (>= lg) and the mobile Sheet, so navigation is always reachable.
  */
 
+import { focusSoon } from '../lib/focus.ts';
 import {
   createContext,
   lazy,
@@ -474,8 +475,11 @@ export function ConversationRow({
       {renaming ? (
         <RenameField
           initial={title}
-          onDone={(next) => {
+          onDone={(next, byKey) => {
             setRenaming(false);
+            // Enter or Escape ends the edit where the person is typing: the focus goes to the
+            // row's actions, not to the page.
+            if (byKey) focusSoon(`[data-row-actions="${id}"]`);
             if (next !== null) {
               void import('../state/projectEdits.ts').then((m) =>
                 m.renameConversation(auth, id, next),
@@ -524,7 +528,13 @@ export function ConversationRow({
                   <TooltipContent>Server session was replaced</TooltipContent>
                 </Tooltip>
               )}
-              <span className={cn('truncate text-sm', LOUD.has(status.state) && 'font-semibold')}>
+              <span
+                title={title}
+                className={cn(
+                  'line-clamp-2 min-w-0 text-sm break-words',
+                  LOUD.has(status.state) && 'font-semibold',
+                )}
+              >
                 {title}
               </span>
               {project && (
@@ -533,7 +543,11 @@ export function ConversationRow({
               {/* After the title, so the row's name starts with it. */}
               <span className="sr-only-live">{STATE_LABEL[status.state]}</span>
             </span>
-            <span className="mt-0.5 block truncate text-2xs text-ink-subtle">
+            {/* A wait in line is a sentence ("Waiting for a free slot on the server"): two lines, not
+                cut at "on the serv…". Every other status is short and stays on one. */}
+            <span
+              className={`mt-0.5 block text-2xs text-ink-subtle ${status.state === 'in_line' ? 'line-clamp-2 break-words' : 'truncate'}`}
+            >
               {project && <span className="text-ink-muted">{project.name} · </span>}
               <LiveLine
                 status={status}
@@ -553,6 +567,7 @@ export function ConversationRow({
             variant="ghost"
             size="icon-xs"
             aria-label={`Actions for ${title}`}
+            data-row-actions={id}
             tabIndex={tabStop ? 0 : -1}
             className={cn(
               'tap-target absolute top-1.5 right-1.5 opacity-0 transition-opacity',
@@ -620,7 +635,8 @@ export function RenameField({
 }: {
   initial: string;
   label?: string;
-  onDone: (next: string | null) => void;
+  /** `byKey`: the edit ended with Enter or Escape, not by the field losing focus. */
+  onDone: (next: string | null, byKey: boolean) => void;
 }): React.JSX.Element {
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
@@ -628,10 +644,10 @@ export function RenameField({
     ref.current?.focus();
     ref.current?.select();
   }, []);
-  const finish = (next: string | null): void => {
+  const finish = (next: string | null, byKey = false): void => {
     if (done.current) return;
     done.current = true;
-    onDone(next);
+    onDone(next, byKey);
   };
   return (
     <input
@@ -641,10 +657,10 @@ export function RenameField({
       maxLength={120}
       className="focus-ring w-full rounded-lg border border-border-strong bg-surface px-2.5 py-2 text-sm"
       onKeyDown={(e) => {
-        if (e.key === 'Enter') finish(e.currentTarget.value);
+        if (e.key === 'Enter') finish(e.currentTarget.value, true);
         if (e.key === 'Escape') {
           e.stopPropagation();
-          finish(null);
+          finish(null, true);
         }
       }}
       onBlur={(e) => finish(e.currentTarget.value)}
@@ -804,7 +820,7 @@ const MORE_VIEWS: { to: string; label: string; icon: React.ReactNode }[] = [
   { to: '/review', label: 'Review queue', icon: <FileCheck2 /> },
   { to: '/protocols', label: 'Experiment protocols', icon: <FlaskConical /> },
   { to: '/artefacts', label: 'My artefacts', icon: <Shapes /> },
-  { to: '/jobs', label: 'Durable runs', icon: <Server /> },
+  { to: '/jobs', label: 'Calculations', icon: <Server /> },
   { to: '/watches', label: 'Watches', icon: <Eye /> },
   { to: '/skills', label: 'Skills', icon: <BookOpen /> },
 ];
@@ -851,7 +867,7 @@ function MoreViews({
         )}
       </Button>
       {opened && (
-        <div id={id} className="flex flex-col gap-1 pl-2">
+        <div id={id} className="flex max-h-[7.5rem] flex-col gap-1 overflow-y-auto pl-2">
           {MORE_VIEWS.map((view) => (
             <SidebarLink
               key={view.to}
@@ -869,11 +885,34 @@ function MoreViews({
   );
 }
 
+/** Set once a service has answered with projects, so the next load fetches the groups early. */
+const PROJECTS_SEEN_KEY = 'chemclaw3.projects-seen';
+
+function projectsSeenBefore(): boolean {
+  try {
+    return localStorage.getItem(PROJECTS_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 /** Ask the service for projects once, and again when the tab returns after a failed read. */
 function useProjectsLoaded(): void {
   const { auth, ready } = useAuth();
+  const enabled = useProjects((s) => projectsEnabled(s));
+  useEffect(() => {
+    if (!enabled) return;
+    try {
+      localStorage.setItem(PROJECTS_SEEN_KEY, '1');
+    } catch {
+      // Without storage the groups are fetched when they are first drawn.
+    }
+  }, [enabled]);
   useEffect(() => {
     if (!ready) return;
+    // The groups' chunk travels with the projects request when this service had projects before,
+    // so the list does not draw flat and then re-sort when the chunk arrives.
+    if (projectsSeenBefore()) void import('./SidebarProjects.tsx').catch(() => undefined);
     void loadProjects(auth);
     const onVisible = (): void => {
       if (!document.hidden && useProjects.getState().status === 'failed') void loadProjects(auth);
@@ -886,6 +925,10 @@ function useProjectsLoaded(): void {
 export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.JSX.Element {
   const navigate = useNavigate();
   const activeId = useChatStore((s) => s.activeId);
+  // Reads the top bar's health probe; it starts none of its own.
+  const serviceDown =
+    useApiQuery({ queryKey: keys.health, queryFn: () => Promise.resolve(true), enabled: false })
+      .data === false;
   const { health: degraded, more: loadMoreSessions, loadingMore, moreFailed } = useServerSessions();
   // Either this tab or the leader tab hit the stream cap; followers only see the latter.
   const throttled = useChatStore((s) => s.jobStreamsThrottled || s.jobStreamsThrottledElsewhere);
@@ -966,12 +1009,16 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
     onNavigate?.();
     // Move focus to the transcript and announce what opened.
     document.getElementById('transcript')?.focus({ preventScroll: true });
-    announceStatus(`Opened ${title}. ${count} message${count === 1 ? '' : 's'}.`);
+    announceStatus(
+      count === 0
+        ? `Opened ${title}.`
+        : `Opened ${title}. ${count} message${count === 1 ? '' : 's'}.`,
+    );
   };
 
   return (
     <>
-      <div className="p-3">
+      <div className="p-3 pad-short">
         <Button
           variant="outline"
           className="w-full justify-start"
@@ -1002,37 +1049,22 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
             className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-subtle"
           />
           {/* The jump-anywhere switcher, which the field above is easily mistaken for: this filters
-              the list, that opens a conversation or starts one. A touch screen has the button in
-              the top bar instead of a key to name. */}
+              the list, that opens a conversation or starts one. One control for both kinds of
+              input: the key to press where there is a keyboard, a word to tap where there is not. */}
           <button
             type="button"
             onClick={() => {
               onNavigate?.();
               openSwitcher();
             }}
-            className="focus-ring hidden shrink-0 rounded border border-border-subtle bg-surface-sunken px-1.5 py-0.5 text-2xs leading-none text-ink-muted hover:text-ink pointer-fine:inline-flex"
+            className="focus-ring tap-target shrink-0 rounded border border-border-subtle bg-surface-sunken px-1.5 py-0.5 text-2xs leading-none text-ink-muted hover:text-ink"
           >
             {/* The visible keys come first in the name, so a voice user can say what they see. */}
-            <kbd className="font-sans">{`${modKey()} K`}</kbd>
+            <kbd className="hidden font-sans pointer-fine:inline">{`${modKey()} K`}</kbd>
+            <span className="pointer-fine:sr-only-live">Switch</span>
             <span className="sr-only-live"> to open the quick switcher</span>
           </button>
         </div>
-      </div>
-
-      {/* The same jump-anywhere switcher in words, for a touch screen with no key to name. */}
-      <div className="px-3 pb-2 pointer-fine:hidden">
-        <Button
-          variant="outline"
-          size="sm"
-          className="tap-target w-full justify-start"
-          onClick={() => {
-            onNavigate?.();
-            openSwitcher();
-          }}
-        >
-          <Search />
-          Search / switch
-        </Button>
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1060,6 +1092,9 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
                 <h2 className="flex items-center gap-1.5 px-2.5 pt-1 pb-1 text-2xs font-semibold tracking-wide text-warn-ink uppercase">
                   Needs you
                   <Badge tone="warn">{layout.strip.length}</Badge>
+                  {serviceDown && (
+                    <span className="text-2xs font-normal normal-case">last known</span>
+                  )}
                 </h2>
                 <ul aria-label="Needs you" className="space-y-1">
                   {layout.strip.map((id) => (
@@ -1131,7 +1166,8 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
         )}
       </div>
 
-      <div className="space-y-2 border-t border-border-subtle p-3">
+      {/* In a short window the footer scrolls inside a share of it, so the list keeps its rows. */}
+      <div className="space-y-2 border-t border-border-subtle p-3 footer-short">
         {/* Non-conversation screens: the one that changes (Activity) stays in reach; the rest sit
             behind "More", which still carries the review count. */}
         <nav aria-label="Other views" className="flex flex-col gap-1">

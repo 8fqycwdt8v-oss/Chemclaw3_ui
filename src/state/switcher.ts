@@ -8,12 +8,7 @@
 
 import type { Project } from '../api/projects.ts';
 import type { ChatState } from './chatStore.ts';
-import {
-  conversationStatus,
-  laneOf,
-  statusContext,
-  type ConversationStatus,
-} from './conversationStatus.ts';
+import { IDLE, laneOf, statusOf, type ConversationStatus } from './conversationStatus.ts';
 import { haystack } from './search.ts';
 import { activityAt } from './turns.ts';
 
@@ -129,7 +124,7 @@ export function rankConversations(
   for (const id of s.order) {
     const conv = s.conversations[id];
     if (!conv) continue;
-    const status = conversationStatus(conv, statusContext(s, id, viewing));
+    const status = statusOf(s, id, viewing) ?? IDLE;
     const project = conv.projectId ? (byId.get(conv.projectId) ?? null) : null;
     const lane = laneOf(status.state);
     if (query.running && lane !== 'running' && status.runningJobs === 0) continue;
@@ -174,6 +169,16 @@ export type Item =
   | { kind: 'action'; id: string; label: string; hint: string }
   | { kind: 'project'; projectId: string | null; project: Project | null; label: string };
 
+/** What identifies an option across a re-rank: the highlight follows it, never its position. */
+export const itemKey = (item: Item): string =>
+  item.kind === 'new'
+    ? 'new'
+    : item.kind === 'conversation'
+      ? `c:${item.hit.id}`
+      : item.kind === 'action'
+        ? `a:${item.id}`
+        : `p:${item.projectId ?? ''}`;
+
 export interface SwitcherContext {
   projects: readonly Project[] | null;
   viewing: boolean;
@@ -181,7 +186,7 @@ export interface SwitcherContext {
   currentProject: Project | null;
 }
 
-/** The root list: new conversation first (so Mod+K, Enter is the old shortcut), results, actions. */
+/** The root list: new conversation first (so Mod+K, Enter starts one), results, actions. */
 export function rootItems(s: ChatState, text: string, ctx: SwitcherContext): Item[] {
   const query = parseQuery(text);
   const items: Item[] = [];
@@ -193,7 +198,7 @@ export function rootItems(s: ChatState, text: string, ctx: SwitcherContext): Ite
       ? `New conversation in ${ctx.currentProject.name}`
       : 'New conversation',
   };
-  // First when nothing is typed, so Mod+K then Enter is the old shortcut; once words are typed
+  // First when nothing is typed, so Mod+K then Enter starts one; once words are typed
   // the best match leads and a new conversation stays one step down.
   if (!filtered && !typed) items.push(fresh);
   for (const hit of rankConversations(s, query, ctx.projects, ctx.viewing)) {

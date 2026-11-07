@@ -62,7 +62,14 @@ describe('deleting a conversation', () => {
     const a = store.createConversation();
     const b = store.createConversation();
     let stopped = false;
-    store.setTurn(a, turn(a, { stop: () => (stopped = true) }));
+    store.setTurn(
+      a,
+      turn(a, {
+        stop: () => {
+          stopped = true;
+        },
+      }),
+    );
     store.setTurn(b, turn(b));
     store.setBanner({ kind: 'error', text: 'a' }, a);
     store.setBanner({ kind: 'error', text: 'b' }, b);

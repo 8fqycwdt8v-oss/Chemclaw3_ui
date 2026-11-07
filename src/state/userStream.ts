@@ -26,6 +26,7 @@ import type { AuthProvider } from '../auth/types.ts';
 import { MAX_BACKOFF_MS, backoff, sleep } from '../lib/backoff.ts';
 import { logger } from '../lib/logger.ts';
 import { readEventStream } from '../lib/sse.ts';
+import { resetWithHistory } from './chatStore.ts';
 import { ABSENT_STATUSES } from '../api/activity.ts';
 
 /**
@@ -78,7 +79,11 @@ export function frameKey(event: ChemclawEvent, frameId?: string | null): string 
     case 'awaiting_answer':
       return id ? `awaiting:${id.eventId}` : `awaiting:${event.request_id}:${event.state}`;
     case 'exhibit':
-      return id ? `exhibit:${id.eventId}` : `exhibit:${event.exhibit_id}:${event.revision}`;
+      // The op is part of the key: a delete names the head revision it removed, the same one the
+      // write it follows carried.
+      return id
+        ? `exhibit:${id.eventId}`
+        : `exhibit:${event.exhibit_id}:${event.revision}:${event.op}`;
     default:
       return null;
   }
@@ -147,6 +152,36 @@ export const newUserStreamMemory = (): UserStreamMemory => ({
 
 let absent = false;
 
+/**
+ * The failing indicator as a latch: it closes after `threshold` consecutive failed connects and
+ * opens again only when the stream delivers, so a blip never raises it and a recovery always
+ * clears it. Each change is reported once.
+ */
+export function createHealthLatch(
+  threshold: number,
+  report: (failing: boolean) => void,
+): { failed(): number; delivered(): void } {
+  let failures = 0;
+  let reporting = false;
+  return {
+    failed() {
+      failures += 1;
+      if (failures >= threshold && !reporting) {
+        reporting = true;
+        report(true);
+      }
+      return failures;
+    },
+    delivered() {
+      failures = 0;
+      if (reporting) {
+        reporting = false;
+        report(false);
+      }
+    },
+  };
+}
+
 /** Whether the service was found to have no user stream. */
 export const userStreamAbsent = (): boolean => absent;
 
@@ -154,6 +189,7 @@ export const userStreamAbsent = (): boolean => absent;
 export function resetUserStreamProbe(): void {
   absent = false;
 }
+resetWithHistory(resetUserStreamProbe);
 
 /** What a 404 on the route does, for a test of the per-conversation fallback. */
 export function markUserStreamAbsent(): void {
@@ -173,28 +209,24 @@ export async function runUserStream(
   let attempt = 0;
   let consecutive429 = 0;
   let reauthed = false;
+  const latch = createHealthLatch(USER_STREAM_FAILURES_BEFORE_REPORTING, (failing) =>
+    sink.health(failing),
+  );
+  /** Failed connects since the stream last delivered, for the backoff choice below. */
   let failures = 0;
-  let reporting = false;
 
   const failed = (reason: string, status?: number): void => {
-    failures += 1;
+    failures = latch.failed();
     logger.warn('userstream.connect_failed', {
       reason,
       ...(status ? { status } : {}),
       attempt: failures,
     });
-    if (failures >= USER_STREAM_FAILURES_BEFORE_REPORTING && !reporting) {
-      reporting = true;
-      sink.health(true);
-    }
   };
   const delivering = (): void => {
     reauthed = false;
     failures = 0;
-    if (reporting) {
-      reporting = false;
-      sink.health(false);
-    }
+    latch.delivered();
   };
 
   while (!signal.aborted) {
@@ -318,7 +350,8 @@ export async function runUserStream(
             }
           }
           if (errored && type === 'error') failed('stream_error');
-          if (frame.id) memory.lastId = frame.id;
+          // Only a cursor of the shape the service issues is ever sent back as `last-event-id`.
+          if (parseFrameId(frame.id)) memory.lastId = frame.id;
         }
       } finally {
         clearTimeout(readyTimer);
@@ -355,7 +388,7 @@ function handle(
     // The position the service actually reads from. Anything but the one asked for (none asked, or
     // a cursor it moved into range) means frames may have been missed: the snapshot is the truth.
     if (event.cursor !== sent) sink.refresh();
-    memory.lastId = event.cursor;
+    memory.lastId = parseFrameId(event.cursor) ? event.cursor : null;
     return;
   }
   const key = frameKey(event, frameId);

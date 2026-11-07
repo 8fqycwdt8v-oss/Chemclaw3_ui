@@ -126,7 +126,8 @@ export function appShortcuts({
       inText: true,
       label: 'Stop this conversation’s answer',
       run: () => {
-        const id = current();
+        // The conversation on screen only: on a panel route the last one opened is not in front.
+        const id = useChatStore.getState().screenId;
         if (!id || !useChatStore.getState().turns[id]) return;
         stopTurn(id);
         announceStatus('Stopping the answer.');

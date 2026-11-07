@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DurableJobStatus } from '../src/api/client.ts';
 import { ApiError } from '../src/api/errors.ts';
 import { useChatStore } from '../src/state/chatStore.ts';
-import { useKnownJobs } from '../src/state/knownJobs.ts';
+import { GONE_GRACE_MS, recentlyGoneJobs, useKnownJobs } from '../src/state/knownJobs.ts';
 import {
   HIDDEN_POLL_FLOOR_MS,
   MAX_POLLS_PER_MINUTE,
@@ -78,6 +78,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** Long enough for a run first seen now to have been read once. */
+const FIRST_READ_MS = (POLL_CADENCE_MS[0] as number) + 1_000;
+
 const advance = async (ms: number): Promise<void> => {
   await vi.advanceTimersByTimeAsync(ms);
 };
@@ -122,7 +125,7 @@ describe('the schedule', () => {
     const getJob = vi.fn(async (id: string) => status(id, id === 'j1' ? 'completed' : 'running'));
     const { tab, tracker: t } = tracker(getJob);
     t.start();
-    await advance(16_000);
+    await advance(FIRST_READ_MS);
 
     expect(tab.notes).toHaveLength(1);
     expect(tab.notes[0]).toMatchObject({
@@ -180,8 +183,8 @@ describe('the schedule', () => {
         },
       ],
     });
-    // Seen at the next idle scan (5 s), then asked a cadence (15 s) later.
-    await advance(31_000);
+    // Seen at the next idle scan (5 s), then asked a cadence later.
+    await advance(2 * FIRST_READ_MS);
 
     expect(
       t
@@ -211,7 +214,7 @@ describe('the schedule', () => {
     const getJob = vi.fn(async (id: string) => status(id, 'failed'));
     const { tab, tracker: t } = tracker(getJob);
     t.start();
-    await advance(16_000);
+    await advance(FIRST_READ_MS);
 
     expect(tab.notes[0]).toMatchObject({ event: { type: 'job_failed', job_id: 'elsewhere' } });
     expect(useKnownJobs.getState().jobs).toEqual({});
@@ -231,6 +234,60 @@ describe('the schedule', () => {
     await advance(60_000);
     expect(getJob).not.toHaveBeenCalled();
     expect(t.tracked()).toEqual([]);
+  });
+});
+
+describe('a run the last snapshot dropped', () => {
+  const open = (jobId: string) => ({
+    jobId,
+    sessionId: SID,
+    kind: 'calc',
+    planStep: null,
+    startedAt: 5,
+    running: true,
+  });
+
+  it('is still asked about for the grace period, then let go', async () => {
+    const known = useKnownJobs.getState();
+    known.ingestActivity({ sessions: [], generatedAt: null, jobs: [open('gone')] });
+    // The next snapshot no longer lists it as open, and no ending frame has come.
+    known.ingestActivity({ sessions: [], generatedAt: null, jobs: [] });
+    expect(useKnownJobs.getState().jobs).toEqual({});
+    expect(recentlyGoneJobs().map((j) => j.jobId)).toEqual(['gone']);
+
+    const getJob = vi.fn(async (id: string) => status(id, 'running'));
+    const { tracker: t } = tracker(getJob);
+    t.start();
+    expect(t.tracked().map((j) => j.jobId)).toEqual(['gone']);
+    await advance(FIRST_READ_MS);
+    expect(getJob.mock.calls.map(([id]) => id)).toEqual(['gone']);
+
+    await advance(GONE_GRACE_MS + 6_000);
+    expect(recentlyGoneJobs()).toEqual([]);
+    expect(t.tracked()).toEqual([]);
+    t.stop();
+  });
+
+  it('is published when the registry says it ended, and then forgotten', async () => {
+    const known = useKnownJobs.getState();
+    known.ingestActivity({ sessions: [], generatedAt: null, jobs: [open('gone')] });
+    known.ingestActivity({ sessions: [], generatedAt: null, jobs: [] });
+    const getJob = vi.fn(async (id: string) => status(id, 'completed'));
+    const { tab, tracker: t } = tracker(getJob);
+    t.start();
+    await advance(FIRST_READ_MS);
+
+    expect(tab.notes[0]).toMatchObject({ event: { type: 'job_completed', job_id: 'gone' } });
+    expect(recentlyGoneJobs()).toEqual([]);
+    t.stop();
+  });
+
+  it('is not kept once the snapshot lists it as open again', () => {
+    const known = useKnownJobs.getState();
+    known.ingestActivity({ sessions: [], generatedAt: null, jobs: [open('back')] });
+    known.ingestActivity({ sessions: [], generatedAt: null, jobs: [] });
+    known.ingestActivity({ sessions: [], generatedAt: null, jobs: [open('back')] });
+    expect(recentlyGoneJobs()).toEqual([]);
   });
 });
 
@@ -257,6 +314,68 @@ describe('the bounds', () => {
     }
     // And the backlog does drain: every run is asked at least once.
     expect(new Set(getJob.mock.calls.map(([id]) => id)).size).toBe(50);
+  });
+
+  it('asks the longest overdue run first when more are due than the allowance', async () => {
+    // Older runs were read once and now wait 30 s; runs first seen after that wait only 15 s, so
+    // the later arrivals are due first and the order of arrival is not the order of due.
+    let clock = T0.getTime();
+    const getJob = vi.fn(async (id: string) => status(id, 'running'));
+    const created = createJobTracker({
+      tab: leader(),
+      getToken: async () => null,
+      getState: useChatStore.getState,
+      getJob: getJob as never,
+      now: () => clock,
+    });
+    const jobs: object[] = [];
+    const open = (jobId: string): void => {
+      jobs.push({
+        jobId,
+        sessionId: SID,
+        kind: 'calc',
+        planStep: null,
+        startedAt: 5,
+        running: true,
+      });
+      useKnownJobs
+        .getState()
+        .ingestActivity({ sessions: [], generatedAt: null, jobs: jobs as never });
+    };
+    /** One pass of the loop at the injected time: the idle scan is 5 s of timer. */
+    const pass = async (): Promise<void> => {
+      await advance(5_000);
+    };
+
+    created.start();
+    const older = Array.from({ length: 25 }, (_, i) => `old-${String(i).padStart(2, '0')}`);
+    older.forEach(open);
+    await pass();
+    clock += POLL_CADENCE_MS[0] as number;
+    await pass();
+    expect(new Set(getJob.mock.calls.map(([id]) => id)).size).toBe(25);
+    getJob.mockClear();
+
+    // Each newcomer is first seen a little later than the one before, all within the older runs'
+    // 30 s wait.
+    const newer = Array.from({ length: 25 }, (_, i) => `new-${String(i).padStart(2, '0')}`);
+    for (const id of newer) {
+      clock += 100;
+      open(id);
+      await pass();
+    }
+    expect(created.tracked()).toHaveLength(50);
+    expect(getJob).not.toHaveBeenCalled();
+
+    // Everything is overdue, the minute's allowance is spent no longer, and only 30 can be asked.
+    clock += 2 * 60_000;
+    await pass();
+    created.stop();
+
+    const asked = getJob.mock.calls.map(([id]) => id);
+    expect(asked).toHaveLength(MAX_POLLS_PER_MINUTE);
+    expect(asked.slice(0, newer.length)).toEqual(newer);
+    expect(older).toEqual(expect.arrayContaining(asked.slice(newer.length)));
   });
 
   it('treats a run the registry does not know as still open, and slows down', async () => {
@@ -301,7 +420,7 @@ describe('the bounds', () => {
     });
     const { tracker: t } = tracker(getJob);
     t.start();
-    await advance(16_000);
+    await advance(FIRST_READ_MS);
     const afterLimit = getJob.mock.calls.length;
     await advance(60_000);
     expect(getJob.mock.calls.length).toBe(afterLimit);
@@ -334,7 +453,7 @@ describe('the bounds', () => {
 
     hidden = false;
     t.wake();
-    await advance(16_000);
+    await advance(FIRST_READ_MS);
     expect(getJob.mock.calls.length).toBeGreaterThan(before);
     t.stop();
   });

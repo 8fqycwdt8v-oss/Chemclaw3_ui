@@ -22,6 +22,17 @@ const MAX_TOLD = 500;
 
 const BASE_TITLE = 'Chemclaw — process & analytical development assistant';
 
+/**
+ * The tab's title: what needs the person and what is new, each with its real number. Never a
+ * capped count: "9+" hides whether it is ten or ninety.
+ */
+export function tabTitle(needs: number, fresh: number): string {
+  const parts = [needs > 0 ? `${needs} need you` : '', fresh > 0 ? `${fresh} new` : ''].filter(
+    Boolean,
+  );
+  return parts.length > 0 ? `(${parts.join(' · ')}) Chemclaw` : BASE_TITLE;
+}
+
 export function useJobNotifications(): void {
   // Conversations with news — an answer, a failure, a question — not jobs: three completions in
   // one conversation are one place to go. Reading is per conversation (`useMarkViewed`), so
@@ -30,8 +41,9 @@ export function useJobNotifications(): void {
   useKnownJobsRevision();
   usePlanDecisionsRevision();
   const key = useChatStore((s) => attentionKey(s, visible));
-  const [countText = '0', badgeText = ''] = key.split('.');
-  const attention = Number(countText);
+  const [needsText = '0', freshText = '0', badgeText = ''] = key.split('.');
+  const needs = Number(needsText);
+  const fresh = Number(freshText);
   const badge = (badgeText || null) as IconBadge | null;
 
   // A completion with no conversation to open is read by surfacing the tab, and only then: not on
@@ -47,11 +59,11 @@ export function useJobNotifications(): void {
 
   // The one place that writes document.title. Keep it that way, or two writers will fight.
   useEffect(() => {
-    document.title = attention > 0 ? `(${attention > 9 ? '9+' : attention}) Chemclaw` : BASE_TITLE;
+    document.title = tabTitle(needs, fresh);
     return () => {
       document.title = BASE_TITLE;
     };
-  }, [attention]);
+  }, [needs, fresh]);
 
   // And of the tab icon: a dot while anything is waiting, whose colour and shape say what kind.
   // Drawn by a chunk fetched the first time.

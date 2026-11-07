@@ -158,6 +158,17 @@ export async function newConversation(page: Page): Promise<void> {
   await expect(answers(page)).toHaveCount(0);
 }
 
+/**
+ * Open one of the views that outlive a conversation. Calculations, Skills, the review queue and the
+ * rest sit behind "More", which opens by itself only once one of them is the page.
+ */
+export async function openView(page: Page, name: string | RegExp): Promise<void> {
+  const views = page.getByRole('navigation', { name: 'Other views', exact: true });
+  const more = views.getByRole('button', { name: /^More/ });
+  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
+  await views.getByRole('button', { name }).click();
+}
+
 export const composer = (page: Page): Locator => page.getByPlaceholder(/Ask about a reaction/);
 export const sendButton = (page: Page): Locator =>
   page.getByRole('button', { name: 'Send', exact: true });

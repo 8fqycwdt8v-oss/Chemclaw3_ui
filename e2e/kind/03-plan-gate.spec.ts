@@ -69,7 +69,7 @@ test('an unapproved state-changing call is refused, and the refusal says why', a
     'the refusal does not mention the plan gate',
   ).toBeVisible();
   // Nothing ran: no job was launched for the chemist to find later.
-  await expect(page.getByRole('status', { name: 'Finished background jobs' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Finished background jobs' })).toHaveCount(0);
   await expect(page.getByText(/internal error/i)).toHaveCount(0);
 });
 
@@ -128,5 +128,5 @@ test('a declined plan runs nothing', async ({ alice }) => {
     const trace = await openTrace(page);
     await expect(trace.getByText(/approv|plan/i).first()).toBeVisible();
   }
-  await expect(page.getByRole('status', { name: 'Finished background jobs' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Finished background jobs' })).toHaveCount(0);
 });

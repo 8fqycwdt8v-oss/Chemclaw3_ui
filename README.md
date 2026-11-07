@@ -32,16 +32,33 @@ Operators: building, configuring, deploying, verifying and troubleshooting are i
 - **Experiment protocols** (`/protocols`) are editable documents; a save is a new revision bound to
   the revision it was written on, so concurrent edits get a refusal and a re-read.
 - **Artefacts** (code and API name `exhibit`): versioned working documents in a right-hand pane,
-  editable by the chemist, exportable, listed at `/artefacts`. Off when the service has
+  editable by the chemist, exportable, listed at `/artefacts`, deletable (after a confirmation) by
+  the conversation's owner or the artefact's creator. Off when the service has
   `agent_exhibits_enabled` off. Not to be confused with **calculation files** (API name calc
   artifact, `/calc-artifacts/content`): a job's stored by-products, downloaded from its result.
   The name mapping is in `CLAUDE.md`, "Names: product vs code".
 - **Citations** resolve to notes with provenance and validity window.
+- **Several conversations at once**: up to four answers run in parallel (a fifth waits for a slot
+  and can be cancelled), each conversation keeps its own composer, and a sidebar strip, a top-bar
+  count and the **Activity** board (`/activity`) say which conversations need you, are running or
+  hold a new result. A calculation you stopped is shown as stopped, not as a result.
+- **Projects** group conversations in the sidebar when the service supports them; a conversation
+  can be moved by menu or by dragging.
+- **Quick switcher** (`Ctrl/⌘ K`): jump to a conversation or start one, filter with `is:needs`,
+  `is:running`, `is:new` and `@project`. `?` lists every shortcut.
+- **Notifications** are private by default: an operating-system notification says only that
+  something happened ("Chemclaw", "Answer ready"), never what it was about. "Show details in
+  notifications" in the notifications panel is an opt-in, stored per account, that adds the
+  project, title and first line.
 - **`/review`** lists plans awaiting a decision and held-open questions across conversations;
   **`/jobs`** is the durable run registry. A plan decision posts to
   `POST /sessions/{id}/plan/decision`, bound to the hash of the plan shown.
 - **Shared conversations**: an owner adds members; each message runs as its sender, only a plan's
   author can decide it, and members follow each other's turns live.
+- **What stays in this browser** (`localStorage`, per account): conversations and their drafts, the
+  finished-run feed, the notices list, the details opt-in, which sidebar groups are folded and a
+  hint that the service has projects. Signing out or "Reset" removes all of it, in every tab of
+  the browser. No token is ever stored (see below).
 - **Entra SSO through a token handler** (`AUTH_MODE=bff`): the BFF does the auth-code + PKCE
   exchange and refreshes tokens; the browser has an `HttpOnly; SameSite=Strict` cookie and nothing
   else (`docs/operations.md`, "Token custody").
@@ -141,9 +158,9 @@ under `default-src 'none'; connect-src 'none'` and `frame-ancestors <APP_ORIGIN>
 `sandbox="allow-scripts"` only. The app listener answers that path 404. The shell posts
 `{type: "ready"}`, receives the artefact from `APP_ORIGIN` only, and posts back only its height.
 
-**Scripts are off until asked for.** An artefact's page is drawn with no script until someone
-presses **Run scripts** (not persisted), and the view says what a running script can still do.
-`HTML_SCRIPTS_DEFAULT=on` runs them as soon as shown, with **Disable scripts** per view.
+**Scripts run by default** (owner decision). The view says so, says what a running script can
+still do, and offers **Disable scripts** (not persisted). `HTML_SCRIPTS_DEFAULT=off` is the kill
+switch: nothing runs until someone presses **Run scripts**.
 
 What a running script can still do (accepted risk, `ISSUES.md` Issue 25): send data over WebRTC,
 including anything typed into the artefact, and write the clipboard after a click. CSP does not
@@ -162,15 +179,15 @@ source with "The sandbox did not answer". The help link resolves this section ag
 `DOCS_BASE_URL`. **Export** saves the source as text, `<name>.html.txt`, under the name the
 service gives it.
 
-| Variable               | Value                                                                       |
-| ---------------------- | --------------------------------------------------------------------------- |
-| `SANDBOX_ORIGIN`       | origin the browser reaches the sandbox at; unset = sandbox off              |
-| `APP_ORIGIN`           | origin the browser reaches the app at; required with `SANDBOX_ORIGIN`       |
-| `SANDBOX_PORT`         | second listener's port (default `8081`), not `PORT`                         |
-| `SANDBOX_BIND_HOST`    | its bind address (default `BIND_HOST`)                                      |
-| `METRICS_PORT`         | the metrics listener's port (default `8082`), never routed                  |
-| `HTML_SCRIPTS_DEFAULT` | `off` (default) or `on`                                                     |
-| `DOCS_BASE_URL`        | where the app links to this README (default: this repository on github.com) |
+| Variable               | Value                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `SANDBOX_ORIGIN`       | origin the browser reaches the sandbox at; unset = sandbox off                 |
+| `APP_ORIGIN`           | origin the browser reaches the app at; required with `SANDBOX_ORIGIN`          |
+| `SANDBOX_PORT`         | second listener's port (default `8081`), not `PORT`                            |
+| `SANDBOX_BIND_HOST`    | its bind address (default `BIND_HOST`)                                         |
+| `METRICS_PORT`         | the metrics listener's port (default `8082`), never routed                     |
+| `HTML_SCRIPTS_DEFAULT` | `on` (default) or `off`                                                        |
+| `DOCS_BASE_URL`        | where the app links to this README (default: this repository on the NAS Gitea) |
 
 Both origins are what the browser types, exactly; at any other address the artefact is shown as
 escaped source with a notice naming both. Unset `SANDBOX_ORIGIN` (or `ALLOW_FRAMING=true`, which

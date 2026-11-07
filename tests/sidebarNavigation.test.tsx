@@ -108,7 +108,7 @@ describe('the footer', () => {
     expect(more.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(more);
     expect(more.getAttribute('aria-expanded')).toBe('true');
-    for (const name of ['Review queue', 'Experiment protocols', 'My artefacts', 'Durable runs']) {
+    for (const name of ['Review queue', 'Experiment protocols', 'My artefacts', 'Calculations']) {
       expect(within(views).getByRole('button', { name })).toBeTruthy();
     }
     // The reset and notification settings are in the account menu now, not in the way down here.
@@ -123,7 +123,7 @@ describe('the footer', () => {
     expect(screen.getByLabelText('2 waiting on you')).toBeTruthy();
     first.unmount();
     renderSidebar('/jobs');
-    expect(screen.getByRole('button', { name: 'Durable runs' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Calculations' })).toBeTruthy();
   });
 });
 

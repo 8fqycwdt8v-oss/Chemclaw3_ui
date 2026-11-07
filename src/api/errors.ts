@@ -109,6 +109,12 @@ export type ApiErrorKind =
    */
   | 'queue_cancelled'
   /**
+   * 429 with `X-Chemclaw-Stream-Cap: 1`: the account already holds the service's maximum of open
+   * event streams. Nothing is spent and nothing failed; the turn or run is unaffected, so read the
+   * transcript instead of attaching.
+   */
+  | 'stream_cap'
+  /**
    * `stream_lagged`: this view fell behind and was cut off; the turn runs on. Reattach or read the
    * transcript.
    */
@@ -243,6 +249,8 @@ export function errorFromStatus(
    * Anything else reads as "not said".
    */
   budgetScope?: string | null,
+  /** The response's `X-Chemclaw-Stream-Cap`: `1` marks a 429 as the open-stream cap. */
+  streamCap?: string | null,
 ): ApiError {
   const options = correlationId ? { correlationId } : undefined;
   // Only the reattach route answers 410, and only with this code. A 410 without it is not a
@@ -321,6 +329,15 @@ export function errorFromStatus(
           'Too many of your answers are running at once.',
           429,
           { ...options, retryAfterSeconds: retryAfterSeconds(retryAfter) ?? 0 },
+        );
+      }
+      // The stream cap sends no `Retry-After` and is not a spent budget: tell them apart first.
+      if (streamCap?.trim() === '1') {
+        return new ApiError(
+          'stream_cap',
+          'Too many live views are open for your account.',
+          429,
+          options,
         );
       }
       // The header's presence picks the kind; parsing only supplies the number. An unreadable value

@@ -466,4 +466,13 @@ describe('one evidence sweep is one trace entry', () => {
       failed: false,
     });
   });
+
+  it('does not select an id that names an inherited property of the map', () => {
+    const id = useChatStore.getState().createConversation();
+    useChatStore.getState().selectConversation(id);
+    for (const odd of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      useChatStore.getState().selectConversation(odd);
+      expect(useChatStore.getState().activeId).toBe(id);
+    }
+  });
 });

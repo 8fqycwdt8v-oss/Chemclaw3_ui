@@ -1,7 +1,7 @@
 # Open issues — Chemclaw3_ui
 
 Open items and accepted risks. A closed item is deleted in the change that closes it; git keeps
-the history. File new ones at https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/issues/new.
+the history. File new ones in the Gitea issue tracker of `robert/Chemclaw3_ui` (http://git-server.internal:3030).
 
 ## Open
 
@@ -38,18 +38,21 @@ the per-conversation streams. What is not built:
   is built (`BoardDecision`): it shows the conversation's own plan card in a dialog, so the plan,
   the tools approving authorises, both confirmations and the author rule are the same, and a
   decision made there stops every row asking (`planDecisions`).
-- **Result headlines are in-app only.** A row, the New popover and the board show the first line of
-  an answer or a run's headline; an OS notification still says only what happened (and, with the
-  opt-in, the conversation), because the text of a result on a lock screen is a privacy decision
-  the person has not made.
+- **Result headlines are in-app by default.** A row, the New popover and the board show the first
+  line of an answer or a run's headline. An OS notification is generic until the person turns on
+  "Show details in notifications" (stored per account): then its title is the event's and its body
+  is `Project · Title: detail`, which puts the first line of an answer on a lock screen. Without
+  it the title is "Chemclaw" and the body names only the kind of event (and the conversation's
+  title only when the person renamed it themselves).
 - **A run's progress is not shown as a fraction.** `GET /activity` and a run's status name its
   start, kind and plan step and carry no completion estimate, so a running calculation draws an
   indeterminate line and a "still running N min" past ten minutes. A determinate bar needs core to
   report one.
 - A rejected plan reads as still waiting until the person writes.
-- A tab that does not lead the streams learns of a run started elsewhere from its own snapshot read
-  (25 s while in front), not from the leader's stream: the leader relays endings, questions and
-  artefacts, not starts.
+- A tab that does not lead the streams learns of a run started elsewhere from a snapshot read (its
+  own, 25 s while in front, or one another tab read and shared over the election's channel), not
+  from the leader's stream: the leader relays endings, questions and artefacts, and a start only as
+  the supersession of an earlier ending of the same run, never as a newly open one.
 - A hidden leader tab shows the OS notification for a run's ending while another visible tab shows
   the toast: tabs do not tell each other which one is in front.
 
@@ -145,15 +148,17 @@ may differ (`TOO_COMPLEX_EXPLANATION`) without offering one.
 encoded; traversal is refused by `isTraversal`. A URL base that is not a compile-time string is
 outside the path-encoding scan. Changes if an ingress normalises paths before the service.
 
-### Issue 25: a running HTML artefact script can still reach the network over WebRTC
+### Issue 25: HTML artefact scripts run by default and can still reach the network over WebRTC
 
-Accepted risk. Artefact scripts are off until someone presses **Run scripts**
-(`HTML_SCRIPTS_DEFAULT=off`, the default). Once running, in an opaque-origin frame on
+Accepted risk, owner decision. Artefact scripts run as soon as an artefact is shown
+(`HTML_SCRIPTS_DEFAULT=on`, the default; `off` is the kill switch). Running, in an opaque-origin frame on
 `SANDBOX_ORIGIN` under `connect-src 'none'` and a `Permissions-Policy` that refuses every device
 and the async clipboard, a script can still send data (including anything typed into the page)
 over WebRTC from a nested frame, possibly through STUN/TURN host-name lookups, and write the
-clipboard after a click (`execCommand`). Unverified: whether `dns-prefetch`/`preconnect` hints
-leave the frame (needs a browser probe). The shell's `webrtc 'block'` closes WebRTC once browsers
-enforce it. Controls today: keep scripts off; Firefox `media.peerconnection.enabled=false`;
+clipboard after a click (`execCommand`). Resource hints (`preconnect`, `prefetch`, `preload`)
+open no connection from the frame in Chromium (`e2e/sandbox.spec.ts`, with an unrestricted
+control page that does connect); a `dns-prefetch` lookup of an outside host name cannot be
+observed there and stays possible. The shell's `webrtc 'block'` closes WebRTC once browsers
+enforce it. Controls today: `HTML_SCRIPTS_DEFAULT=off`; Firefox `media.peerconnection.enabled=false`;
 egress filtering; a sandbox on a separate registrable domain (also keeps a busy script out of the
 app's process). See README, "HTML sandbox (artefacts)".

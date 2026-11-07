@@ -35,6 +35,7 @@ import { announceStatus } from '../state/announce.ts';
 import { LiveLine } from './LiveLine.tsx';
 import { StatusGlyph, STATE_LABEL } from './chem/StatusGlyph.tsx';
 import { ProjectDot, ProjectMonogram } from './chem/ProjectDot.tsx';
+import { currentOpener } from '@/components/ui/returnFocus';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
@@ -140,9 +141,7 @@ export function QuickSwitcher({
   const toComposer = useRef(false);
   // What had focus when this opened (the shell mounts a fresh switcher per opening), so closing
   // without going anywhere puts it back instead of leaving focus on the page body.
-  const [opener] = useState<Element | null>(() =>
-    typeof document === 'undefined' ? null : document.activeElement,
-  );
+  const [opener] = useState<Element | null>(currentOpener);
 
   const viewing = useDocumentVisible();
   const enabled = useProjects(projectsEnabled);

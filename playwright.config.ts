@@ -65,6 +65,14 @@ export const BFF_AUTH = {
  */
 const CLIENT_DIR = process.env.CLIENT_DIR ?? 'dist/client-dev-auth';
 
+/** `PW_BROWSERS=all` adds the Firefox and WebKit projects; unset, only Chromium runs. */
+const ALL_BROWSERS = process.env.PW_BROWSERS === 'all';
+
+/** The container ships Chromium at a fixed path; the other engines use Playwright's own. */
+const chromium = process.env.PLAYWRIGHT_CHROMIUM_PATH
+  ? { launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH } }
+  : {};
+
 export default defineConfig({
   testDir: './e2e',
   // The exact complement of `playwright.full-stack.config.ts`'s `testMatch`: the four-repo suite
@@ -86,17 +94,29 @@ export default defineConfig({
     trace: 'on-first-retry',
     // The container ships Chromium at a fixed path and PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD is set,
     // so `playwright install` is neither needed nor possible.
-    launchOptions: process.env.PLAYWRIGHT_CHROMIUM_PATH
-      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH }
-      : {},
   },
 
   projects: [
     {
       name: 'desktop',
-      use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 860 } },
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 860 }, ...chromium },
     },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    { name: 'mobile', use: { ...devices['Pixel 7'], ...chromium } },
+    // The other engines, off by default so the gate stays as fast as it was: `npm run
+    // test:e2e:browsers` (PW_BROWSERS=all) adds Firefox and WebKit, desktop and a phone profile.
+    ...(ALL_BROWSERS
+      ? [
+          {
+            name: 'firefox',
+            use: { ...devices['Desktop Firefox'], viewport: { width: 1280, height: 860 } },
+          },
+          {
+            name: 'webkit',
+            use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 860 } },
+          },
+          { name: 'webkit-mobile', use: { ...devices['iPhone 13'] } },
+        ]
+      : []),
   ],
 
   webServer: [

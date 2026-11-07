@@ -26,7 +26,13 @@ const pageScroll = (page: import('@playwright/test').Page) =>
 
 test('no screen scrolls the page, and the board scrolls inside its own region', async ({
   page,
+  browserName,
+  isMobile,
 }) => {
+  test.skip(
+    browserName === 'webkit' && isMobile,
+    'Playwright cannot send a mouse wheel to mobile WebKit; the desktop WebKit project covers it',
+  );
   // Enough waiting conversations that the board is taller than a short window.
   await seedConversations(
     page,
@@ -79,7 +85,13 @@ test('no screen scrolls the page, and the board scrolls inside its own region', 
 for (const width of [390, 1440]) {
   test(`a real wheel on the board at ${width} px moves the board, never the page`, async ({
     page,
+    browserName,
+    isMobile,
   }) => {
+    test.skip(
+      browserName === 'webkit' && isMobile,
+      'Playwright cannot send a mouse wheel to mobile WebKit; the desktop WebKit project covers it',
+    );
     await seedConversations(
       page,
       Array.from({ length: 24 }, (_, i) => ({

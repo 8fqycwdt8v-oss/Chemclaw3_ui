@@ -17,19 +17,19 @@ repo is a PR there, not a workaround here.
 
 ## Where things go
 
-| Path              | What                                                                |
-| ----------------- | ------------------------------------------------------------------- |
-| `server/`         | BFF: config, route whitelist (`routes.ts`), proxy, CSP, `auth/`     |
-| `src/api/`        | HTTP client, SSE turn stream, typed errors, query client            |
-| `src/state/`      | zustand stores and turn/job logic                                   |
-| `src/components/` | UI; `ui/` primitives, `chem/` composites, `exhibits/` artefact pane |
-| `src/results/`    | tool-result renderers, keyed on payload shape                       |
-| `src/chem/`       | RDKit client/worker/engine, sketcher, entity extraction             |
-| `shared/`         | imported by SPA and BFF: wire types, event readings, constants      |
-| `contracts/`      | the pinned core API contract and its lock                           |
-| `tests/`, `e2e/`  | vitest unit tests; Playwright specs + `e2e/fixture-service.ts`      |
-| `scripts/`        | the gate (`ci.mjs`) and every check it runs; each has an npm script |
-| `docs/`           | `operations.md`, `production-readiness.md`, `dependencies.md`       |
+| Path              | What                                                                         |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `server/`         | BFF: config, route whitelist (`routes.ts`), proxy, CSP, `auth/`              |
+| `src/api/`        | HTTP client, SSE turn stream, typed errors, query client                     |
+| `src/state/`      | zustand stores and turn/job logic                                            |
+| `src/components/` | UI; `ui/` primitives, `chem/` composites, `exhibits/` artefact pane          |
+| `src/results/`    | tool-result renderers, keyed on payload shape                                |
+| `src/chem/`       | RDKit client/worker/engine, sketcher, entity extraction                      |
+| `shared/`         | imported by SPA and BFF: wire types, event readings, constants               |
+| `contracts/`      | the pinned core API contract and its lock                                    |
+| `tests/`, `e2e/`  | vitest unit tests; Playwright specs + `e2e/fixture-service.ts`               |
+| `scripts/`        | the gate (`ci.mjs`) and every check it runs; each has an npm script          |
+| `docs/`           | `operations.md`, `production-readiness.md`, `dependencies.md`, `browsers.md` |
 
 A new `/api` route the browser needs is a pattern in `server/routes.ts` plus a test in
 `tests/routes.test.ts`. Runtime config is environment read in `server/config.ts` and served to the
@@ -70,7 +70,8 @@ npm run typecheck     # tsc -b
 npm test              # vitest
 npm run format:check  # prettier (npm run format to fix)
 npm run build         # client + server bundles
-npm run test:e2e      # Playwright against the real BFF and the fixture service
+npm run test:e2e      # Playwright against the real BFF and the fixture service (Chromium)
+npm run test:e2e:browsers # the same on Firefox and WebKit (docs/browsers.md)
 npm run generate:api  # regenerate shared/generated/ from the pinned contract
 npm run contract:check # the copy matches its lock, and core's file at the pinned commit
 npm run ci            # the whole gate, as CI runs it (npm run ci -- --list)

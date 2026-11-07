@@ -157,7 +157,9 @@ and the async clipboard, a script can still send data (including anything typed 
 over WebRTC from a nested frame, possibly through STUN/TURN host-name lookups, and write the
 clipboard after a click (`execCommand`). Resource hints (`preconnect`, `prefetch`, `preload`)
 open no connection from the frame in Chromium (`e2e/sandbox.spec.ts`, with an unrestricted
-control page that does connect); a `dns-prefetch` lookup of an outside host name cannot be
+control page that does connect); WebKit does open a TCP connection for `preconnect` and
+fetch-`preload` hints whatever the CSP says, so there the same exfiltration channel as WebRTC
+exists (a connection to a host the script names); a `dns-prefetch` lookup of an outside host name cannot be
 observed there and stays possible. The shell's `webrtc 'block'` closes WebRTC once browsers
 enforce it. Controls today: `HTML_SCRIPTS_DEFAULT=off`; Firefox `media.peerconnection.enabled=false`;
 egress filtering; a sandbox on a separate registrable domain (also keeps a busy script out of the

@@ -186,3 +186,44 @@ describe('stored notices past the age cutoff', () => {
     expect(written).not.toContain('STALE-JOB');
   });
 });
+
+describe('a read mark missing on one side of the fold', () => {
+  const MARK = Date.now() - 2_000;
+  const cases: [string, number | undefined, number | undefined, number | undefined][] = [
+    // [case, ours, theirs, written]
+    ['theirs is missing: ours is written', MARK, undefined, MARK],
+    ['ours is missing: theirs is written', undefined, MARK, MARK],
+    ['both are missing: none is written', undefined, undefined, undefined],
+  ];
+
+  it.each(cases)('%s', async (_name, ours, theirs, written) => {
+    const { store, useChatStore, flushChatPersistence, markDiskChanged } = await freshStore();
+    const id = useChatStore.getState().createConversation();
+    useChatStore.setState((s) => ({
+      conversations: {
+        ...s.conversations,
+        [id]: { ...s.conversations[id]!, lastViewedAt: ours } as never,
+      },
+    }));
+    // What another tab left on disk for the same conversation.
+    store.set(
+      KEY,
+      JSON.stringify({
+        version: 3,
+        state: {
+          conversations: {
+            [id]: { ...useChatStore.getState().conversations[id], lastViewedAt: theirs },
+          },
+          order: [id],
+        },
+      }),
+    );
+    markDiskChanged();
+    flushChatPersistence();
+
+    const disk = JSON.parse(store.get(KEY) ?? '{}') as {
+      state: { conversations: Record<string, { lastViewedAt?: number }> };
+    };
+    expect(disk.state.conversations[id]?.lastViewedAt).toBe(written);
+  });
+});

@@ -168,6 +168,7 @@ export async function streamTurn(opts: StreamTurnOptions): Promise<AnswerEvent> 
       failure.code,
       // A spent budget's 429 says whose it is, so one conversation is locked or the account.
       res.headers.get('x-budget-scope'),
+      res.headers.get('x-chemclaw-stream-cap'),
     );
   }
 

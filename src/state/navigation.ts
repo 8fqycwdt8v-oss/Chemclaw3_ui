@@ -6,7 +6,7 @@
 
 import type { Project } from '../api/projects.ts';
 import type { ChatState } from './chatStore.ts';
-import { conversationStatus, needsAttention, statusContext } from './conversationStatus.ts';
+import { IDLE, needsAttention, statusOf } from './conversationStatus.ts';
 import { sidebarLayout } from './sidebarLayout.ts';
 
 export type Direction = 1 | -1;
@@ -52,7 +52,7 @@ export function nextAttention(
     const conv = id ? s.conversations[id] : undefined;
     if (!id || !conv || id === from) continue;
     // Not `viewing`: the tab is in front, but the question is what has not been looked at.
-    if (needsAttention(conversationStatus(conv, statusContext(s, id, false)).state)) return id;
+    if (needsAttention((statusOf(s, id, false) ?? IDLE).state)) return id;
   }
   return null;
 }

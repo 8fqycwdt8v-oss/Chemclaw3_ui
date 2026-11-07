@@ -70,8 +70,10 @@ test('a toast hides itself, and not while the pointer is on it', async ({
   await openConversation(page, false, 'Beta');
   const region = page.getByRole('region', { name: 'Notifications' });
   await expect(region).toContainText('Answer ready', { timeout: 15_000 });
+  // That a notice waits out the pointer for its whole time is pinned with fake timers in
+  // `tests/toasts.test.tsx`; here the browser shows it is still there while pointed at, and goes
+  // once the pointer leaves.
   await region.hover();
-  await page.waitForTimeout(10_000);
   await expect(region).toBeVisible();
   await page.mouse.move(5, 5);
   await expect(region).toBeHidden({ timeout: 15_000 });
@@ -97,10 +99,12 @@ test('a calculation that ends elsewhere is a card, not a second notice, and the 
   // toast from elsewhere, which is not what this case counts.
   await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden();
   await openConversation(page, isMobile, 'Beta');
-  // One event, one surface: the card under the transcript says it, so no toast stacks on top.
-  const card = page.getByRole('region', { name: 'Finished background jobs' });
-  await expect(card.getByText(jobId)).toBeVisible({ timeout: 25_000 });
-  await expect(page.getByRole('region', { name: 'Notifications' })).toHaveCount(0);
+  // It ended in the other conversation, so nothing on this screen says it but the notice.
+  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
+    'Calculation finished',
+    { timeout: 25_000 },
+  );
+  await expect(page.getByRole('region', { name: 'Finished background jobs' })).toHaveCount(0);
 
   // Nothing that is gone from the screen is lost: the account menu lists it.
   await page.getByRole('button', { name: /Account and build details/ }).click();
@@ -120,7 +124,7 @@ test('the bell counts what is new, clears when the list is opened, and the list 
   await expect(page.getByRole('region', { name: 'Notifications' })).toContainText('Answer ready', {
     timeout: 15_000,
   });
-  const bell = page.getByRole('button', { name: 'Notifications, 1 new' });
+  const bell = page.getByRole('button', { name: 'Notifications, 1 unread' });
   await expect(bell).toBeVisible();
 
   await bell.click();

@@ -8,9 +8,11 @@
  * viewBox units, so `fontSize` is an SVG attribute.
  */
 
+import { sig } from '@/lib/format';
 import { useId } from 'react';
 
 /** The drawing area, in viewBox units. Wide and short: a progress series is read left to right. */
+export { sig };
 export const WIDTH = 360;
 export const HEIGHT = 168;
 export const PAD = { top: 14, right: 16, bottom: 30, left: 48 } as const;
@@ -27,11 +29,6 @@ export function domainOf(values: readonly number[], floor: number): { min: numbe
   const span = max - min;
   const pad = Math.max(span * 0.12, floor / 2, Math.abs(max) * 1e-6, Number.MIN_VALUE);
   return { min: min - pad, max: max + pad };
-}
-
-/** Four significant figures, trailing zeros dropped — the precision these models report to. */
-export function sig(value: number, digits = 4): string {
-  return Number(value.toPrecision(digits)).toString();
 }
 
 /** The arrow a chemist reads as "this way is better". Not exported: an axis label is this file's. */

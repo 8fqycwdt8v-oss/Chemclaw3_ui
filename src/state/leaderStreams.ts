@@ -15,7 +15,7 @@ import { MAX_BACKOFF_MS, backoff, sleep } from '../lib/backoff.ts';
 import type { StreamLeader } from './jobStreamLeader.ts';
 import { awaitedJobs, checkJob, reconcileAfterTakeover } from './jobReconcile.ts';
 import { createJobTracker } from './jobTracker.ts';
-import { useKnownJobs } from './knownJobs.ts';
+import { recentlyGoneJobs, useKnownJobs } from './knownJobs.ts';
 import {
   USER_STREAM_KEY,
   newUserStreamMemory,
@@ -89,8 +89,11 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
     reconcileTimer = setTimeout(() => {
       reconcileTimer = undefined;
       void (async () => {
-        const before = new Set(Object.keys(useKnownJobs.getState().jobs));
-        const result = await refreshActivity(auth);
+        const before = new Set([
+          ...Object.keys(useKnownJobs.getState().jobs),
+          ...recentlyGoneJobs().map((j) => runKey(j.jobId, j.sessionId)),
+        ]);
+        const result = await refreshActivity(auth, { force: true });
         if (result.state !== 'ok' || !joined.isLeader()) return;
         const keyOf = (j: { jobId: string; sessionId: string }): string =>
           runKey(j.jobId, j.sessionId);
@@ -149,7 +152,12 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
       // what a question answered on another device is dropped by.
       reconcile();
     },
-    exhibit: (sessionId) => joined.publish({ kind: 'exhibit', sessionId }),
+    exhibit: (sessionId, event) =>
+      joined.publish({
+        kind: 'exhibit',
+        sessionId,
+        ...(event.op === 'deleted' ? { deleted: event.exhibit_id } : {}),
+      }),
     refresh: reconcile,
     health: (failing) => {
       useChatStore.getState().setJobStreamFailing(USER_STREAM_KEY, failing);
@@ -161,12 +169,20 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
     },
   };
 
+  /**
+   * The user stream ended without being closed here: its sign-in could not be renewed. Opening it
+   * again on the next election event would repeat the refused request, so it stays closed until
+   * this tab stands down and leads again.
+   */
+  let userGaveUp = false;
+
   const openUser = (): void => {
     const controller = new AbortController();
     user = controller;
     void runUserStream(auth, controller.signal, memory, sink).then((outcome) => {
       if (user !== controller) return;
       user = null;
+      if (outcome === 'ended') userGaveUp = true;
       // No such route: the older service's per-conversation streams take over.
       if (outcome === 'absent') {
         mode = 'sessions';
@@ -198,18 +214,19 @@ export function holdStreams(auth: AuthProvider, joined: StreamLeader): () => voi
       void reconcileAfterTakeover(joined, useChatStore.getState(), auth);
       // And what the account is running that this browser did not launch (another tab or
       // device); a service without the route changes nothing.
-      void refreshActivity(auth);
+      void refreshActivity(auth, { force: true });
     }
     if (!leading && held) {
       // Stood down: the next leader starts from the tail and reads the snapshot itself.
       closeUser();
+      userGaveUp = false;
       memory = newUserStreamMemory();
       mode = userStreamAbsent() ? 'sessions' : 'user';
     }
     held = leading;
     if (held) tracker.start();
     else tracker.stop();
-    if (held && mode === 'user' && user === null) openUser();
+    if (held && mode === 'user' && user === null && !userGaveUp) openUser();
     const wanted = held && mode === 'sessions' ? joined.watched() : [];
     for (const sessionId of [...open.keys()]) if (!wanted.includes(sessionId)) drop(sessionId);
     for (const sessionId of wanted) {
@@ -386,9 +403,13 @@ async function openStream(
             // badge.
             tab.publish({ kind: 'awaiting', event });
           } else if (event.type === 'exhibit') {
-            // A human's artefact revision or pin, published since this tab may hold the only
-            // stream.
-            tab.publish({ kind: 'exhibit', sessionId });
+            // A human's artefact revision, pin or delete, published since this tab may hold the
+            // only stream.
+            tab.publish({
+              kind: 'exhibit',
+              sessionId,
+              ...(event.op === 'deleted' ? { deleted: event.exhibit_id } : {}),
+            });
           }
         } catch {
           // one bad frame is not worth dropping the stream

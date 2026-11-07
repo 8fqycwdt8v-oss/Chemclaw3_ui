@@ -72,11 +72,11 @@ that holds it.
   (`tests/sandboxServer.test.ts`). In a browser the sandboxed page cannot fetch, read app storage,
   navigate or open popups (`e2e/sandbox.spec.ts`). The OpenShift examples match
   (`tests/openshiftManifests.test.ts`).
-- **Enforced.** HTML artefact scripts are off until someone presses **Run scripts**
-  (`HTML_SCRIPTS_DEFAULT=off`, the default); the shell refuses every device and the async
-  clipboard by `Permissions-Policy` (`tests/sandboxServer.test.ts`).
-- **Accepted.** A script someone chose to run can still send data over WebRTC and write the
-  clipboard after a click. `ISSUES.md` Issue 25.
+- **Enforced.** The shell refuses every device and the async clipboard by `Permissions-Policy`
+  (`tests/sandboxServer.test.ts`).
+- **Accepted.** HTML artefact scripts run by default (owner decision) and can still send data over
+  WebRTC and write the clipboard after a click. `HTML_SCRIPTS_DEFAULT=off` removes it.
+  `ISSUES.md` Issue 25.
 - **Required.** The sandbox on a separate registrable domain; the BFF warns at boot otherwise.
 
 ## 5. Identity
@@ -113,9 +113,17 @@ to one set of streams.
   rotates when the budget starves a tab (`tests/jobStreamElection.test.ts`).
 - **Enforced.** A relayed throttle is a notice, not a budget change
   (`tests/streamThrottleNotice.test.tsx`, `tests/jobStreamRateLimit.test.ts`).
-- **Accepted.** A job ending read by a tab that dies before relaying it is recovered late from
-  `GET /jobs/{id}` on the next takeover, whose run record carries every field the job card reads
-  (`tests/jobReconcile.test.ts`).
+- **Enforced.** A job ending lost with a leader that died before relaying it is read again: by the
+  user stream's cursor on reconnect, by the tracker's polling of `GET /jobs/{id}` for every run
+  known to be open (at most `MAX_POLLS_PER_MINUTE` = 30 a minute, oldest overdue first), and by the
+  takeover's reconcile. The run record carries every field the job card reads
+  (`tests/jobReconcile.test.ts`, `tests/jobTracker.test.ts`).
+- **Enforced.** The BFF bounds the event streams a person can hold: `MAX_EVENT_STREAMS_PER_SESSION`
+  = 6, a fixed constant (not configuration), counted per account over `GET /events` and a
+  conversation's `GET …/events`, only with `AUTH_MODE=bff` (`tests/bffStreamCap.test.ts`). A
+  request that is the page's own schedule (`Route.background`, or `Route.pollable` with
+  `x-chemclaw-poll: 1`) never renews the session's idle clock. An upstream that dies mid-stream
+  makes the BFF hang up on the browser, so the SPA reconnects.
 
 ## 7. Chemistry on the client
 

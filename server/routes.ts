@@ -161,7 +161,7 @@ const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]
 const SESSION_CURSOR = /^[A-Za-z0-9_-]{1,200}$/;
 
 /** A user-stream cursor: `<event id>-<launch seq>`, both up to 18 digits (`_CURSOR` upstream). */
-const EVENTS_CURSOR = /^[0-9]{1,18}-[0-9]{1,18}$/;
+export const EVENTS_CURSOR = /^[0-9]{1,18}-[0-9]{1,18}$/;
 
 /** A route that takes no query at all: any key is refused, not forwarded for the service to ignore. */
 const noQuery = onlyKeys({});
@@ -208,6 +208,17 @@ export interface Route {
    * would never let a session idle out.
    */
   background?: boolean;
+  /**
+   * True for a read the person makes by hand and the page also repeats on a timer (the tracker's
+   * look at an open run, a shared conversation's queue): it is `background` only when the request
+   * says so with `x-chemclaw-poll: 1` (`POLL_HEADER`, honoured on these routes only), and renews the idle clock otherwise.
+   */
+  pollable?: boolean;
+  /**
+   * True for a stream resumed by `Last-Event-ID`: the header must be an `EVENTS_CURSOR` or the
+   * request is refused, so a page cannot send the service a value it never issued.
+   */
+  resumable?: boolean;
   /**
    * True for the streams held per signed-in session without limit from the service's side: the
    * BFF counts them and refuses the one past `MAX_EVENT_STREAMS_PER_SESSION`.
@@ -301,6 +312,7 @@ export const ROUTES: readonly Route[] = [
     pattern: new RegExp(`^/api/sessions/${SID}/queue$`),
     target: (m) => `/sessions/${m[1]}/queue`,
     sse: false,
+    pollable: true,
   },
   // Reattach to a running turn after `stream_lagged`, or follow another member's; SSE.
   {
@@ -316,6 +328,7 @@ export const ROUTES: readonly Route[] = [
     target: (m) => `/sessions/${m[1]}/events`,
     sse: true,
     background: true,
+    capped: true,
   },
   // The ONE per-user event stream: every conversation's job starts and endings, open questions and
   // artefact writes, read by cursor and claiming nothing. SSE, and holds one of the same per-user
@@ -328,6 +341,7 @@ export const ROUTES: readonly Route[] = [
     sse: true,
     background: true,
     capped: true,
+    resumable: true,
   },
   // What the caller's conversations are doing now, in one answer.
   {
@@ -471,6 +485,7 @@ export const ROUTES: readonly Route[] = [
     target: (m) => `/jobs/${m[1]}`,
     query: onlySessionId,
     sse: false,
+    pollable: true,
   },
   {
     method: 'DELETE',
@@ -570,8 +585,8 @@ export const ROUTES: readonly Route[] = [
     sse: false,
   },
 
-  // Artefacts: session-scoped upstream (owner or member). No DELETE; revisions are POSTed against a
-  // `parent_revision`.
+  // Artefacts: session-scoped upstream (owner or member). Revisions are POSTed against a
+  // `parent_revision`; a DELETE removes the artefact and its revisions (owner or creator upstream).
   {
     method: 'GET',
     pattern: new RegExp(`^/api/sessions/${SID}/exhibits$`),
@@ -587,6 +602,13 @@ export const ROUTES: readonly Route[] = [
   },
   {
     method: 'GET',
+    pattern: new RegExp(`^/api/sessions/${SID}/exhibits/${XID}$`),
+    target: (m) => `/sessions/${m[1]}/exhibits/${m[2]}`,
+    labels: ['{id}', '{xid}'],
+    sse: false,
+  },
+  {
+    method: 'DELETE',
     pattern: new RegExp(`^/api/sessions/${SID}/exhibits/${XID}$`),
     target: (m) => `/sessions/${m[1]}/exhibits/${m[2]}`,
     labels: ['{id}', '{xid}'],
@@ -645,6 +667,10 @@ export interface ResolvedRoute {
   background: boolean;
   /** See `Route.capped`. */
   capped: boolean;
+  /** See `Route.pollable`. */
+  pollable: boolean;
+  /** See `Route.resumable`. */
+  resumable: boolean;
   /**
    * The route's shape (`/sessions/{id}/messages`), used as the log/metrics label so ids never
    * become series.
@@ -695,6 +721,8 @@ export function resolveRoute(method: string, path: string, search = ''): Resolve
         public: route.public === true,
         background: route.background === true,
         capped: route.capped === true,
+        pollable: route.pollable === true,
+        resumable: route.resumable === true,
         template: route.target(templateGroups(route)),
       };
     }

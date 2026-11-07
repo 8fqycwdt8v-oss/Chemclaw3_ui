@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthProvider } from '../src/auth/types.ts';
 import {
   createDeduper,
+  createHealthLatch,
   frameKey,
   newUserStreamMemory,
   resetUserStreamProbe,
@@ -28,8 +29,27 @@ const auth: AuthProvider = {
 
 const SID = 'a'.repeat(32);
 
-/** A reconnect waits out a backoff of one to two seconds, which fake timers advance in real time. */
-const WAIT_MS = 8_000;
+/** Virtual time the clock may move while a test waits for something to happen. */
+const WAIT_MS = 120_000;
+
+/**
+ * Wait for `check` to hold, moving the fake clock on in small steps so a reconnect's backoff elapses
+ * at once instead of in real time. Fails with the check's own error when `WAIT_MS` of virtual time
+ * has passed.
+ */
+async function until(check: () => void): Promise<void> {
+  let lastError: unknown;
+  for (let waited = 0; waited <= WAIT_MS; waited += 250) {
+    try {
+      check();
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+    await vi.advanceTimersByTimeAsync(250);
+  }
+  throw lastError;
+}
 
 const frame = (id: string, event: Record<string, unknown>): string =>
   `${id ? `id: ${id}\n` : ''}event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`;
@@ -129,7 +149,7 @@ function stubFetch(answers: Answer[], controller: AbortController) {
 
 beforeEach(() => {
   resetUserStreamProbe();
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -174,7 +194,7 @@ describe('the user stream', () => {
     const { sink: s, seen } = sink();
     const memory = newUserStreamMemory();
     const run = runUserStream(auth, stop.signal, memory, s);
-    await vi.waitFor(() => expect(memory.lastId).toBe('7-0'), { timeout: WAIT_MS });
+    await until(() => expect(memory.lastId).toBe('7-0'));
     stop.abort();
     await run;
     expect(calls[0]?.url).toMatch(/\/events$/);
@@ -192,7 +212,7 @@ describe('the user stream', () => {
     const { sink: s, seen } = sink();
     const memory = newUserStreamMemory();
     const run = runUserStream(auth, stop.signal, memory, s);
-    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2), { timeout: WAIT_MS });
+    await until(() => expect(seen.jobs).toHaveLength(2));
     stop.abort();
     await drive(run);
     expect(calls[1]?.headers['last-event-id']).toBe('8-0');
@@ -210,8 +230,8 @@ describe('the user stream', () => {
     const { sink: s, seen } = sink();
     const memory = newUserStreamMemory();
     const run = runUserStream(auth, stop.signal, memory, s);
-    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: WAIT_MS });
-    await vi.waitFor(() => expect(memory.lastId).toBe('3-0'), { timeout: WAIT_MS });
+    await until(() => expect(calls).toHaveLength(2));
+    await until(() => expect(memory.lastId).toBe('3-0'));
     stop.abort();
     await drive(run);
     // First open, and the resume whose `stream_ready` named another position than `8-0`.
@@ -230,7 +250,7 @@ describe('the user stream', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2), { timeout: WAIT_MS });
+    await until(() => expect(seen.jobs).toHaveLength(2));
     stop.abort();
     await drive(run);
     expect(seen.jobs.map(([id]) => id)).toEqual(['j1', 'j2']);
@@ -263,7 +283,7 @@ describe('the user stream', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.exhibits).toEqual([SID]), { timeout: WAIT_MS });
+    await until(() => expect(seen.exhibits).toEqual([SID]));
     expect(seen.awaiting).toEqual(['await-1:waiting']);
     // The open of the stream, and the start in another window.
     expect(seen.refreshes).toBe(2);
@@ -284,7 +304,7 @@ describe('the user stream', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.refreshes).toBe(2), { timeout: WAIT_MS });
+    await until(() => expect(seen.refreshes).toBe(2));
     expect(seen.jobs).toEqual([]);
     stop.abort();
     await run;
@@ -299,13 +319,43 @@ describe('the user stream', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('never adopts a frame id of another shape as its resume cursor', async () => {
+    const stop = new AbortController();
+    const odd = frame('not a cursor\\u0000', {
+      type: 'job_completed',
+      job_id: 'j9',
+      session_id: SID,
+      summary: {},
+    });
+    const calls = stubFetch([sse(ready('7-0') + odd), sse(ready('7-0'), true)], stop);
+    const memory = newUserStreamMemory();
+    const { sink: s, seen } = sink();
+    const run = runUserStream(auth, stop.signal, memory, s);
+    await until(() => expect(calls).toHaveLength(2));
+    stop.abort();
+    await drive(run);
+    expect(seen.jobs).toHaveLength(1);
+    expect(calls[1]?.headers['last-event-id']).toBe('7-0');
+  });
+
+  it('does not hot-loop when the service refuses a cursor it was never given', async () => {
+    const stop = new AbortController();
+    const calls = stubFetch([status(422), status(422), sse(ready('1-0'), true)], stop);
+    const run = runUserStream(auth, stop.signal, newUserStreamMemory(), sink().sink);
+    await vi.advanceTimersByTimeAsync(200);
+    // A refusal with no cursor to blame is a failed connect, met with a backoff, not an instant retry.
+    expect(calls.length).toBeLessThanOrEqual(1);
+    stop.abort();
+    await drive(run);
+  });
+
   it('starts over from now when the service refuses its cursor', async () => {
     const stop = new AbortController();
     const calls = stubFetch([status(422), sse(ready('1-0'), true)], stop);
     const memory = newUserStreamMemory();
     memory.lastId = 'garbage';
     const run = runUserStream(auth, stop.signal, memory, sink().sink);
-    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: WAIT_MS });
+    await until(() => expect(calls).toHaveLength(2));
     stop.abort();
     await run;
     expect(calls[0]?.headers['last-event-id']).toBe('garbage');
@@ -340,10 +390,39 @@ describe('the user stream', () => {
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
     const watch = vi.advanceTimersByTimeAsync(120_000);
-    await vi.waitFor(() => expect(seen.health).toEqual([true, false]), { timeout: WAIT_MS });
+    await until(() => expect(seen.health).toEqual([true, false]));
     stop.abort();
     await run;
     await watch;
+  });
+});
+
+describe('the failing indicator’s latch', () => {
+  it('closes once, at the threshold, and opens once when the stream delivers', () => {
+    const changes: boolean[] = [];
+    const latch = createHealthLatch(3, (failing) => changes.push(failing));
+    expect([latch.failed(), latch.failed()]).toEqual([1, 2]);
+    expect(changes).toEqual([]);
+    expect(latch.failed()).toBe(3);
+    latch.failed();
+    latch.failed();
+    expect(changes).toEqual([true]);
+    latch.delivered();
+    latch.delivered();
+    expect(changes).toEqual([true, false]);
+  });
+
+  it('counts afresh after a delivery, so a blip after a recovery does not raise it', () => {
+    const changes: boolean[] = [];
+    const latch = createHealthLatch(3, (failing) => changes.push(failing));
+    latch.failed();
+    latch.failed();
+    latch.delivered();
+    latch.failed();
+    latch.failed();
+    expect(changes).toEqual([]);
+    latch.failed();
+    expect(changes).toEqual([true]);
   });
 });
 
@@ -394,7 +473,7 @@ describe('a run executed again under the same job id', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2), { timeout: WAIT_MS });
+    await until(() => expect(seen.jobs).toHaveLength(2));
     expect(seen.seqs).toEqual(['1', '2']);
     expect(seen.starts).toEqual([`j1:${SID}:1`, `j1:${SID}:2`]);
     stop.abort();
@@ -409,7 +488,7 @@ describe('a run executed again under the same job id', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.jobs).toHaveLength(2), { timeout: WAIT_MS });
+    await until(() => expect(seen.jobs).toHaveLength(2));
     stop.abort();
     await drive(run);
     expect(seen.seqs).toEqual(['1', '2']);
@@ -439,9 +518,7 @@ describe('a question asked again', () => {
     );
     const { sink: s, seen } = sink();
     const run = runUserStream(auth, stop.signal, newUserStreamMemory(), s);
-    await vi.waitFor(() => expect(seen.awaiting.length).toBeGreaterThanOrEqual(3), {
-      timeout: WAIT_MS,
-    });
+    await until(() => expect(seen.awaiting.length).toBeGreaterThanOrEqual(3));
     expect(seen.awaiting).toEqual(['await-1:waiting', 'await-1:expired', 'await-1:waiting']);
     stop.abort();
     await run;
@@ -499,7 +576,7 @@ describe('a frame whose handler throws', () => {
     };
     const memory = newUserStreamMemory();
     const run = runUserStream(auth, stop.signal, memory, s);
-    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: WAIT_MS });
+    await until(() => expect(calls).toHaveLength(2));
     expect(seen.jobs.map(([id]) => id)).toEqual(['good']);
     expect(memory.dropped).toBe(1);
     // Resumes after the frames read, not at the one that failed.

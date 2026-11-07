@@ -23,6 +23,9 @@ export function SkipLinks(): React.JSX.Element {
       <a href="#composer" className={cn(LINK, 'focus:left-44')}>
         Skip to message box
       </a>
+      <a href="#attention" className={cn(LINK, 'focus:left-[22rem]')}>
+        Skip to what needs attention
+      </a>
     </div>
   );
 }

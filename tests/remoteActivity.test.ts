@@ -120,6 +120,30 @@ describe('a turn running somewhere else', () => {
     });
   });
 
+  it('is not brought back by a snapshot whose read began before the turn ended here', () => {
+    seedConversation();
+    const readAt = Date.now() - 50;
+    useKnownJobs.getState().endTurn(SID);
+    useKnownJobs
+      .getState()
+      .ingestActivity(
+        readActivity(snapshot([session({ turn_running: true })]))!,
+        Date.now(),
+        readAt,
+      );
+    expect(remoteStateOf(useKnownJobs.getState(), SID).turnRunning).toBe(false);
+
+    // A read that began after it is believed.
+    useKnownJobs
+      .getState()
+      .ingestActivity(
+        readActivity(snapshot([session({ turn_running: true })]))!,
+        Date.now() + 10,
+        Date.now() + 10,
+      );
+    expect(remoteStateOf(useKnownJobs.getState(), SID).turnRunning).toBe(true);
+  });
+
   it('is seeded from a session listing only until a snapshot has been read', () => {
     useKnownJobs.getState().seedFromListing([{ session_id: SID, turn_running: true }]);
     expect(remoteStateOf(useKnownJobs.getState(), SID).turnRunning).toBe(true);
@@ -181,8 +205,46 @@ describe('reading the snapshot', () => {
     await Promise.all([refreshActivity(auth), refreshActivity(auth)]);
     expect(calls).toHaveLength(1);
     expect(calls[0]).not.toContain('since=');
-    await refreshActivity(auth);
+    await refreshActivity(auth, { force: true });
     expect(calls[1]).toContain(`since=${encodeURIComponent('2026-11-05T11:00:00Z')}`);
+  });
+
+  it('answers an unforced read from the last one inside the minimum gap, and a forced read never', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        calls.push(url);
+        return Promise.resolve(new Response(JSON.stringify(snapshot()), { status: 200 }));
+      }),
+    );
+    await refreshActivity(auth);
+    await refreshActivity(auth);
+    await refreshActivity(auth);
+    expect(calls).toHaveLength(1);
+    await refreshActivity(auth, { force: true });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('stretches the gap while reads keep failing, and returns to it after one succeeds', async () => {
+    let fail = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          fail
+            ? new Response('{}', { status: 429 })
+            : new Response(JSON.stringify(snapshot()), { status: 200 }),
+        ),
+      ),
+    );
+    expect(activityGap(1_000)).toBe(ACTIVITY_POLL_MS);
+    await refreshActivity(auth, { force: true });
+    await refreshActivity(auth, { force: true });
+    expect(activityGap(1_000)).toBe(ACTIVITY_POLL_MS * 4);
+    fail = false;
+    await refreshActivity(auth, { force: true });
+    expect(activityGap(1_000)).toBe(ACTIVITY_POLL_MS);
   });
 
   it('reads sooner for a while after something was sent', () => {

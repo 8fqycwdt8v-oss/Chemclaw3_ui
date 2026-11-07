@@ -12,8 +12,8 @@ import { create } from 'zustand';
 import {
   fetchProjects,
   markProjectsAbsent,
-  patchSession,
   projectIdOf,
+  resetProjectsProbe,
   type Project,
 } from '../api/projects.ts';
 import type { TokenGetter } from '../api/client.ts';
@@ -56,6 +56,7 @@ export function loadProjects(auth: TokenGetter): Promise<void> {
 /** Back to "not asked", for a sign-out or a test. */
 export function resetProjects(): void {
   loading = null;
+  resetProjectsProbe();
   useProjects.setState({ status: 'unknown', projects: [], creating: null });
 }
 resetWithHistory(resetProjects);
@@ -132,37 +133,12 @@ export const setPlacement = (
 };
 
 /**
- * Whether a failed write says the service will never take it (a 4xx), as against not having heard
- * it (no answer, a 5xx), which is worth another try.
+ * Whether a failed write says the service will never take it: the answers that name the person,
+ * the conversation, the project or the content as wrong. Everything else (no answer, a 5xx, a
+ * 401 to be re-authenticated, a 408 or 429 to wait out) is worth another try.
  */
-export const isRefusal = (status: number): boolean => status >= 400 && status < 500;
-
-let flushing: Promise<number> | null = null;
-
-/**
- * Write the placements chosen before a conversation had a session, now that it has one. A refused
- * placement is dropped (the service decides where a conversation is filed); one the service did not
- * answer stays pending. Resolves to how many are still waiting for a retry.
- */
-export function flushPlacements(auth: TokenGetter): Promise<number> {
-  flushing ??= (async () => {
-    let waiting = 0;
-    for (const c of Object.values(useChatStore.getState().conversations)) {
-      if (!c.projectPending || !c.sessionId) continue;
-      const projectId = c.projectId ?? null;
-      const res = await patchSession(auth, c.sessionId, { project_id: projectId });
-      const now = useChatStore.getState().conversations[c.id];
-      if (!now || (now.projectId ?? null) !== projectId) continue;
-      if (res.ok) setPlacement(c.id, projectId, false);
-      else if (isRefusal(res.status)) setPlacement(c.id, null, false);
-      else waiting += 1;
-    }
-    return waiting;
-  })().finally(() => {
-    flushing = null;
-  });
-  return flushing;
-}
+export const isRefusal = (status: number): boolean =>
+  status === 403 || status === 404 || status === 409 || status === 422;
 
 /** The ids with a placement waiting for a session to land on, as a primitive for a selector. */
 export const pendingPlacementKey = (conversations: Record<string, Conversation>): string =>

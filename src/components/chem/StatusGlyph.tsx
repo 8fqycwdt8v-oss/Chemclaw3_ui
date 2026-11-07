@@ -8,7 +8,7 @@
  * `index.css` freezes both without a second opt-out here.
  */
 
-import { CirclePause, FlaskConical, TriangleAlert } from 'lucide-react';
+import { Ban, CirclePause, FlaskConical, TriangleAlert } from 'lucide-react';
 import type { ConversationState } from '../../state/conversationStatus.ts';
 import { cn } from '@/lib/utils';
 
@@ -20,6 +20,7 @@ export const STATE_LABEL: Record<ConversationState, string> = {
   in_line: 'Waiting in line.',
   calculating: 'Calculation running.',
   unread: 'New result.',
+  stopped: 'Stopped.',
   interrupted: 'Interrupted.',
   idle: '',
 };
@@ -76,6 +77,8 @@ function Shape({
       );
     case 'unread':
       return <span className="size-2.5 rounded-full bg-brand" />;
+    case 'stopped':
+      return <Ban className="size-4 text-ink-subtle" />;
     case 'failed':
       return <TriangleAlert className="size-4 text-danger" />;
     case 'interrupted':

@@ -18,7 +18,8 @@ import { Sparkline } from '../components/Sparkline.tsx';
 import { UseStructure } from '@/components/chem/UseStructure';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { BestSoFarChart, ParetoScatter, sig } from '@/components/chem/Charts';
+import { sig } from '@/lib/format';
+import { BestSoFarChart, ParetoScatter } from './lazyCharts.tsx';
 import { cn } from '@/lib/utils';
 import {
   firstRecordList,

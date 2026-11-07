@@ -6,7 +6,6 @@
 
 import type { LogLevel } from './lib/logger.ts';
 import { MAX_MESSAGE_CHARS, isUsableMessageCap } from '../shared/events.ts';
-import { DEFAULT_DOCS_BASE_URL } from '../shared/sandbox.ts';
 import { SHARED_POLL_MS, isUsablePollInterval } from '../shared/sharedPoll.ts';
 
 export type AuthMode = 'dev' | 'bff';
@@ -102,7 +101,7 @@ function resolve(): RuntimeConfig {
     sandboxOrigin: pick(w.sandboxOrigin),
     appOrigin: pick(w.appOrigin),
     htmlScriptsDefault: w.htmlScriptsDefault === true,
-    docsBaseUrl: pick(w.docsBaseUrl, DEFAULT_DOCS_BASE_URL),
+    docsBaseUrl: pick(w.docsBaseUrl),
   };
 }
 

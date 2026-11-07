@@ -224,11 +224,11 @@ describe('what survives a reload, and what has to be read again', () => {
     // non-persistence is deliberate — the list is a notification cache and a persisted copy would
     // outlive the answer — but nothing pinned it, so a `partialize` that grew an `awaiting` line
     // would have shipped green.
-    const { useChatStore } = await import('../src/state/chatStore.ts');
+    const { persistedSlice, useChatStore } = await import('../src/state/chatStore.ts');
     useChatStore.setState({
       awaiting: ['r1'],
     });
-    const persisted = useChatStore.persist.getOptions().partialize?.(useChatStore.getState());
+    const persisted = persistedSlice(useChatStore.getState());
     expect(persisted).not.toHaveProperty('awaiting');
     expect(persisted).not.toHaveProperty('awaitingRevision');
 

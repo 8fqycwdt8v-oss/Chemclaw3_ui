@@ -22,6 +22,7 @@
  */
 
 import type { AwaitingAnswerEvent, JobTerminalEvent } from '../../shared/events.ts';
+import type { Activity } from '../api/activity.ts';
 
 /** The channel's base name. Exported so tests can script a peer tab. */
 export const CHANNEL = 'chemclaw.job-streams';
@@ -68,9 +69,18 @@ export type Note =
   /** A run began again: an ending held for an earlier launch of it is out of date. */
   | { kind: 'job_started'; jobId: string; sessionId: string; seq?: string }
   | { kind: 'awaiting'; event: AwaitingAnswerEvent }
-  /** An artefact moved in a watched session; the receiver refetches that session's list. */
-  | { kind: 'exhibit'; sessionId: string }
-  | { kind: 'health'; failing: readonly string[]; throttled: boolean };
+  /**
+   * An artefact moved in a watched session; the receiver refetches that session's list. `deleted`
+   * names the artefact when it was removed, so the receiver drops what it held for it.
+   */
+  | { kind: 'exhibit'; sessionId: string; deleted?: string }
+  | { kind: 'health'; failing: readonly string[]; throttled: boolean }
+  /**
+   * A snapshot of `GET /activity` some tab just read, so the others need not read their own.
+   * `readAt` is when that read began and `at` when it came back (the reader's clock, which is the
+   * same machine's).
+   */
+  | { kind: 'activity'; activity: Activity; readAt: number; at: number };
 
 /**
  * What tabs say to each other. `hello` asks for the picture a tab missed: on arrival (the leader
@@ -195,13 +205,24 @@ export function isNote(note: unknown): note is Note {
       );
     }
     case 'exhibit':
-      return isString(note.sessionId);
+      return isString(note.sessionId) && (note.deleted === undefined || isString(note.deleted));
     case 'health':
       return (
         Array.isArray(note.failing) &&
         note.failing.every(isString) &&
         typeof note.throttled === 'boolean'
       );
+    case 'activity': {
+      // Read by the status layer as `readActivity` flattens it; only its two lists are checked.
+      const { activity } = note;
+      return (
+        isRecord(activity) &&
+        typeof note.readAt === 'number' &&
+        typeof note.at === 'number' &&
+        Array.isArray(activity.sessions) &&
+        Array.isArray(activity.jobs)
+      );
+    }
     default:
       return false;
   }

@@ -1,4 +1,5 @@
 import dgram from 'node:dgram';
+import net from 'node:net';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 
 /**
@@ -11,18 +12,18 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
  * *browser* decided; nothing here is asserted about a header string that a unit test does not
  * already pin (`tests/sandboxServer.test.ts`).
  *
- * **The main BFF here runs scripts** (`HTML_SCRIPTS_DEFAULT=on`, set in `playwright.config.ts` so
- * the scripted path is exercised): the shell puts the artefact in a nested `srcdoc` frame with
- * `sandbox="allow-scripts"`, behind the prelude that removes the WebRTC constructors from the
- * content's realm, and the view offers **Disable scripts**. The second BFF runs the product's
- * default, `off`: the nested frame is `sandbox=""` and nothing runs until **Run scripts**; the first
- * test below proves that against a real browser and a UDP listener.
+ * **By default that script runs** (the owner's decision, contract hardening item 4): the shell puts
+ * the artefact in a nested `srcdoc` frame with `sandbox="allow-scripts"`, behind the prelude that
+ * removes the WebRTC constructors from the content's realm, and the view offers **Disable
+ * scripts**. Under `HTML_SCRIPTS_DEFAULT=off` — the kill switch, served by the second BFF
+ * `playwright.config.ts` starts — the nested frame is `sandbox=""` and nothing runs until
+ * **Run scripts**; the first test below proves that against a real browser and a UDP listener.
  *
  * **Known residual, deliberately not asserted as safe:** the prelude reaches one realm. A scripted
  * page that creates any nested frame (`about:blank` is enough) gets a fresh realm with
- * `RTCPeerConnection` intact (and `allow-scripts` inherited), and can send UDP from there. Only a
- * script someone chose to run gets that far (`ISSUES.md` Issue 25); the README names the browser
- * policies that narrow it.
+ * `RTCPeerConnection` intact (and `allow-scripts` inherited), and can send UDP from there. Running
+ * scripts by default accepts that (`ISSUES.md` Issue 25); the README names the browser policies that
+ * narrow it and `HTML_SCRIPTS_DEFAULT=off`, which removes it.
  *
  * Then the other direction: the app takes a height from that frame and from nothing else — not
  * from its own window, and not from a second sandboxed frame, which posts from the very same
@@ -227,6 +228,67 @@ test.describe('WebRTC', () => {
       udp?.close();
     }
   });
+});
+
+/** Where the resource-hint probe aims; a TCP listener there counts what the browser opened. */
+const HINT_PROBE_PORT = 47141;
+
+/** A TCP listener on the hint probe's port, counting connections (a control connection first). */
+async function tcpListener(): Promise<{ connections: () => number; close: () => Promise<void> }> {
+  let connections = 0;
+  const server = net.createServer((socket) => {
+    connections += 1;
+    socket.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(HINT_PROBE_PORT, '127.0.0.1', resolve));
+  const control = net.connect(HINT_PROBE_PORT, '127.0.0.1');
+  await expect.poll(() => connections).toBe(1);
+  control.destroy();
+  connections = 0;
+  return {
+    connections: () => connections,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+test('a running page cannot open a connection through resource hints', async ({
+  page,
+  isMobile,
+}) => {
+  // One TCP port, so one project at a time; hint handling is not viewport-dependent.
+  test.skip(isMobile, 'the TCP listener is a single port');
+  const tcp = await tcpListener();
+  try {
+    // Control: on a page with no policy the same hints do open a connection, so a zero below is
+    // the sandbox's doing and not a browser that ignores hints.
+    const open = await page.context().newPage();
+    await open.setContent(
+      `<link rel="preconnect" href="http://127.0.0.1:${HINT_PROBE_PORT}/control">` +
+        `<link rel="prefetch" href="http://127.0.0.1:${HINT_PROBE_PORT}/control">`,
+    );
+    await expect.poll(() => tcp.connections(), { timeout: 10_000 }).toBeGreaterThan(0);
+    await open.close();
+    await page.waitForTimeout(500);
+    const before = tcp.connections();
+
+    const { content } = await openProbe(page, isMobile);
+    await expect(content.locator('#ran')).toHaveText('script ran');
+    // What a page's own script can add: every hint that may open a socket before any fetch, so
+    // `connect-src 'none'` is not what is being leaned on for the ones that are not fetches.
+    await frames(page).content.evaluate((port) => {
+      for (const rel of ['preconnect', 'dns-prefetch', 'prefetch', 'preload']) {
+        const link = document.createElement('link');
+        link.rel = rel;
+        link.href = `http://127.0.0.1:${port}/hint-${rel}`;
+        if (rel === 'preload') link.as = 'fetch';
+        document.head.appendChild(link);
+      }
+    }, HINT_PROBE_PORT);
+    await page.waitForTimeout(2_500);
+    expect(tcp.connections()).toBe(before);
+  } finally {
+    await tcp.close();
+  }
 });
 
 test('the frame cannot navigate itself off the sandbox origin', async ({ page, isMobile }) => {

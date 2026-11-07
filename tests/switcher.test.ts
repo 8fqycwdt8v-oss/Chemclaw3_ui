@@ -185,7 +185,7 @@ describe('ranking conversations', () => {
 describe('the list', () => {
   const ctx = { projects: [project('p1', 'Suzuki')], viewing: false };
 
-  it('starts with a new conversation in the current project, so Mod+K then Enter is the old shortcut', () => {
+  it('starts with a new conversation in the current project, so Mod+K then Enter starts one', () => {
     seed([conv('a', 'Alpha', { projectId: 'p1' })], {}, 'a');
     const items = rootItems(useChatStore.getState(), '', {
       ...ctx,

@@ -15,7 +15,7 @@
 import { AUTH_PATHS, CSRF_HEADER, CSRF_VALUE, SIGNED_IN_MARKER } from '../../shared/auth.ts';
 import type { AccountView, LogoutView, SessionView } from '../../shared/auth.ts';
 import { ApiError } from '../api/errors.ts';
-import { forgetLocalHistory } from '../state/chatStore.ts';
+import { forgetLocalHistory, stopAllTurns } from '../state/chatStore.ts';
 import type { AuthAccount, AuthProvider } from './types.ts';
 
 /**
@@ -113,6 +113,8 @@ export async function createBffAuth(): Promise<AuthProvider> {
     },
 
     async logout() {
+      // Turns first: a stop is authorised by the session that the logout below ends.
+      await stopAllTurns();
       const res = await fetch(AUTH_PATHS.logout, {
         method: 'POST',
         headers: { [CSRF_HEADER]: CSRF_VALUE },
@@ -120,7 +122,7 @@ export async function createBffAuth(): Promise<AuthProvider> {
       if (!res.ok) throw new ApiError('network', 'Could not sign out. Try again.');
       const body = (await res.json()) as LogoutView;
       // Also forget the persisted conversations (`localStorage`) for shared workstations.
-      forgetLocalHistory();
+      forgetLocalHistory({ stopped: true });
       leaving = true;
       window.location.assign(body.endSessionUrl ?? '/');
     },

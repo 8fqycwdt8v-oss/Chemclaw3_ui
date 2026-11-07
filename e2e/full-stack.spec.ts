@@ -212,9 +212,9 @@ test('6 · a durable job is launched and tracked (Temporal)', async () => {
   // the sidebar control is a button, so this cannot be satisfied by the thing just clicked, which
   // is exactly how the old assertion passed with the registry unreachable.
   await openMore();
-  await otherViews().getByRole('button', { name: 'Durable runs', exact: true }).click();
+  await otherViews().getByRole('button', { name: 'Calculations', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: 'Durable runs', level: 2, exact: true }),
+    page.getByRole('heading', { name: 'Calculations', level: 2, exact: true }),
   ).toBeVisible();
   // And it resolved against the real registry rather than sitting on its loading state.
   //

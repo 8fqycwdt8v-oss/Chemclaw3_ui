@@ -3,11 +3,12 @@
  * sorts conversations by what they ask of the person.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { AttentionStrip } from '../src/components/AttentionStrip.tsx';
-import { newConversation, useChatStore } from '../src/state/chatStore.ts';
+import { STRIP_HINT_MS, stripHintKey } from '../src/components/StripHint.tsx';
+import { forgetLocalHistory, newConversation, useChatStore } from '../src/state/chatStore.ts';
 import {
   attentionKey,
   conversationStatus,
@@ -125,6 +126,7 @@ describe('one taxonomy', () => {
       in_line: 'running',
       calculating: 'running',
       unread: 'new',
+      stopped: null,
       idle: null,
     };
     for (const [state, lane] of Object.entries(lanes)) {
@@ -156,7 +158,7 @@ describe('one taxonomy', () => {
         .sort(),
     ).toEqual([...needs].sort());
     // The tab title counts those and the new result; the icon says which kind.
-    expect(attentionKey(s, false)).toBe('4.failed');
+    expect(attentionKey(s, false)).toBe('3.1.failed');
     // And each conversation's own state is in the lane the others used.
     for (const id of needs) {
       const c = s.conversations[id] as Conversation;
@@ -220,10 +222,27 @@ describe('the strip', () => {
       key: 'Enter',
     });
     const menu = await screen.findByRole('menu');
-    expect(within(menu).getByText('Needs you')).toBeTruthy();
+    // The list is a lazy chunk: the first menu opened in a run shows "Reading…" first.
+    expect(await within(menu).findByText('Needs you')).toBeTruthy();
     const next = within(menu).getByRole('menuitem', { name: /^Go to next/ });
     expect(next.textContent).toMatch(/oldest · /);
     void ids;
+  });
+
+  it('puts focus in the composer, not back on the menu button, after an item opens a conversation', async () => {
+    seed();
+    render(
+      <MemoryRouter>
+        <AttentionStrip />
+        <textarea id="composer-input" aria-label="composer" />
+      </MemoryRouter>,
+    );
+    fireEvent.keyDown(screen.getByRole('button', { name: '3 need you' }), { key: 'Enter' });
+    const menu = await screen.findByRole('menu');
+    fireEvent.keyDown(within(menu).getByRole('menuitem', { name: /^Go to next/ }), {
+      key: 'Enter',
+    });
+    await waitFor(() => expect(document.activeElement?.id).toBe('composer-input'));
   });
 
   it('shows the result’s headline under a new result, as plain text', async () => {
@@ -296,5 +315,84 @@ describe('an answer that has overrun', () => {
     } as const;
     expect(liveSuffix(status, 3 * 60_000)).toBe('longest 3:00');
     expect(liveSuffix(status, 25 * 60_000)).toBe('still running 25 min');
+  });
+});
+
+describe('the touch hint', () => {
+  const HINT = 'Tap a count to see what needs you';
+  const pointer = (coarse: boolean): void => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: coarse && query === '(pointer: coarse)',
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  };
+  const strip = async () => {
+    const rendered = render(
+      <MemoryRouter>
+        <AttentionStrip />
+      </MemoryRouter>,
+    );
+    // The hint's own chunk resolves, and it decides on the next tick.
+    for (let tick = 0; tick < 3; tick += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+    return rendered;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('is said once on a touch screen when there is a count to tap, then not again', async () => {
+    seed();
+    pointer(true);
+    const first = await strip();
+    expect(screen.getByText(HINT)).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STRIP_HINT_MS + 100);
+    });
+    expect(screen.queryByText(HINT)).toBeNull();
+
+    first.unmount();
+    await strip();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it('is not said with a mouse, or with nothing to tap', async () => {
+    seed();
+    pointer(false);
+    await strip();
+    expect(screen.queryByText(HINT)).toBeNull();
+    cleanup();
+
+    pointer(true);
+    useChatStore.setState({ conversations: {}, order: [], turns: {} });
+    await strip();
+    expect(screen.queryByText(HINT)).toBeNull();
+    // Nothing was said, so nothing is used up.
+    expect(localStorage.getItem(stripHintKey(null))).toBeNull();
+  });
+
+  it('is said again to the next person once sign-out has cleared the flag', async () => {
+    seed();
+    pointer(true);
+    const first = await strip();
+    expect(localStorage.getItem(stripHintKey(null))).not.toBeNull();
+    first.unmount();
+
+    forgetLocalHistory();
+    expect(localStorage.getItem(stripHintKey(null))).toBeNull();
+    seed();
+    await strip();
+    expect(screen.getByText(HINT)).toBeTruthy();
   });
 });

@@ -148,6 +148,30 @@ const OVERLAYS: Overlay[] = [
     },
   },
   {
+    name: 'the new-project form',
+    open: async (page, isMobile) => {
+      await openSidebar(page, isMobile);
+      const opener = page.getByRole('button', { name: 'New project' });
+      await opener.click();
+      await expect(page.getByRole('textbox', { name: 'Project name' })).toBeFocused();
+      return opener;
+    },
+  },
+  {
+    name: 'a conversation rename field',
+    open: async (page, isMobile, project) => {
+      await openSidebar(page, isMobile);
+      await expect(
+        page.getByRole('list', { name: project }).getByRole('button', { name: /^Alpha/ }),
+      ).toBeVisible();
+      await page.getByRole('button', { name: 'Actions for Alpha' }).click();
+      await page.getByRole('menuitem', { name: 'Rename' }).click();
+      await expect(page.getByRole('textbox', { name: 'Conversation name' })).toBeFocused();
+      // The field closes on Escape and hands focus to the row's actions.
+      return page.getByRole('button', { name: 'Actions for Alpha' });
+    },
+  },
+  {
     name: 'the conversation drawer',
     only: 'mobile',
     open: async (page) => {
@@ -191,8 +215,37 @@ for (const overlay of OVERLAYS) {
     for (let i = 0; i < (overlay.escapes ?? 1); i += 1) {
       // A layer finishes opening (and takes focus) before Escape means anything, and finishes
       // closing (and hands focus on) before the next one does.
-      await page.waitForTimeout(300);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (first) =>
+              document.activeElement !== document.body &&
+              (!first ||
+                document.activeElement?.closest(
+                  '[role="dialog"], [role="alertdialog"], input, [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
+                ) != null),
+            i === 0,
+          ),
+        )
+        .toBe(true);
+      const before = await page.evaluateHandle(() => document.activeElement);
       await page.keyboard.press('Escape');
+      if (i < (overlay.escapes ?? 1) - 1) {
+        // The layer that held focus is gone and focus has landed on the one beneath it; a frame
+        // later its own handlers are attached.
+        await expect
+          .poll(() =>
+            page.evaluate(
+              (el) => !el?.isConnected && document.activeElement !== document.body,
+              before,
+            ),
+          )
+          .toBe(true);
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+      }
     }
 
     await expect(opener).toBeFocused();

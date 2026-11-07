@@ -62,11 +62,13 @@ test('no screen scrolls the page, and the board scrolls inside its own region', 
   expect((await pageScroll(page)).top).toBe(0);
 
   // Leaving the board for a conversation carries nothing over: the app still fills the window.
-  await page
-    .getByRole('link', { name: /^Solvent question 0/ })
-    .first()
-    .click();
-  await expect(page).toHaveURL(/\/c\/c-0$/);
+  // Any row will do: the board orders rows by their question's time, which the seed does not fix,
+  // and shows only the first few, so a named row may sit behind "Show more".
+  const row = page.getByRole('region', { name: 'Needs you' }).getByRole('link').first();
+  const href = await row.getAttribute('href');
+  expect(href).toMatch(/^\/c\/c-\d+$/);
+  await row.click();
+  await expect(page).toHaveURL(new RegExp(`${href}$`));
   const after = await pageScroll(page);
   expect(after.top).toBe(0);
   expect(after.height).toBeLessThanOrEqual(after.inner);

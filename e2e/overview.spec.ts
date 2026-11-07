@@ -77,31 +77,33 @@ test('the overview lists conversations, filters them and keeps the page still', 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${testInfo.project.name}-overview.png` });
 });
 
-test('a plan is decided from the overview, bound to the hash shown', async ({ page }, testInfo) => {
+test('a plan row offers the inline card, which opens the conversation on request', async ({
+  page,
+}, testInfo) => {
   await seed(page);
-  const decisions: { url: string; body: unknown }[] = [];
-  await page.route('**/api/sessions/*/plan/decision', async (route) => {
-    decisions.push({ url: route.request().url(), body: route.request().postDataJSON() });
-    await route.fulfill({ status: 204 });
-  });
+  await page.route(`**/api/sessions/${PLAN_SID}/plan`, (route) =>
+    route.fulfill({
+      json: {
+        session_id: PLAN_SID,
+        plan_hash: 'e2e-overview-hash',
+        plan: ['Screen Cs2CO3 and K3PO4 in 2-MeTHF'],
+        scope: ['compute_pka'],
+        mode: 'plan_only',
+        approved: false,
+        decided_by: null,
+        author: null,
+      },
+    }),
+  );
   await page.goto('/overview');
 
   await page.getByRole('button', { name: 'Review and decide' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('Screen Cs2CO3 and K3PO4 in 2-MeTHF')).toBeVisible();
-  await expect(dialog.getByText(/compute_pka/)).toBeVisible();
+  await expect(page.getByText('Screen Cs2CO3 and K3PO4 in 2-MeTHF').first()).toBeVisible();
+  await expect(page.getByText(/compute_pka/)).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${testInfo.project.name}-decide.png` });
 
-  await dialog.getByRole('button', { name: 'Approve plan' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve plan' }).click();
-
-  await expect(dialog.getByRole('button', { name: 'Open the conversation' })).toBeVisible();
-  expect(decisions).toHaveLength(1);
-  expect(decisions[0]?.url).toContain(`/sessions/${PLAN_SID}/plan/decision`);
-  expect(decisions[0]?.body).toEqual({ approved: true, plan_hash: 'e2e-overview-hash' });
-
-  // The conversation is offered, not a message into whichever composer exists; it opens it.
-  await dialog.getByRole('button', { name: 'Open the conversation' }).click();
+  // Deciding it, undoing it and the rest are in `inline-actions.spec.ts`.
+  await page.getByRole('button', { name: 'Open conversation' }).click();
   await expect(page).toHaveURL(/\/c\/c-plan$/);
 });
 

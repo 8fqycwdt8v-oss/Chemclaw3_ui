@@ -41,7 +41,6 @@ import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { relativeTime } from '../lib/format.ts';
 import { greeting, ItemRow, Strip, useBoard } from './ActivityBoard.tsx';
 import { STALE } from './AttentionStrip.tsx';
-import { useBoardDecision } from './BoardDecision.tsx';
 import { StatusGlyph, STATE_LABEL } from './chem/StatusGlyph.tsx';
 import { ProjectMonogram } from './chem/ProjectDot.tsx';
 import { Loading } from '@/components/chem/Feedback';
@@ -250,7 +249,6 @@ function SideList({
 
 export function Overview(): React.JSX.Element {
   const { model, totals, source, asked, snapshot, account, stale } = useBoard();
-  const decision = useBoardDecision();
   useKnownJobsRevision();
   usePlanDecisionsRevision();
   const enabled = useProjects(projectsEnabled);
@@ -301,7 +299,6 @@ export function Overview(): React.JSX.Element {
         </p>
 
         <AskBox />
-        {decision.dialog}
 
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="min-w-0">
@@ -311,7 +308,6 @@ export function Overview(): React.JSX.Element {
               tone="border-warn/40 bg-warn-soft/40"
               items={model.needs}
               showWhen={false}
-              onDecide={decision.open}
             />
 
             <section aria-label="Conversations">

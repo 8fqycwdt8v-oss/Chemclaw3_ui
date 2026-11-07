@@ -103,6 +103,15 @@ that holds it.
   more than one replica needs router affinity. `ISSUES.md` Issue 26.
 - **Not verified here.** A real Entra tenant. `docs/operations.md`, "What a human verifies".
 
+## 5a. Decisions made from a list
+
+- **Enforced.** A plan decision or an answer is an explicit user act: nothing is sent on a timer
+  the person did not start, a page hide or sign-out drops a choice still in its window
+  (`tests/inlineQueue.test.ts`), and a choice is never repeated automatically after a failure.
+- **Accepted.** The six-second undo is client-side only: until the window ends nothing has reached
+  the service, and after it there is no undo. The service stays the authority (plan hash binding,
+  author rule, 403/409), and its refusal is shown as such (`e2e/inline-actions.spec.ts`).
+
 ## 6. One tab holds the job streams
 
 The backend caps event streams per user; a `BroadcastChannel` leader election keeps several tabs

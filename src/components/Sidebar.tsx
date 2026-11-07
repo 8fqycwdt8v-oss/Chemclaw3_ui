@@ -72,6 +72,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ConfirmDialog } from '@/components/chem/ConfirmDialog';
 import { StatusDot } from '@/components/chem/StatusDot';
+import { InlineCard, useCanDecideInline } from './InlineCard.tsx';
 import { StatusGlyph, STATE_LABEL } from '@/components/chem/StatusGlyph';
 import { LiveLine } from './LiveLine.tsx';
 import { useConversationStatus } from '../hooks/useConversationStatus.ts';
@@ -424,12 +425,15 @@ export function ConversationRow({
   active,
   onSelect,
   showProject = false,
+  decidable = false,
 }: {
   id: string;
   active: boolean;
   onSelect: () => void;
   /** Name the project on the row: for the strip, which lifts rows out of their project's group. */
   showProject?: boolean;
+  /** Offer to decide or answer from the row (the "Needs you" strip). */
+  decidable?: boolean;
 }): React.JSX.Element | null {
   // Primitives only, so a token flush in this conversation does not render its row.
   const exists = useChatStore((s) => Boolean(s.conversations[id]));
@@ -458,6 +462,9 @@ export function ConversationRow({
   const navigate = useNavigate();
   const [renaming, setRenaming] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  const canDecide = useCanDecideInline(id) && decidable;
   // "Rename" was chosen. The field opens when the menu has finished closing, because the menu
   // gives focus back to its button as it closes and would pull it out of the field.
   const openingRename = useRef(false);
@@ -623,6 +630,31 @@ export function ConversationRow({
           {!member && <OwnerActions id={id} auth={auth} navigate={navigate} />}
         </DropdownMenuContent>
       </DropdownMenu>
+      {canDecide && (
+        <div className="px-2.5 pb-1.5">
+          <button
+            ref={expandRef}
+            type="button"
+            tabIndex={tabStop ? 0 : -1}
+            aria-expanded={expanded}
+            aria-controls={`decide-${id}`}
+            onFocus={() => roving?.set(id)}
+            onClick={() => {
+              setExpanded((v) => !v);
+              if (expanded) expandRef.current?.focus();
+            }}
+            className="focus-ring tap-target rounded px-1 text-2xs font-medium text-ink-muted underline underline-offset-2 hover:text-ink"
+          >
+            {expanded ? 'Collapse' : 'Expand to decide'}
+            <span className="sr-only-live">{` ${title}`}</span>
+          </button>
+          {expanded && (
+            <div id={`decide-${id}`} className="mt-1.5">
+              <InlineCard conversationId={id} />
+            </div>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -1104,6 +1136,7 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
                       active={id === activeId}
                       onSelect={() => open(id)}
                       showProject={enabled}
+                      decidable
                     />
                   ))}
                 </ul>

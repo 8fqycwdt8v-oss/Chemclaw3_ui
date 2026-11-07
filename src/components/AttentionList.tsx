@@ -7,7 +7,7 @@
  */
 
 import { markConversationChosen } from '../state/menuFocus.ts';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useChatStore } from '../state/chatStore.ts';
 import { idsInLane, statusOf, type Lane } from '../state/conversationStatus.ts';
@@ -18,6 +18,7 @@ import { useConversationStatus } from '../hooks/useConversationStatus.ts';
 import { useDocumentVisible } from '../lib/visibility.ts';
 import { LiveLine } from './LiveLine.tsx';
 import { RunProgress } from './RunProgress.tsx';
+import { InlineCard, useCanDecideInline } from './InlineCard.tsx';
 import { StatusGlyph, STATE_LABEL } from './chem/StatusGlyph.tsx';
 import {
   DropdownMenuItem,
@@ -52,24 +53,49 @@ function Entry({
     const conv = s.conversations[id];
     return lane === 'new' && conv ? resultHeadline(conv, s.jobFeed) : '';
   });
+  const [expanded, setExpanded] = useState(false);
+  const canDecide = useCanDecideInline(id) && lane === 'needs';
   return (
-    <DropdownMenuItem onSelect={() => onOpen(id)} className="items-start gap-2">
-      <StatusGlyph
-        state={status.state}
-        runningJobs={status.runningJobs}
-        spoken={false}
-        className="mt-0.5"
-      />
-      <span className="min-w-0 flex-1">
-        <span className="block max-w-64 truncate text-sm">{title}</span>
-        <span className="block max-w-64 truncate text-2xs text-ink-subtle">
-          <LiveLine status={status} fallback="" />
+    <>
+      <DropdownMenuItem onSelect={() => onOpen(id)} className="items-start gap-2">
+        <StatusGlyph
+          state={status.state}
+          runningJobs={status.runningJobs}
+          spoken={false}
+          className="mt-0.5"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block max-w-64 truncate text-sm">{title}</span>
+          <span className="block max-w-64 truncate text-2xs text-ink-subtle">
+            <LiveLine status={status} fallback="" />
+          </span>
+          {headline && <span className="block max-w-64 truncate text-xs">{headline}</span>}
+          {status.state === 'calculating' && <RunProgress />}
         </span>
-        {headline && <span className="block max-w-64 truncate text-xs">{headline}</span>}
-        {status.state === 'calculating' && <RunProgress />}
-      </span>
-      <span className="sr-only-live">{STATE_LABEL[status.state]}</span>
-    </DropdownMenuItem>
+        <span className="sr-only-live">{STATE_LABEL[status.state]}</span>
+      </DropdownMenuItem>
+      {canDecide && (
+        <>
+          {/* Kept open on select: expanding is not choosing a conversation. */}
+          <DropdownMenuItem
+            aria-expanded={expanded}
+            className="ml-6 py-1 text-xs"
+            onSelect={(e) => {
+              e.preventDefault();
+              setExpanded((v) => !v);
+            }}
+          >
+            {expanded ? 'Collapse' : 'Expand to decide'}
+            <span className="sr-only-live">{` ${title}`}</span>
+          </DropdownMenuItem>
+          {expanded && (
+            <div className="mx-2 mb-1 w-80 max-w-[calc(100vw-3rem)]">
+              <InlineCard conversationId={id} onOpen={() => onOpen(id)} />
+            </div>
+          )}
+        </>
+      )}
+    </>
   );
 }
 

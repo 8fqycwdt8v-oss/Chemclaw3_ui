@@ -152,6 +152,10 @@ function Capsule({
         align="start"
         className="max-h-80 overflow-y-auto"
         onCloseAutoFocus={focusComposerAfterChoice}
+        // Escape takes back a choice still in its undo window before it closes anything.
+        onEscapeKeyDown={(e) => {
+          if (document.activeElement?.closest('[data-inline-pending]')) e.preventDefault();
+        }}
       >
         <Suspense fallback={<p className="px-2 py-1.5 text-xs text-ink-muted">Reading…</p>}>
           <AttentionList lane={lane} revision={revision} />

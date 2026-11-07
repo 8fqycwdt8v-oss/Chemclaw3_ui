@@ -6,7 +6,7 @@
  * other devices); it says which of the two it is showing. Every item is a link to its conversation.
  */
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Activity, CircleCheck, CircleHelp, Loader, Plus, TriangleAlert } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.tsx';
@@ -30,7 +30,7 @@ import { STATE_LABEL, StatusGlyph } from './chem/StatusGlyph.tsx';
 import { ProjectMonogram } from './chem/ProjectDot.tsx';
 import { LiveLine, OVERRUN_ANSWER_MS, stillRunning } from './LiveLine.tsx';
 import { RunProgress } from './RunProgress.tsx';
-import { BoardDecision, useBoardDecision } from './BoardDecision.tsx';
+import { InlineCard, useCanDecideInline } from './InlineCard.tsx';
 import { formatElapsed, kindLabel, relativeTime } from '../lib/format.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
 import { useNow } from '../lib/ticker.ts';
@@ -87,16 +87,17 @@ export function ItemRow({
   item,
   showProject = false,
   showWhen = false,
-  onDecide,
 }: {
   item: BoardItem;
   /** Name the project: for rows lifted out of their project's card. */
   showProject?: boolean;
   /** Say when it ended, for the "while you were away" strip. */
   showWhen?: boolean;
-  /** Opens the decision dialog for a row that waits on a plan. */
-  onDecide?: (item: BoardItem) => void;
 }): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  const canDecide = useCanDecideInline(item.id) && item.lane === 'needs';
+  const panel = `decide-${item.id}`;
+  const toggle = useRef<HTMLButtonElement>(null);
   return (
     <li>
       <Link
@@ -171,9 +172,26 @@ export function ItemRow({
           )}
         </span>
       </Link>
-      {item.plan && onDecide && (
+      {canDecide && (
         <div className="pb-2 pl-8">
-          <BoardDecision item={item} onOpen={onDecide} size="xs" />
+          <Button
+            ref={toggle}
+            variant="outline"
+            size="xs"
+            aria-expanded={open}
+            aria-controls={panel}
+            onClick={() => {
+              setOpen((v) => !v);
+              if (open) toggle.current?.focus();
+            }}
+          >
+            {open ? 'Collapse' : 'Review and decide'}
+          </Button>
+          {open && (
+            <div id={panel} className="mt-2">
+              <InlineCard conversationId={item.id} />
+            </div>
+          )}
         </div>
       )}
     </li>
@@ -241,14 +259,12 @@ export function Strip({
   tone,
   items,
   showWhen,
-  onDecide,
 }: {
   title: string;
   icon: React.ReactNode;
   tone: string;
   items: BoardItem[];
   showWhen: boolean;
-  onDecide?: (item: BoardItem) => void;
 }): React.JSX.Element | null {
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
@@ -266,13 +282,7 @@ export function Strip({
       </h3>
       <ul className="mt-1 grid grid-cols-1 gap-x-4 lg:grid-cols-2">
         {shown.map((item) => (
-          <ItemRow
-            key={item.id}
-            item={item}
-            showProject
-            showWhen={showWhen}
-            {...(onDecide ? { onDecide } : {})}
-          />
+          <ItemRow key={item.id} item={item} showProject showWhen={showWhen} />
         ))}
       </ul>
       {items.length > 6 && (
@@ -425,7 +435,6 @@ export function useBoard(): {
 
 export function ActivityBoard(): React.JSX.Element {
   const { model, totals, source, asked, snapshot, account, stale } = useBoard();
-  const decision = useBoardDecision();
   const empty = model.cards.length === 0 && model.needs.length === 0 && model.away.length === 0;
 
   return (
@@ -461,7 +470,6 @@ export function ActivityBoard(): React.JSX.Element {
           {asked || snapshot ? source : <Loading size="xs">Checking your other devices…</Loading>}
         </p>
 
-        {decision.dialog}
         {empty ? (
           <EmptyBoard complete={snapshot?.state === 'ok'} />
         ) : (
@@ -472,7 +480,6 @@ export function ActivityBoard(): React.JSX.Element {
               tone="border-warn/40 bg-warn-soft/40"
               items={model.needs}
               showWhen={false}
-              onDecide={decision.open}
             />
             <Strip
               title="Finished while you were away"

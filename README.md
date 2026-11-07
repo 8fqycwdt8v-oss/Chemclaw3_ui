@@ -53,6 +53,11 @@ Operators: building, configuring, deploying, verifying and troubleshooting are i
 - **`/review`** lists plans awaiting a decision and held-open questions across conversations;
   **`/jobs`** is the durable run registry. A plan decision posts to
   `POST /sessions/{id}/plan/decision`, bound to the hash of the plan shown.
+- **Decide from the lists.** A plan can be approved or declined, and a held-open question answered,
+  from the attention strip's popover, the sidebar's "Needs you" rows and the overview and activity
+  boards, without opening the conversation. The card shows the plan (and the tools approving
+  authorises) or the question; a choice waits six seconds with an Undo before it is sent
+  (`docs/inline-actions.md`).
 - **Shared conversations**: an owner adds members; each message runs as its sender, only a plan's
   author can decide it, and members follow each other's turns live.
 - **What stays in this browser** (`localStorage`, per account): conversations and their drafts, the

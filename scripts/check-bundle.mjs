@@ -114,17 +114,28 @@ export function firstLoadFiles(html) {
  * radix-ui 1.7.0 fixes layers this app uses (a portalled layer inside a modal Dialog, which every
  * sheet is; Popover); holding it back to stay under the number would be the same ratchet. The
  * headroom is re-set to ~6%.
+ *
+ * **Re-set on 2026-11-07**, from 252,000 / 820,000, by the welcome tour (#190) and the weeks of
+ * multi-project work before it. `main` had no headroom left (818.6 kB raw, 0.2% under; the tour's
+ * greeting, example questions and preference store put gzip 0.1 kB over in CI after the tour itself
+ * was already split into its own lazy chunk, `a11f275`). Cutting the greeting to fit was the other
+ * option and was not taken: the human chose to raise (2026-11-07). Measured as the file measures:
+ *
+ *     #190 branch (a11f275)                  818,553 raw   251,740 gzip   (local; CI reads ~370 gzip higher)
+ *
+ * The headroom is re-set to ~4.5%, the lower end of what `tests/bundleBudget.test.ts` allows, so the
+ * next real addition is again a visible decision.
  */
 export const BUDGET = {
-  firstLoadGzip: 252_000,
-  firstLoadRaw: 820_000,
+  firstLoadGzip: 264_000,
+  firstLoadRaw: 856_000,
 };
 
 /** The measurement this budget was set from, so the headroom is checkable rather than asserted. */
 export const MEASURED = {
-  at: '2026-10-17',
-  firstLoadGzip: 236_581,
-  firstLoadRaw: 770_745,
+  at: '2026-11-07',
+  firstLoadGzip: 251_740,
+  firstLoadRaw: 818_553,
 };
 
 const kb = (bytes) => `${(bytes / 1024).toFixed(1)} kB`;

@@ -112,17 +112,24 @@ const KIND_WORDS: Record<string, string> = {
  * from the service is never shown raw.
  */
 export function kindLabel(kind: string): string {
+  const known = (word: string): string | undefined =>
+    Object.hasOwn(KIND_WORDS, word) ? KIND_WORDS[word] : undefined;
   const words = kind
     .trim()
     .split(/[_\-\s]+/)
     .filter(Boolean);
   if (words.length === 0) return 'Calculation';
-  const spelled = words.map((w) => KIND_WORDS[w.toLowerCase()] ?? w.toLowerCase());
+  const spelled = words.map((w) => known(w.toLowerCase()) ?? w.toLowerCase());
   const [first = '', ...rest] = spelled;
   // A known word keeps its own capitals ("xTB", "DFT"); any other opens the label.
   const lead =
-    KIND_WORDS[(words[0] ?? '').toLowerCase()] !== undefined
+    known((words[0] ?? '').toLowerCase()) !== undefined
       ? first
       : first.charAt(0).toUpperCase() + first.slice(1);
   return [lead, ...rest].join(' ');
+}
+
+/** Four significant figures, trailing zeros dropped — the precision these models report to. */
+export function sig(value: number, digits = 4): string {
+  return Number(value.toPrecision(digits)).toString();
 }

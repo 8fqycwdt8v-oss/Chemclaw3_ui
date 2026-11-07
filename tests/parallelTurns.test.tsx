@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { useChatStore } from '../src/state/chatStore.ts';
+import { persistedSlice, useChatStore } from '../src/state/chatStore.ts';
 import { sendMessage, stopTurn } from '../src/state/sendMessage.ts';
 import { cancelHeldSend } from '../src/state/heldSends.ts';
 import { registerAnnouncer } from '../src/state/announce.ts';
@@ -154,6 +154,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   for (const turn of Object.values(useChatStore.getState().turns)) turn.abort.abort();
   restore?.();
@@ -217,6 +218,8 @@ describe('two turns at once', () => {
   });
 
   it('stamps each turn’s log lines with its own session', async () => {
+    // The log ring outlives a test: only entries written from here on are this test's.
+    const earlier = new Set(logger.snapshot());
     const svc = service();
     restore = svc.stub.restore;
     const a = useChatStore.getState().createConversation();
@@ -231,7 +234,9 @@ describe('two turns at once', () => {
     svc.finish(sessionB, 'b');
     await Promise.all([first, second]);
 
-    const timings = logger.snapshot().filter((entry) => entry.message === 'turn.timing');
+    const timings = logger
+      .snapshot()
+      .filter((entry) => !earlier.has(entry) && entry.message === 'turn.timing');
     expect(new Set(timings.map((entry) => entry.sessionId))).toEqual(new Set([sessionA, sessionB]));
   });
 });
@@ -269,6 +274,7 @@ describe('the per-user turn cap', () => {
   });
 
   it('takes a 429 for the cap out of the transcript, holds it, and sends it after Retry-After', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const svc = service({ capAfter: 0 });
     restore = svc.stub.restore;
     const id = useChatStore.getState().createConversation();
@@ -286,11 +292,13 @@ describe('the per-user turn cap', () => {
     expect(useChatStore.getState().banners[id]).toBeUndefined();
 
     svc.lift();
-    await vi.waitFor(() => expect(svc.asked).toHaveLength(2), { timeout: 6_000 });
+    // The wait is the larger of Retry-After and the first backoff step (one to two seconds).
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(svc.asked).toHaveLength(2);
     expect(messagesOf(id).filter((m) => m.role === 'user')).toHaveLength(1);
     svc.finish(sessionOf(id), 'finally');
     await vi.waitFor(() => expect(assistantOf(id).status).toBe('done'));
-  }, 15_000);
+  });
 
   it('hands a cancelled message back to the box', async () => {
     const svc = service({ capAfter: 0 });
@@ -311,7 +319,7 @@ describe('the per-user turn cap', () => {
       .getState()
       .setHeldSend(id, { text: 'held words', since: 1, retryAt: null, attempts: 0 });
 
-    const persisted = useChatStore.persist.getOptions().partialize?.(useChatStore.getState());
+    const persisted = persistedSlice(useChatStore.getState());
 
     expect((persisted as { drafts: Record<string, string> }).drafts[id]).toBe('held words');
   });
@@ -394,11 +402,15 @@ describe('banners', () => {
     const b = store.createConversation();
     store.setBanner({ kind: 'error', text: 'B failed in the background', action: 'reset' }, b);
     store.selectConversation(a);
+    store.setScreen(a);
 
     renderBar();
     expect(screen.queryByText('B failed in the background')).toBeNull();
 
-    await act(async () => useChatStore.getState().selectConversation(b));
+    await act(async () => {
+      useChatStore.getState().selectConversation(b);
+      useChatStore.getState().setScreen(b);
+    });
     expect(screen.getByText('B failed in the background')).toBeTruthy();
   });
 
@@ -408,6 +420,7 @@ describe('banners', () => {
     const b = store.createConversation();
     store.setBanner({ kind: 'error', text: 'B is wedged', action: 'reset' }, b);
     store.selectConversation(b);
+    store.setScreen(b);
 
     renderBar();
     await act(async () => screen.getByRole('button', { name: 'Start a fresh session' }).click());
@@ -427,6 +440,7 @@ describe('banners', () => {
       const b = store.createConversation();
       store.setBanner({ kind: 'warn', text: 'Slow down.', retryAfterSeconds: 90 }, a);
       store.selectConversation(a);
+      store.setScreen(a);
       const first = renderBar();
       expect(screen.getByText('90s')).toBeTruthy();
       first.unmount();
@@ -451,6 +465,7 @@ describe('banners', () => {
     store.setBanner({ kind: 'warn', text: 'about A' }, a);
     store.setBanner({ kind: 'warn', text: 'about B' }, b);
     store.selectConversation(a);
+    store.setScreen(a);
 
     renderBar();
     await act(async () => screen.getByRole('button', { name: 'Dismiss' }).click());

@@ -176,8 +176,8 @@ services:
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:${UI_PORT:-3000}}
       SANDBOX_ORIGIN: ${SANDBOX_ORIGIN:-http://localhost:${UI_SANDBOX_PORT:-3001}}
       SANDBOX_PORT: '8081'
-      # Artefact scripts wait for "Run scripts" unless this is `on` (README, "HTML sandbox").
-      HTML_SCRIPTS_DEFAULT: ${HTML_SCRIPTS_DEFAULT:-off}
+      # Artefact scripts run by default (owner decision, 2026-10-03); `off` is the kill switch.
+      HTML_SCRIPTS_DEFAULT: ${HTML_SCRIPTS_DEFAULT:-on}
     ports:
       # Loopback by default: the stack it brings up requires no sign-in, so publishing it on every
       # interface of the host is a decision too. `UI_BIND=0.0.0.0` to share it deliberately.

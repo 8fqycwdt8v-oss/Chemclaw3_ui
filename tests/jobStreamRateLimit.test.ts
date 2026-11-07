@@ -44,6 +44,8 @@ const auth: AuthProvider = {
 // counts the streams' own requests.
 vi.mock('../src/state/activitySync.ts', () => ({
   refreshActivity: () => Promise.resolve({ state: 'absent' }),
+  setActivityShare: () => undefined,
+  adoptSharedActivity: () => undefined,
 }));
 
 vi.mock('../src/auth/AuthContext.tsx', () => ({
@@ -85,8 +87,11 @@ function watchOneSession(): { unmount: () => void } {
   return renderHook(() => useJobStreams());
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   connects = 0;
+  // The hook imports the leader's chunk when it mounts, which cannot settle under fake timers:
+  // load it first so no order of tests leaves it cold.
+  await import('../src/state/leaderStreams.ts');
 });
 
 afterEach(() => {

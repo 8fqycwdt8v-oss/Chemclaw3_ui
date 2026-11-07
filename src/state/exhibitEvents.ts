@@ -62,15 +62,20 @@ function editingInFront(sessionId: string): boolean {
 }
 
 /**
- * The conversation on screen when `sessionId` is its session (`activeId` follows the URL), else
+ * The conversation on screen when `sessionId` is its session (`screenId` is set only by a conversation route), else
  * `null`.
  */
 function onScreen(sessionId: string): string | null {
-  const { activeId, conversations } = useChatStore.getState();
-  return activeId !== null && conversations[activeId]?.sessionId === sessionId ? activeId : null;
+  const { screenId, conversations } = useChatStore.getState();
+  return screenId !== null && conversations[screenId]?.sessionId === sessionId ? screenId : null;
 }
 
 export function exhibitArrived(sessionId: string, event: ExhibitEvent): void {
+  if (event.op === 'deleted') {
+    // Not something a turn does; a service that said so is read as the delete it names.
+    exhibitPushed(sessionId, event.exhibit_id);
+    return;
+  }
   const refreshed = refetch(sessionId, event.exhibit_id || undefined);
   // Keep the replaced draft on screen until the list can show the artefact, so the swap never
   // blanks.
@@ -87,8 +92,13 @@ export function exhibitArrived(sessionId: string, event: ExhibitEvent): void {
   else useExhibitPane.getState().focusOnly(sessionId, event.exhibit_id);
 }
 
-export function exhibitPushed(sessionId: string): void {
-  void refetch(sessionId);
+export function exhibitPushed(sessionId: string, deleted?: string): void {
+  if (!deleted) {
+    void refetch(sessionId);
+    return;
+  }
+  // A delete is rare, and its cleanup is a chunk of its own (`exhibitDeleted.ts`).
+  void import('./exhibitDeleted.ts').then((module) => module.exhibitDeleted(sessionId, deleted));
 }
 
 /**

@@ -33,6 +33,7 @@ import { sendMessage, stopTurn, warmSession } from '../state/sendMessage.ts';
 import { cancelHeldSend } from '../state/heldSends.ts';
 import { openPath } from '../lib/navigateRef.ts';
 import { MAX_PARALLEL_TURNS, composerLockFor, runningTurnCount } from '../state/turns.ts';
+import { heldLine } from '../state/heldCopy.ts';
 import {
   INSERT_STRUCTURE_EVENT,
   PREFILL_EVENT,
@@ -629,8 +630,8 @@ export function Composer({ conversationId }: { conversationId: string }): React.
         {held && (
           <div role="status" className="mb-2 flex items-start gap-2 text-xs text-warn-ink">
             <span className="min-w-0 flex-1">
-              Waiting for a free slot — {runningTurns} of {MAX_PARALLEL_TURNS} answers are running.
-              Your message goes out when one finishes.
+              {held ? `${heldLine(held, runningTurns)}.` : ''} Your message goes out when one
+              finishes.
             </span>
             <Button
               variant="outline"
@@ -761,7 +762,7 @@ export function Composer({ conversationId }: { conversationId: string }): React.
               e.preventDefault();
               submit();
             }}
-            placeholder="Ask about a reaction, a property, or what to run next…"
+            placeholder="Ask about a reaction or a property…"
             className={cn(
               'max-h-50 min-h-6 flex-1 resize-none bg-transparent outline-none placeholder:text-ink-subtle',
               // >=16px on small screens, or iOS zooms the whole page in on focus.

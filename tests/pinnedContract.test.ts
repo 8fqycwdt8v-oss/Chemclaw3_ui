@@ -1,8 +1,8 @@
 /**
  * What the pinned core contract (`contracts/core-openapi.json`) says, held against this UI.
  *
- * The wire types are generated from that document, so most of what a hand-mirror's test used to
- * check is true by construction. What is left is what generation cannot see:
+ * The wire types are generated from that document, so most of what a hand-written mirror would
+ * need checked is true by construction. What is left is what generation cannot see:
  *
  *  1. **The BFF whitelist and the requests this client makes against the routes the document
  *     declares.** A whitelist entry with no route is a dead button; a request the whitelist
@@ -414,6 +414,37 @@ describe('what this UI reads off a response is declared by the document', () => 
 
   it('closes how a run ends that did not complete', () => {
     expect(schemas.JobFailedEvent!.properties.outcome.enum).toEqual([...JOB_OUTCOMES]);
+  });
+
+  it('declares the 409 bodies the artefact writes are read by: a stale base and the cap', () => {
+    // The rebase prompt is built from `detail.code` and `detail.head_revision`.
+    const stale = schemas.StaleRevisionOut!.properties.detail;
+    const staleDetail = schemas[stale.$ref.split('/').pop()!]!;
+    expect(staleDetail.properties.code.const).toBe('stale_revision');
+    expect(staleDetail.properties.head_revision.type).toBe('integer');
+    // The session cap has its own error kind, keyed on the code.
+    const limit = schemas.ExhibitLimitOut!.properties.detail;
+    const limitDetail = schemas[limit.$ref.split('/').pop()!]!;
+    expect(limitDetail.properties.code.const).toBe('exhibit_limit');
+    expect(limitDetail.properties.message.type).toBe('string');
+
+    const body = (path: string): string =>
+      JSON.stringify(answers(path, 'post')['409'].content['application/json'].schema);
+    expect(body('/sessions/{session_id}/exhibits')).toContain('ExhibitLimitOut');
+    expect(body('/sessions/{session_id}/exhibits/{exhibit_id}/revisions')).toContain(
+      'StaleRevisionOut',
+    );
+    expect(body('/sessions/{session_id}/exhibits/{exhibit_id}/revisions')).toContain(
+      'ExhibitLimitOut',
+    );
+  });
+
+  it('declares the delete an artefact is removed by, and the op the other tabs hear it as', () => {
+    const removed = answers('/sessions/{session_id}/exhibits/{exhibit_id}', 'delete');
+    expect(removed['204']).toBeDefined();
+    expect(removed['403']).toBeDefined();
+    expect(removed['404']).toBeDefined();
+    expect(schemas.ExhibitEvent!.properties.op.enum).toContain('deleted');
   });
 });
 

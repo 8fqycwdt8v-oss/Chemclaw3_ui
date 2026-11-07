@@ -104,7 +104,7 @@ describe('the llm_auth error code', () => {
     restore = stub.restore;
 
     const cid = useChatStore.getState().createConversation();
-    useChatStore.setState({ activeId: cid });
+    useChatStore.setState({ activeId: cid, screenId: cid });
     await sendMessage({ conversationId: cid, text: 'what is the pKa?', auth: devAuth });
 
     expect(anyBanner()?.text).toContain(GATEWAY_AUTH_MESSAGE);

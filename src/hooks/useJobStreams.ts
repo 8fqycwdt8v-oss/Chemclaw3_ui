@@ -25,6 +25,7 @@ import type { Conversation } from '../state/types.ts';
 import type { ChatState } from '../state/chatStore.ts';
 import { sessionIdOf } from '../../shared/events.ts';
 import { createStreamLeader, type Note, type StreamLeader } from '../state/jobStreamLeader.ts';
+import { adoptSharedActivity, setActivityShare } from '../state/activitySync.ts';
 import { useKnownJobs } from '../state/knownJobs.ts';
 import { setLeaderCheck } from '../state/notifyEvents.ts';
 
@@ -33,14 +34,14 @@ import { setLeaderCheck } from '../state/notifyEvents.ts';
  * service's `service_max_event_streams_per_user` (default 5). The 429 path remains the backstop for
  * a tab that briefly believes it leads or a browser without `BroadcastChannel`.
  */
-const MAX_JOB_STREAMS = 3;
+export const MAX_JOB_STREAMS = 3;
 
 /**
  * The service's per-user cap on open event and watch streams (`service_max_event_streams_per_user`).
  * A reattach to a running turn (`GET /turn/stream`) takes one of these slots, so after a reload the
  * job streams make room for the turns about to be followed rather than racing them for the cap.
  */
-const SERVICE_STREAM_CAP = 5;
+export const SERVICE_STREAM_CAP = 5;
 
 /**
  * How many per-conversation job streams the account may hold: the usual few, fewer while turns are
@@ -158,7 +159,10 @@ function applyNote(note: Note): void {
     case 'exhibit':
       // Refetch, never open: a push is somebody else's act, not an answer to a question this
       // reader asked, so it must not take a column of their screen. See `exhibitPushed`.
-      exhibitPushed(note.sessionId);
+      exhibitPushed(note.sessionId, note.deleted);
+      return;
+    case 'activity':
+      adoptSharedActivity(note.activity, note.readAt, note.at);
       return;
     case 'health': {
       // A follower holds no streams; relay the leader's failure state so the warning still shows.
@@ -208,6 +212,14 @@ export function useJobStreams(): void {
     },
     [],
   );
+  // Whatever this tab reads of the account's activity, the others take.
+  useEffect(() => {
+    if (!ready) return;
+    setActivityShare((activity, readAt, at) =>
+      tab().publish({ kind: 'activity', activity, readAt, at }),
+    );
+    return () => setActivityShare(null);
+  }, [ready]);
 
   // Asking is not opening: every tab declares its interest; only the leader opens streams.
   useEffect(() => {

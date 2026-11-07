@@ -16,7 +16,7 @@
 
 import { anyBanner, anyLock } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushChatPersistence, useChatStore } from '../src/state/chatStore.ts';
+import { flushChatPersistence, persistedSlice, useChatStore } from '../src/state/chatStore.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
 import { answerEvent, sseFrames, sseResponse, stubFetch } from './helpers.ts';
 
@@ -62,9 +62,7 @@ afterEach(() => {
 
 /** What the persist middleware would actually write, for the state as it stands. */
 const persisted = (): { conversations: Record<string, { messages: unknown[] }> } => {
-  const partialize = useChatStore.persist.getOptions().partialize;
-  if (!partialize) throw new Error('the store has no partialize');
-  return partialize(useChatStore.getState()) as never;
+  return persistedSlice(useChatStore.getState()) as never;
 };
 
 /** A `localStorage` whose every write is refused, which is what a full origin looks like. */

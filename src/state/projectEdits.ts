@@ -101,7 +101,7 @@ export async function removeProject(auth: TokenGetter, id: string): Promise<void
 
 /**
  * File a conversation in a project (`null`: no project). Shown at once. A conversation with no
- * session yet is written when it gets one (`flushPlacements`).
+ * session yet is written when it gets one (`placementRetry.ts`).
  */
 export async function moveToProject(
   auth: TokenGetter,

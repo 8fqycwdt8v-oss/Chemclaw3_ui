@@ -5,6 +5,7 @@
  * `reset` and `reauth` actions.
  */
 
+import { announceStatus } from '../state/announce.ts';
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Bell, Menu, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import { config } from '../env.ts';
@@ -69,7 +70,9 @@ type Health = 'checking' | 'ok' | 'down';
  * How often the service is probed. Each probe has its own deadline (`HEALTH_TIMEOUT_MS`, shorter
  * than this), so "checking" is transient. Exported for tests.
  */
-export const HEALTH_POLL_MS = 30_000;
+export const HEALTH_POLL_MS = 10_000;
+/** While the service is not answering, so its return is seen as soon as it happens. */
+export const HEALTH_POLL_DOWN_MS = 5_000;
 const HEALTH_TIMEOUT_MS = 5_000;
 
 const HEALTH: Record<Health, { status: Status; label: string }> = {
@@ -81,11 +84,14 @@ const HEALTH: Record<Health, { status: Status; label: string }> = {
 export function TopBar({
   onRetry,
   onOpenSwitcher,
+  onShowShortcuts,
   conversationId,
 }: {
   onRetry?: () => void;
   /** Opens the quick switcher: the way in for a screen with no keyboard. */
   onOpenSwitcher?: () => void;
+  /** Opens the keyboard-shortcut sheet, so it has a way in other than knowing the key. */
+  onShowShortcuts?: () => void;
   /**
    * The conversation shown, for the small-screen rail drawer; absent on non-conversation screens.
    */
@@ -121,14 +127,14 @@ export function TopBar({
   const setDraw = usePrefsStore((s) => s.setDrawStructures);
   const theme = useThemeStore((s) => s.choice);
   const setTheme = useThemeStore((s) => s.setChoice);
-  const activeId = useChatStore((s) => s.activeId);
+  const screenId = useChatStore((s) => s.screenId);
   // The conversation on screen's own banner first, then the account's. A background turn's failure
   // is another conversation's banner and never shows here.
-  const conversationBanner = useChatStore((s) => (s.activeId ? s.banners[s.activeId] : undefined));
+  const conversationBanner = useChatStore((s) => (s.screenId ? s.banners[s.screenId] : undefined));
   const accountBanner = useChatStore((s) => s.accountBanner);
   const banner = conversationBanner ?? accountBanner;
   /** Whose banner is shown: the target of its reset and dismiss. `null`: the account's. */
-  const bannerOwner = conversationBanner ? activeId : null;
+  const bannerOwner = conversationBanner ? screenId : null;
   const offline = useOffline();
 
   /**
@@ -140,12 +146,20 @@ export function TopBar({
   const { data: reachable, isPending: probing } = useApiQuery({
     queryKey: keys.health,
     queryFn: api_health,
-    refetchInterval: HEALTH_POLL_MS,
+    refetchInterval: (query) => (query.state.data === false ? HEALTH_POLL_DOWN_MS : HEALTH_POLL_MS),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
     staleTime: 0,
   });
   const health: Health = probing ? 'checking' : reachable ? 'ok' : 'down';
+  // Said once on each change, not on every probe: a listener hears the outage and the return.
+  const lastHealth = useRef<Health>('checking');
+  useEffect(() => {
+    const before = lastHealth.current;
+    lastHealth.current = health;
+    if (health === 'down' && before !== 'down') announceStatus('Can’t reach the service.');
+    else if (health === 'ok' && before === 'down') announceStatus('Reconnected.');
+  }, [health]);
 
   const account = auth.account;
   const meta = HEALTH[health];
@@ -245,7 +259,7 @@ export function TopBar({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={
-                  unreadNotices > 0 ? `Notifications, ${unreadNotices} new` : 'Notifications'
+                  unreadNotices > 0 ? `Notifications, ${unreadNotices} unread` : 'Notifications'
                 }
                 className="relative"
                 onClick={() => setNotices('bell')}
@@ -357,6 +371,9 @@ export function TopBar({
                 <Bell />
                 Notifications
               </DropdownMenuItem>
+              {onShowShortcuts && (
+                <DropdownMenuItem onSelect={onShowShortcuts}>Keyboard shortcuts</DropdownMenuItem>
+              )}
               <ConfirmDialog
                 trigger={
                   <DropdownMenuItem tone="danger" onSelect={(e) => e.preventDefault()}>

@@ -127,7 +127,7 @@ test('the durable-run registry leads with why a run happened', async ({ page, is
   await page.goto('/');
   await openSidebar(page, isMobile);
   await page.getByRole('button', { name: /^More/ }).click();
-  await page.getByRole('button', { name: 'Durable runs' }).click();
+  await page.getByRole('button', { name: 'Calculations' }).click();
 
   await expect(page).toHaveURL(/\/jobs$/);
   await expect(

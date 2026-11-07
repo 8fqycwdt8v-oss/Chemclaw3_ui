@@ -82,6 +82,7 @@ describe('an app-level shortcut', () => {
     fireEvent.keyDown(composer, { key: 'k', ctrlKey: true });
     fireEvent.keyDown(composer, { key: 'k' });
     fireEvent.keyDown(composer, { key: 'k', ctrlKey: true, isComposing: true });
+    fireEvent.keyDown(composer, { key: 'k', ctrlKey: true, keyCode: 229 });
 
     expect(fired).toEqual(['switch']);
   });
@@ -259,6 +260,7 @@ describe('the app’s own bindings', () => {
       startedAt: 0,
     });
     window.history.pushState({}, '', `/c/${id}`);
+    useChatStore.getState().setScreen(id);
     renderHook(() =>
       useShortcuts(
         appShortcuts({
@@ -273,6 +275,39 @@ describe('the app’s own bindings', () => {
     fireEvent.keyDown(screen.getByLabelText('composer'), { key: '.', ctrlKey: true });
 
     expect(stop).toHaveBeenCalled();
+    useChatStore.getState().setTurn(id, null);
+  });
+
+  it('does not stop a conversation that is not on screen', async () => {
+    const { appShortcuts } = await import('../src/hooks/appShortcuts.ts');
+    const { useChatStore } = await import('../src/state/chatStore.ts');
+    const id = useChatStore.getState().createConversation();
+    const stop = vi.fn();
+    useChatStore.getState().setTurn(id, {
+      conversationId: id,
+      messageId: 'm',
+      abort: new AbortController(),
+      stop,
+      abandon: () => undefined,
+      startedAt: 0,
+    });
+    // A panel route: the last conversation opened is still the active one, but none is in front.
+    window.history.pushState({}, '', '/activity');
+    useChatStore.getState().setScreen(null);
+    renderHook(() =>
+      useShortcuts(
+        appShortcuts({
+          navigate: () => undefined,
+          openSwitcher: () => undefined,
+          showShortcuts: () => undefined,
+        }),
+      ),
+    );
+
+    fireEvent.keyDown(window, { key: '.', ctrlKey: true });
+
+    expect(useChatStore.getState().activeId).toBe(id);
+    expect(stop).not.toHaveBeenCalled();
     useChatStore.getState().setTurn(id, null);
   });
 });

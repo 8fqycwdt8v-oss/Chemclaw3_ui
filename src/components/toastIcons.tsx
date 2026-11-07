@@ -25,6 +25,13 @@ export const KIND_WORD: Record<ToastKind, string> = {
   job_ended: 'Calculation ended',
 };
 
+/** A table's entry for a key that is its own, so `constructor` finds nothing. */
+const own = <T,>(table: Record<string, T>, key: string): T | undefined =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
+
+export const iconFor = (kind: string): React.ReactNode => own(KIND_ICON, kind);
+export const wordFor = (kind: string): string => own(KIND_WORD, kind) ?? '';
+
 export const EDGE: Record<ToastTone, string> = {
   ok: 'border-l-ok',
   warn: 'border-l-warn',

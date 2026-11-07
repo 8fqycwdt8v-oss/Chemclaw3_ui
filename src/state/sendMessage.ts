@@ -24,6 +24,7 @@ import { backoff } from '../lib/backoff.ts';
 import { nudgeActivity, refreshActivity } from './activitySync.ts';
 import { useKnownJobs } from './knownJobs.ts';
 import { linePlace } from './turnActivity.ts';
+import { mergeReturned } from './draftMerge.ts';
 import { endedError, endingOfTurn } from './transcript.ts';
 import type { UnansweredEnding } from './transcript.ts';
 
@@ -297,7 +298,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
    */
   let turnAccepted = false;
 
-  const stop = (): void => {
+  const stop = (): Promise<void> => {
     // Server first, then socket: a disconnect only detaches, so aborting alone would leave the turn
     // running.
     const sessionId = useChatStore.getState().conversations[conversationId]?.sessionId;
@@ -346,6 +347,8 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     }
     // The local half of Stop happens immediately, whatever the server says.
     abort.abort();
+    // Settles when the server has answered, for a caller that must not move on before it has.
+    return stopOutcome ? stopOutcome.then(() => undefined) : Promise.resolve();
   };
 
   /**
@@ -459,13 +462,13 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
   };
 
   /**
-   * Put the question and its `@artefact` chips back in the composer, only if both are empty
-   * (anything typed since is newer).
+   * Put the question and its `@artefact` chips back in the composer, above anything typed since.
+   * A deleted conversation has no box to return to.
    */
   const restoreDraft = (): void => {
-    if (!useChatStore.getState().drafts[conversationId]) {
-      useChatStore.getState().setDraft(conversationId, opts.text);
-    }
+    const state = useChatStore.getState();
+    if (!Object.hasOwn(state.conversations, conversationId)) return;
+    state.setDraft(conversationId, mergeReturned(opts.text, state.drafts[conversationId]));
     if (opts.exhibitRefs?.length) {
       useExhibitPane.getState().restoreRefs(conversationId, opts.exhibitRefs);
     }
@@ -745,8 +748,10 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     // of the transcript and waits for a free slot (`heldSends.ts`), keeping its place in line.
     if (apiError.kind === 'actor_turn_cap') {
       useChatStore.getState().discardExchange(conversationId, messageId, beforeExchange);
+      // Said once per hold: a retry of the same message that is turned away again adds nothing.
+      const alreadyHeld = Object.hasOwn(useChatStore.getState().heldSends, conversationId);
       holdSend(opts, apiError.retryAfterSeconds);
-      announceProgress(conversationId, 'Waiting for a free slot.');
+      if (!alreadyHeld) announceProgress(conversationId, 'Waiting for a free slot.');
       log.info('turn.held_for_cap', { retryAfterSeconds: apiError.retryAfterSeconds });
       return;
     }
@@ -774,8 +779,10 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     //   poll.
     // - `stream`: only a real claim when a stream existed (`turnAccepted`).
     // - `stream_lagged`: the service says the turn runs on and reattaches are spent.
+    // - `stream_cap`: a reattach was refused for the account's open-stream cap; the turn runs on.
     const mayStillBeRunning =
       apiError.kind === 'network' ||
+      (watching && apiError.kind === 'stream_cap') ||
       (turnAccepted && (apiError.kind === 'stream' || apiError.kind === 'stream_lagged'));
     if (mayStillBeRunning) {
       const sessionId = useChatStore.getState().conversations[conversationId]?.sessionId;
@@ -916,7 +923,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
       const ended = useChatStore.getState().conversations[conversationId]?.sessionId;
       if (ended) {
         useKnownJobs.getState().endTurn(ended);
-        setTimeout(() => void refreshActivity(auth), 1_500);
+        setTimeout(() => void refreshActivity(auth, { force: true }), 1_500);
       }
     }
     // However the turn ended — answered, stopped, failed, recovered — a draft whose `exhibit` frame
@@ -1282,6 +1289,7 @@ async function followReloadedTurn(
       kind === 'network' ||
       kind === 'stream' ||
       kind === 'stream_lagged' ||
+      kind === 'stream_cap' ||
       kind === 'rate_limited' ||
       kind === 'unauthorized' ||
       kind === 'token_unavailable'
@@ -1305,7 +1313,7 @@ async function followReloadedTurn(
  * stream (a disconnect alone only detaches). Nothing to do when it has none.
  */
 export function stopTurn(conversationId: string): void {
-  useChatStore.getState().turns[conversationId]?.stop();
+  void useChatStore.getState().turns[conversationId]?.stop();
 }
 
 /**

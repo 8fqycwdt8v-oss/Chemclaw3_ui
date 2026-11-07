@@ -96,6 +96,8 @@ const renderSidebar = () =>
 beforeEach(() => {
   cleanup();
   patches.length = 0;
+  // The folded groups live in module state: a test that folds one must not leave it folded.
+  forgetLocalHistory();
   resetProjects();
   resetProjectsProbe();
 });

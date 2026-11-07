@@ -78,7 +78,6 @@ export function prefetchPanels(): void {
     loadJobsPanel(),
     loadActivityBoard(),
     loadProtocolsPanel(),
-    loadProtocolDocument(),
   ]).catch(() => {
     // A warm-up that failed is not an error anybody can act on: the route itself will import
     // again when it is actually navigated to, and *that* failure has a place to be shown.
@@ -269,7 +268,7 @@ function ConversationRoute(): React.JSX.Element {
   const { conversationId = '' } = useParams();
   const navigate = useNavigate();
   // Not subscribed to `activeId`: this route follows the URL.
-  const known = useChatStore((s) => Boolean(s.conversations[conversationId]));
+  const known = useChatStore((s) => Object.hasOwn(s.conversations, conversationId));
 
   // The URL is the source of truth for *which* conversation, and this is the one place that
   // follows it. The identity guard makes a redundant call cheap rather than merely tidy.

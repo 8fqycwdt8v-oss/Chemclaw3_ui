@@ -42,8 +42,8 @@ export interface RuntimeConfig {
    */
   appOrigin: string;
   /**
-   * Whether an `html` artefact's script runs as soon as shown (`HTML_SCRIPTS_DEFAULT`, default
-   * off). Off is the per-view "Run scripts".
+   * Whether an `html` artefact's script runs as soon as shown (`HTML_SCRIPTS_DEFAULT`, default on).
+   * Off restores the per-view "Run scripts".
    */
   htmlScriptsDefault: boolean;
   /**

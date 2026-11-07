@@ -1,10 +1,8 @@
 /**
  * Browser-level tests.
  *
- * `@playwright/test` was a declared dependency with a `test:e2e` script and no config and no specs,
- * so none of the interaction paths had browser coverage at all. The vitest suite covers the store,
- * the stream parser and the route whitelist; everything about layout, focus, the keyboard and the
- * theme was unverified.
+ * The vitest suite covers the store, the stream parser and the route whitelist; this suite covers
+ * what only a browser can show: layout, focus, the keyboard and the theme.
  *
  * The `webServer` runs the real BFF against `e2e/fixture-service.ts` rather than stubbing the
  * network in the page. That is deliberate: the property most worth protecting here is that SSE
@@ -69,14 +67,8 @@ const CLIENT_DIR = process.env.CLIENT_DIR ?? 'dist/client-dev-auth';
 
 export default defineConfig({
   testDir: './e2e',
-  // **The exact complement of `playwright.full-stack.config.ts`'s `testMatch`.** That config selects
-  // `full-stack.spec.ts` and nothing else; this one had no `testMatch` at all, so it also picked it
-  // up — and ran the four-repo suite against `e2e/fixture-service.ts`, which replies with one
-  // canned answer regardless of the question. Asked for the flash point of 2-MeTHF, the fixture
-  // answered with the pKa of acetic acid and a `screen_hazards({"smiles":"CCO"})` call, so
-  // "a solvent question reaches the props server" could not pass here however healthy the stack.
-  //
-  // Nobody had seen it: `format:check` was failing on `main`, so CI never reached this step.
+  // The exact complement of `playwright.full-stack.config.ts`'s `testMatch`: the four-repo suite
+  // needs the real stack, and the fixture service answers every question with one canned reply.
   //
   // `oidc-mock.spec.ts` likewise belongs to its own config (`playwright.oidc-mock.config.ts`): it
   // signs in through a real authority and needs a sibling Chemclaw3_mock checkout to be one.
@@ -113,7 +105,7 @@ export default defineConfig({
       // a non-loopback bind, and this suite runs unauthenticated. Binding loopback is the honest way
       // to satisfy that — the server really is only reachable from this machine — rather than
       // setting ALLOW_INSECURE_AUTH and teaching the test harness to wave the check through.
-      command: `node --experimental-strip-types e2e/fixture-service.ts ${FIXTURE_PORT} & CHEMCLAW_API_URL=http://127.0.0.1:${FIXTURE_PORT} PORT=${PORT} BIND_HOST=127.0.0.1 APP_ORIGIN=http://127.0.0.1:${PORT} SANDBOX_ORIGIN=http://127.0.0.1:${SANDBOX_PORT} SANDBOX_PORT=${SANDBOX_PORT} METRICS_PORT=${METRICS_PORT} HTML_SCRIPTS_DEFAULT=on CLIENT_DIR=${CLIENT_DIR} node dist/server.js`,
+      command: `node --experimental-strip-types e2e/fixture-service.ts ${FIXTURE_PORT} & CHEMCLAW_API_URL=http://127.0.0.1:${FIXTURE_PORT} PORT=${PORT} BIND_HOST=127.0.0.1 APP_ORIGIN=http://127.0.0.1:${PORT} SANDBOX_ORIGIN=http://127.0.0.1:${SANDBOX_PORT} SANDBOX_PORT=${SANDBOX_PORT} METRICS_PORT=${METRICS_PORT} CLIENT_DIR=${CLIENT_DIR} node dist/server.js`,
       url: `http://127.0.0.1:${PORT}/api/healthz`,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,

@@ -123,6 +123,7 @@ describe('the auto-open rule', () => {
       conversations: { 'c-on-screen': conversation },
       order: ['c-on-screen'],
       activeId: 'c-on-screen',
+      screenId: 'c-on-screen',
     });
   });
 
@@ -216,6 +217,7 @@ describe('the right column', () => {
       conversations: { [CONVERSATION]: conversation },
       order: [CONVERSATION],
       activeId: CONVERSATION,
+      screenId: CONVERSATION,
     });
   });
 

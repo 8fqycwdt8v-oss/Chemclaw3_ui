@@ -10,14 +10,13 @@ import {
   lastAnswer,
   newConversation,
   openTrace,
+  openView,
   runTag,
   say,
   send,
   stopButton,
   test,
 } from './lane.ts';
-
-const JOB_ID = /\bcalc-compute_reaction_energy-[0-9a-f]{8,}\b/;
 
 /** Every distinct line the in-flight turn showed, sampled until it settles. */
 async function watchTurn(page: Page): Promise<string[]> {
@@ -61,39 +60,25 @@ test('a calculation job runs to completion and its whole result is readable', as
   // Read now: the trace leaves the DOM when the registry is opened.
   const previewText = await preview.innerText();
 
-  // A run that finished while the turn waited is announced by its id in the job feed. One the
-  // service rejoined instead — the same payload already computed, which is what D-011's
-  // idempotency means and what the scripted mock's fixed payload produces after its first run —
-  // finishes before any stream could announce it, so there the registry is where it is found.
-  const feed = page.getByRole('status', { name: 'Finished background jobs' });
-  const announced = (await feed.count()) > 0 ? JOB_ID.exec(await feed.innerText())?.[0] : undefined;
-  test.info().annotations.push({
-    type: 'job announced in the feed',
-    description: announced ?? 'no — a rejoined (already computed) run',
-  });
-
+  // The finished-jobs band names a run by its kind, never by its id, so the id is read from the
+  // registry below.
   // The registry has it, completed, with its result in full rather than a preview.
-  await page
-    .getByRole('navigation', { name: 'Other views' })
-    .getByRole('button', { name: 'Durable runs' })
-    .click();
-  await expect(page.getByRole('heading', { name: 'Durable runs', level: 2 })).toBeVisible();
+  await openView(page, 'Calculations');
+  await expect(page.getByRole('heading', { name: 'Calculations', level: 2 })).toBeVisible();
   await expect(page.getByText('Reading the registry…')).toHaveCount(0);
-  // Without an announcement, the newest *finished* row for this tool is the run the turn rejoined:
-  // it is the one whose summary the turn's own preview quoted. (`hasText` matches the row's
+  // The newest *finished* row for this tool is the run the turn launched or rejoined: it is the one
+  // whose summary the turn's own preview quoted. (`hasText` matches the row's
   // textContent, where the summary and the id abut with no space, so no leading `\b` here.)
   const summary = /d[EG]\s*-?[\d.]+\s*±\s*[\d.]+\s*kcal\/mol/.exec(previewText)?.[0];
-  const jobId =
-    announced ??
-    /calc-compute_reaction_energy-[0-9a-f]{8,}/.exec(
-      await page
-        .getByRole('button')
-        .filter({ hasText: /calc-compute_reaction_energy-[0-9a-f]{8,}/ })
-        .filter({ hasText: 'finished' })
-        .filter({ hasText: summary ?? 'kcal/mol' })
-        .first()
-        .innerText(),
-    )![0];
+  const jobId = /calc-compute_reaction_energy-[0-9a-f]{8,}/.exec(
+    await page
+      .getByRole('button')
+      .filter({ hasText: /calc-compute_reaction_energy-[0-9a-f]{8,}/ })
+      .filter({ hasText: 'finished' })
+      .filter({ hasText: summary ?? 'kcal/mol' })
+      .first()
+      .innerText(),
+  )![0];
   const row = page.getByRole('button').filter({ hasText: jobId });
   await expect(row, `${jobId} is not in the registry`).toBeVisible();
   await row.click();

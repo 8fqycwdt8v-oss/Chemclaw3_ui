@@ -11,7 +11,7 @@
 
 import { openPath } from '../lib/navigateRef.ts';
 import { announceStatus } from './announce.ts';
-import { useChatStore, type JobFeedItem } from './chatStore.ts';
+import { resetWithHistory, useChatStore, type JobFeedItem } from './chatStore.ts';
 import { endingOf } from './conversationStatus.ts';
 import { usePrefsStore } from './prefsStore.ts';
 import { useProjects } from './projects.ts';
@@ -34,6 +34,8 @@ export interface NotifyEvent {
   detail: string;
   /** Known to this tab alone (a turn ending) rather than relayed to every tab (a run ending). */
   local: boolean;
+  /** The reply ended but a calculation it launched is still open: "ready" would overstate it. */
+  running?: boolean;
 }
 
 const TITLE: Record<NotifyKind, string> = {
@@ -53,6 +55,9 @@ const TONE: Record<NotifyKind, ToastTone> = {
   job_failed: 'danger',
   job_ended: 'warn',
 };
+
+/** The width from which the sidebar is a column rather than a drawer (Tailwind's `lg`). */
+export const SIDEBAR_COLUMN_QUERY = '(min-width: 1024px)';
 
 /** The first line worth showing of some text, cut at `max` characters. */
 export function firstLine(text: string, max = 120): string {
@@ -132,10 +137,15 @@ export function eventForTurn(conv: Conversation, messageId: string): NotifyEvent
       detail: question ? 'A question for you' : 'A plan needs your decision',
     };
   }
+  // A reply that launched a calculation which has not reported is not the finished result.
+  const running = message.trace.some(
+    (e) => e.kind === 'job_started' && e.job?.jobId && !e.job.settled && e.job.kind !== 'awaiting',
+  );
   return {
     ...base,
     kind: 'answer',
-    title: TITLE.answer,
+    title: running ? 'Started a calculation' : TITLE.answer,
+    ...(running ? { running: true } : {}),
     detail: firstLine(message.finalText || message.streamedText),
   };
 }
@@ -172,8 +182,12 @@ export function eventForJob(item: JobFeedItem): NotifyEvent | null {
   return {
     kind,
     conversationId: typeof item.conversationId === 'string' ? item.conversationId : null,
-    // One tag per launch, so a run the service executed again is told again.
-    tag: typeof jobId === 'string' ? (item.seq ? `${jobId}:${item.seq}` : jobId) : '',
+    // One tag per launch of a run in its conversation: a job id alone repeats across
+    // conversations, and an ending read back without a `seq` is told by when it arrived.
+    tag:
+      typeof jobId === 'string'
+        ? `${jobId}:${typeof item.sessionId === 'string' ? item.sessionId : ''}:${item.seq ?? item.receivedAt}`
+        : '',
     title: TITLE[kind],
     detail,
     local: false,
@@ -193,7 +207,7 @@ export function genericBodyOf(event: NotifyEvent): string {
   const where = conv?.customTitle && conv.title ? ` in ${conv.title}` : '';
   switch (event.kind) {
     case 'answer':
-      return `Answer ready${where}`;
+      return event.running ? `Reply ready, calculation running${where}` : `Answer ready${where}`;
     case 'needs_you':
       return 'Needs your input';
     case 'answer_failed':
@@ -235,22 +249,29 @@ export function osNotificationsAllowed(): boolean {
 }
 
 /**
- * Whether another surface on screen already says it, so a toast would be the same event twice: a
- * run's ending is a card in the feed under the transcript of any conversation, and what needs the
- * person is a row in the sidebar's strip while the sidebar is a column (not a closed drawer).
+ * Whether another surface on screen already says it, so a toast would be the same event twice: what
+ * needs the person is a row in the sidebar's strip while the sidebar is a column (not a closed
+ * drawer). News has no row of its own, so it always gets its notice.
  */
 function shownElsewhere(event: NotifyEvent): boolean {
-  const run =
-    event.kind === 'job_completed' || event.kind === 'job_failed' || event.kind === 'job_ended';
-  if (run && useChatStore.getState().screenId !== null) return true;
   const needsYou =
     event.kind !== 'answer' && event.kind !== 'job_completed' && event.kind !== 'job_ended';
   return (
     needsYou &&
     typeof window.matchMedia === 'function' &&
-    window.matchMedia('(min-width: 1024px)').matches
+    window.matchMedia(SIDEBAR_COLUMN_QUERY).matches
   );
 }
+
+/** Notifications posted, newest last and bounded, so a sign-out can take them down. */
+let posted: Notification[] = [];
+
+/** Close every notification this tab posted: their text belongs to the account that is leaving. */
+export function closeAllNotifications(): void {
+  for (const notification of posted) notification.close();
+  posted = [];
+}
+resetWithHistory(closeAllNotifications);
 
 /** Show the event where the person can see it, or nowhere if they already are looking at it. */
 export function deliver(event: NotifyEvent): void {
@@ -288,6 +309,7 @@ export function deliver(event: NotifyEvent): void {
       body: details ? body : genericBodyOf(event),
       tag: event.tag,
     });
+    posted = [...posted, notification].slice(-20);
     notification.onclick = () => {
       window.focus();
       if (event.conversationId) openPath(`/c/${event.conversationId}`);

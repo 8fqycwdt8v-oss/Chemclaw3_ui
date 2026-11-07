@@ -7,6 +7,7 @@
  * is never dropped: whatever stops it from going out returns the words to the box.
  */
 
+import { mergeReturned } from './draftMerge.ts';
 import { backoffMs } from '../lib/backoff.ts';
 import { useChatStore } from './chatStore.ts';
 import { useExhibitPane } from './exhibitPane.ts';
@@ -90,7 +91,7 @@ function arm(conversationId: string, delayMs: number): void {
 }
 
 /**
- * Put a message's words back into the box (unless something newer is there) with their
+ * Put a message's words back into the box (above anything typed since) with their
  * attachments. For a message that left the held slot and then could not go.
  */
 export function returnUnsent(
@@ -98,10 +99,9 @@ export function returnUnsent(
 ): void {
   const { conversationId } = opts;
   // A conversation that is gone has no box to return to.
-  if (!(conversationId in useChatStore.getState().conversations)) return;
-  if (!useChatStore.getState().drafts[conversationId]) {
-    useChatStore.getState().setDraft(conversationId, opts.text);
-  }
+  const state = useChatStore.getState();
+  if (!Object.hasOwn(state.conversations, conversationId)) return;
+  state.setDraft(conversationId, mergeReturned(opts.text, state.drafts[conversationId]));
   if (opts.exhibitRefs?.length) {
     useExhibitPane.getState().restoreRefs(conversationId, opts.exhibitRefs);
   }

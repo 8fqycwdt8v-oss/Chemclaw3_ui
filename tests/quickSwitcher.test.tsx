@@ -3,7 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { QuickSwitcher } from '../src/components/QuickSwitcher.tsx';
 import { newConversation, useChatStore } from '../src/state/chatStore.ts';
@@ -122,7 +122,41 @@ describe('the quick switcher', () => {
     expect(input.getAttribute('aria-activedescendant')).toBe(moved.at(-1)?.id);
   });
 
-  it('starts a new conversation on Enter, as the old Mod+K did, and closes', () => {
+  it('keeps the highlight on the same conversation when the list re-ranks under it', async () => {
+    const { input } = open();
+    const options = screen.getAllByRole('option');
+    const target = options.find((o) => o.textContent?.includes('Alpha')) as HTMLElement;
+    fireEvent.mouseMove(target);
+    const alpha = Object.values(useChatStore.getState().conversations).find(
+      (c) => c.title === 'Alpha',
+    ) as Conversation;
+    // Another conversation becomes the most urgent and takes the row above Alpha.
+    act(() => {
+      useChatStore.setState((s) => ({
+        conversations: {
+          ...s.conversations,
+          [alpha.id]: { ...alpha, lastViewedAt: 0, lastActivityAt: 1 },
+        },
+      }));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')
+          ?.textContent,
+      ).toContain('Alpha'),
+    );
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByTestId('where').textContent).toBe(`/c/${alpha.id}`);
+  });
+
+  it('ignores a key that an input method is composing with', () => {
+    const { input, onOpenChange } = open();
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('where').textContent).toBe('/c/start');
+  });
+
+  it('starts a new conversation on Enter, and closes', () => {
     const { input, onOpenChange } = open();
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(screen.getByTestId('where').textContent).toMatch(/^\/c\/(?!start)/);
@@ -198,5 +232,25 @@ describe('the quick switcher', () => {
     );
     expect(alpha?.projectId).toBe('p1');
     await waitFor(() => expect(patches).toEqual([{ project_id: 'p1' }]));
+  });
+});
+
+describe('the switcher’s filter chips', () => {
+  it('apply their filter when tapped, so a touch screen needs no keyboard for them', () => {
+    const { input } = open();
+    fireEvent.click(screen.getByRole('button', { name: 'is:needs' }));
+    expect(input.value).toBe('is:needs ');
+    expect(document.activeElement).toBe(input);
+    for (const option of screen.getAllByRole('option')) {
+      if (option.textContent?.includes('New conversation')) continue;
+      expect(option.textContent).toBeTruthy();
+    }
+  });
+
+  it('tells a listener that no conversation matches and that New conversation is first', () => {
+    const { input } = open();
+    fireEvent.change(input, { target: { value: 'zzzzqqqq' } });
+    expect(screen.getByRole('status').textContent).toMatch(/No conversation matches/);
+    expect(screen.getAllByRole('option')[0]?.textContent).toContain('New conversation');
   });
 });

@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bodyOf,
+  closeAllNotifications,
   deliver,
   eventForJob,
   eventForTurn,
@@ -15,7 +16,12 @@ import {
   summaryLine,
   type NotifyEvent,
 } from '../src/state/notifyEvents.ts';
-import { newConversation, useChatStore, type JobFeedItem } from '../src/state/chatStore.ts';
+import {
+  forgetLocalHistory,
+  newConversation,
+  useChatStore,
+  type JobFeedItem,
+} from '../src/state/chatStore.ts';
 import { resetProjects, useProjects } from '../src/state/projects.ts';
 import { useToasts } from '../src/state/toasts.ts';
 import { usePrefsStore } from '../src/state/prefsStore.ts';
@@ -102,12 +108,15 @@ beforeEach(() => {
     conversations: { c1: c, c2: { ...conv({ id: 'c2', title: 'Other' }) } },
     order: ['c1', 'c2'],
     activeId: 'c2',
+    screenId: null,
     notifyOnJobComplete: true,
   });
   hide(false);
   setLeaderCheck(() => true);
 });
 afterEach(() => {
+  usePrefsStore.setState({ notifyDetails: false });
+  localStorage.clear();
   delete (globalThis as Record<string, unknown>).Notification;
   window.matchMedia = narrow;
   hide(false);
@@ -116,6 +125,37 @@ afterEach(() => {
 });
 
 describe('what an ended turn means', () => {
+  it('does not call a reply ready while a calculation it launched is still open', () => {
+    const open = conv({
+      messages: [
+        { id: 'u', role: 'user', text: 'q', at: 0 },
+        assistant({
+          trace: [{ id: 't', at: 1, kind: 'job_started', job: { jobId: 'j1', kind: 'calc' } }],
+        }),
+      ],
+    });
+    const event = eventForTurn(open, 'a1');
+    expect(event).toMatchObject({ kind: 'answer', title: 'Started a calculation', running: true });
+    expect(genericBodyOf(event as NotifyEvent)).toBe('Reply ready, calculation running');
+
+    const settled = conv({
+      messages: [
+        { id: 'u', role: 'user', text: 'q', at: 0 },
+        assistant({
+          trace: [
+            {
+              id: 't',
+              at: 1,
+              kind: 'job_started',
+              job: { jobId: 'j1', kind: 'calc', settled: true },
+            },
+          ],
+        }),
+      ],
+    });
+    expect(eventForTurn(settled, 'a1')).toMatchObject({ title: 'Answer ready' });
+  });
+
   it('is the first line of the answer, with markup taken off', () => {
     expect(eventForTurn(conv(), 'a1')).toMatchObject({
       kind: 'answer',
@@ -212,7 +252,7 @@ describe('what an ended run means', () => {
       eventForJob(item({ type: 'job_completed', job_id: 'j1', summary: { headline: 'Done' } })),
     ).toMatchObject({
       kind: 'job_completed',
-      tag: 'j1',
+      tag: `j1:s:1`,
       detail: 'Done',
       local: false,
     });
@@ -222,6 +262,15 @@ describe('what an ended run means', () => {
       kind: 'job_failed',
       detail: 'Out of memory',
     });
+  });
+
+  it('tells the same job id apart across conversations and across launches without a seq', () => {
+    const ended = { type: 'job_completed', job_id: 'j1', summary: {} } as const;
+    const at = (over: Partial<JobFeedItem>): string =>
+      eventForJob({ ...item(ended), ...over })?.tag ?? '';
+    expect(at({ sessionId: 's1' })).not.toBe(at({ sessionId: 's2' }));
+    expect(at({ receivedAt: 1 })).not.toBe(at({ receivedAt: 2 }));
+    expect(at({ seq: '5-1', receivedAt: 1 })).toBe(at({ seq: '5-1', receivedAt: 99 }));
   });
 
   it('puts the project and the title before the detail', () => {
@@ -255,21 +304,23 @@ describe('where it is shown', () => {
     expect(useToasts.getState().items.map((t) => t.id)).toEqual(['answer:a1']);
   });
 
-  it('does not stack what a visible surface already says, and keeps it in the history', () => {
-    // A run's ending is a card under the transcript while a conversation is open.
+  it('stacks a run that ended in another conversation, since nothing else on screen says it', () => {
     useChatStore.setState({ screenId: 'c2' });
     deliver(
       event({ tag: 'j1', kind: 'job_completed', title: 'Calculation finished', local: false }),
     );
-    expect(useToasts.getState().items).toEqual([]);
-    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['j1']);
+    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['j1']);
+  });
+
+  it('does not stack what a visible surface already says, and keeps it in the history', () => {
     // What needs the person is a row in the sidebar column once there is one.
     useChatStore.setState({ screenId: null });
     window.matchMedia = ((q: string) => ({
-      matches: q.includes('1024'),
+      matches: q === '(min-width: 1024px)',
     })) as typeof window.matchMedia;
     deliver(event({ tag: 'f1', kind: 'answer_failed', title: 'Answer failed' }));
     expect(useToasts.getState().items).toEqual([]);
+    expect(useToasts.getState().history.map((t) => t.id)).toEqual(['f1']);
     // News alone has no row, so it still gets its notice.
     deliver(event({ tag: 'n1' }));
     expect(useToasts.getState().items.map((t) => t.id)).toEqual(['n1']);
@@ -286,9 +337,9 @@ describe('where it is shown', () => {
     expect(shown).toEqual([]);
   });
 
-  it('keeps three at most, newest last', () => {
+  it('keeps every notice of a burst, newest last, for the one card that counts them', () => {
     for (const n of [1, 2, 3, 4]) deliver(event({ tag: `t${n}` }));
-    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['t2', 't3', 't4']);
+    expect(useToasts.getState().items.map((t) => t.id)).toEqual(['t1', 't2', 't3', 't4']);
   });
 
   it('as an OS notification when the tab is hidden, opted in, and permitted', () => {
@@ -324,14 +375,53 @@ describe('where it is shown', () => {
     usePrefsStore.getState().setNotifyDetails(false);
   });
 
-  it('keeps every generic body free of the content', () => {
+  it('keeps every generic body free of the content, for all six kinds', () => {
     for (const [kind, body] of [
+      ['answer', 'Answer ready'],
       ['needs_you', 'Needs your input'],
+      ['answer_failed', 'Answer failed'],
       ['job_completed', 'Calculation finished'],
       ['job_failed', 'Calculation failed'],
+      ['job_ended', 'Calculation ended'],
     ] as const) {
-      expect(genericBodyOf(event({ kind, detail: 'secret detail' }))).toBe(body);
+      expect(genericBodyOf(event({ kind, title: 'A secret title', detail: 'secret detail' }))).toBe(
+        body,
+      );
     }
+  });
+
+  it('gives each kind the tone a person reads it by', () => {
+    const tones = Object.fromEntries(
+      (
+        [
+          'answer',
+          'needs_you',
+          'answer_failed',
+          'job_completed',
+          'job_failed',
+          'job_ended',
+        ] as const
+      ).map((kind) => {
+        useToasts.setState({ items: [], history: [] });
+        deliver(event({ kind, tag: kind }));
+        return [kind, useToasts.getState().items[0]?.tone];
+      }),
+    );
+    expect(tones).toEqual({
+      answer: 'ok',
+      needs_you: 'warn',
+      answer_failed: 'danger',
+      job_completed: 'ok',
+      job_failed: 'danger',
+      job_ended: 'warn',
+    });
+  });
+
+  it('puts only the word Chemclaw in the title of an OS notification without the opt-in', () => {
+    hide(true);
+    deliver(event({ title: 'My private question', detail: 'secret' }));
+    expect(shown[0]?.title).toBe('Chemclaw');
+    expect(shown[0]?.body).not.toContain('secret');
   });
 
   it('reads a malformed run ending as saying nothing rather than throwing', () => {
@@ -377,5 +467,34 @@ describe('where it is shown', () => {
     expect(navigate).toHaveBeenCalledWith('/c/c1');
     expect(shown[0]?.closed).toBe(true);
     focus.mockRestore();
+  });
+});
+
+describe('what leaves with the account', () => {
+  it('keeps the details choice per account, and forgets every account’s at sign-out', () => {
+    usePrefsStore.getState().loadNotifyDetails('oid-a');
+    usePrefsStore.getState().setNotifyDetails(true);
+    expect(localStorage.getItem('chemclaw3.notify-details.oid-a')).toBe('on');
+
+    usePrefsStore.getState().loadNotifyDetails('oid-b');
+    expect(usePrefsStore.getState().notifyDetails).toBe(false);
+
+    usePrefsStore.getState().loadNotifyDetails('oid-a');
+    expect(usePrefsStore.getState().notifyDetails).toBe(true);
+
+    forgetLocalHistory();
+    expect(usePrefsStore.getState().notifyDetails).toBe(false);
+    expect(localStorage.getItem('chemclaw3.notify-details.oid-a')).toBeNull();
+  });
+
+  it('closes the notifications it posted when the history is forgotten', () => {
+    hide(true);
+    deliver(event({ tag: 'n1' }));
+    deliver(event({ tag: 'n2' }));
+    expect(shown.map((n) => n.closed)).toEqual([false, false]);
+
+    closeAllNotifications();
+    // The fake closes the last record; every posted handle was asked.
+    expect(shown.at(-1)?.closed).toBe(true);
   });
 });

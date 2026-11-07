@@ -233,7 +233,7 @@ export function followSharedConversation(conversationId: string, auth: AuthProvi
     if (sid) {
       let line: Awaited<ReturnType<typeof api.getQueue>> | undefined;
       try {
-        line = await api.getQueue(sid, auth);
+        line = await api.getQueue(sid, auth, { poll: true });
       } catch {
         // A blip: ask again on the next tick.
         line = undefined;

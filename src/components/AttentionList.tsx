@@ -6,15 +6,11 @@
  * first opened.
  */
 
+import { markConversationChosen } from '../state/menuFocus.ts';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useChatStore } from '../state/chatStore.ts';
-import {
-  conversationStatus,
-  idsInLane,
-  statusContext,
-  type Lane,
-} from '../state/conversationStatus.ts';
+import { idsInLane, statusOf, type Lane } from '../state/conversationStatus.ts';
 import { resultHeadline } from '../state/notifyEvents.ts';
 import { relativeTime } from '../lib/format.ts';
 import { announceStatus } from '../state/announce.ts';
@@ -101,7 +97,7 @@ export default function AttentionList({
     let found: { id: string; since: number } | null = null;
     for (const id of ids) {
       const conv = s.conversations[id];
-      const since = conv ? conversationStatus(conv, statusContext(s, id, visible)).since : null;
+      const since = conv ? (statusOf(s, id, visible)?.since ?? null) : null;
       if (since !== null && (found === null || since < found.since)) found = { id, since };
     }
     return found;
@@ -109,8 +105,7 @@ export default function AttentionList({
   const open = (id: string): void => {
     void navigate(`/c/${id}`);
     announceStatus(`Opened ${useChatStore.getState().conversations[id]?.title ?? 'conversation'}.`);
-    // Where the next words go, once the route has rendered.
-    requestAnimationFrame(() => document.getElementById('composer-input')?.focus());
+    markConversationChosen();
   };
   return (
     <>

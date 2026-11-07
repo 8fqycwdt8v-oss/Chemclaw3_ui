@@ -17,7 +17,7 @@
 
 import { anyLock, anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useChatStore } from '../src/state/chatStore.ts';
+import { persistedSlice, useChatStore } from '../src/state/chatStore.ts';
 import { mergeTranscript, transcriptToMessages } from '../src/state/transcript.ts';
 import { followSharedConversation } from '../src/state/sharedSync.ts';
 import { config } from '../src/env.ts';
@@ -605,7 +605,7 @@ describe('followSharedConversation', () => {
   it('never persists a watched turn', () => {
     const cid = alicesConversation();
     useChatStore.getState().startWatchedTurn(cid);
-    const persisted = useChatStore.persist.getOptions().partialize?.(useChatStore.getState()) as {
+    const persisted = persistedSlice(useChatStore.getState()) as {
       conversations: Record<string, { messages: ChatMessage[] }>;
     };
     const kept = persisted.conversations[cid]?.messages ?? [];

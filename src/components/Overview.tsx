@@ -12,7 +12,15 @@
 import { skipToken } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ArrowRight, CircleCheck, CircleHelp, FolderOpen, Loader, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  CircleCheck,
+  CircleHelp,
+  FolderOpen,
+  Loader,
+  TriangleAlert,
+  Users,
+} from 'lucide-react';
 import { keys } from '../api/queryClient.ts';
 import { useApiQuery } from '../api/queryClient.ts';
 import type { ExhibitListOut } from '../../shared/exhibits.ts';
@@ -32,6 +40,7 @@ import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
 import { relativeTime } from '../lib/format.ts';
 import { greeting, ItemRow, Strip, useBoard } from './ActivityBoard.tsx';
+import { STALE } from './AttentionStrip.tsx';
 import { useBoardDecision } from './BoardDecision.tsx';
 import { StatusGlyph, STATE_LABEL } from './chem/StatusGlyph.tsx';
 import { ProjectMonogram } from './chem/ProjectDot.tsx';
@@ -240,7 +249,7 @@ function SideList({
 }
 
 export function Overview(): React.JSX.Element {
-  const { model, totals, source, asked, snapshot, account } = useBoard();
+  const { model, totals, source, asked, snapshot, account, stale } = useBoard();
   const decision = useBoardDecision();
   useKnownJobsRevision();
   usePlanDecisionsRevision();
@@ -277,6 +286,13 @@ export function Overview(): React.JSX.Element {
       <div className="mx-auto w-full max-w-wide px-4 py-8">
         <h2 className="mb-1 text-2xl font-semibold tracking-tight">Overview</h2>
         <p className="mb-1 text-base text-ink">{greeting(new Date(), account)}</p>
+        {stale && (
+          <p className="mb-1 inline-flex items-center gap-1 text-xs text-warn-ink">
+            <TriangleAlert aria-hidden className="size-3.5" />
+            last known
+            <span className="sr-only-live">{STALE}</span>
+          </p>
+        )}
         <p className="mb-1 text-sm text-ink-muted" aria-live="off">
           {summary || 'Nothing is waiting on you.'}
         </p>

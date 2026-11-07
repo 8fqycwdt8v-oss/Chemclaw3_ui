@@ -100,6 +100,7 @@ beforeEach(() => {
     conversations: { [CONVERSATION]: conversation },
     order: [CONVERSATION],
     activeId: CONVERSATION,
+    screenId: CONVERSATION,
     turns: {},
     budgetLocked: {},
     accountLock: false,
@@ -136,7 +137,7 @@ describe('a new document being drafted', () => {
   });
 
   it('opens nothing for a conversation that is not on screen', () => {
-    useChatStore.setState({ activeId: null });
+    useChatStore.setState({ activeId: null, screenId: null });
     draftArrived(SID, draft());
     expect(useExhibitPane.getState().open).toBe(false);
   });

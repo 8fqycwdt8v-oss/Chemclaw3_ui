@@ -104,20 +104,20 @@ describe('the per-session cap on the user stream', () => {
     await settled();
   });
 
-  it('does not count a stream of another route, and gives back the slot of one given up on before it was answered', async () => {
+  it('counts a conversation’s stream too, and gives back the slot of one given up on before it was answered', async () => {
     const cookie = await signedIn();
     const held = [];
     for (let i = 0; i < CAP; i += 1) held.push(await open(cookie));
-    // The per-conversation stream is a different route with the service's own cap.
+    // The per-conversation stream counts toward the same account total.
     const sid = 'a'.repeat(32);
     const conversation = await open(cookie, `/api/sessions/${sid}/events`);
-    expect(conversation.res.status).toBe(200);
-    conversation.abort();
+    expect(conversation.res.status).toBe(429);
     for (const stream of held) stream.abort();
     await settled();
 
     // A request given up on before the service has answered it: its slot still comes back.
     stack.core.delayMs = 300;
+    const arrived = stack.core.seen.length;
     try {
       for (let i = 0; i < CAP * 2; i += 1) {
         const controller = new AbortController();
@@ -125,7 +125,8 @@ describe('the per-session cap on the user stream', () => {
           headers: { cookie, accept: 'text/event-stream', ...CSRF },
           signal: controller.signal,
         }).catch(() => undefined);
-        await new Promise((r) => setTimeout(r, 30));
+        // Given up on once the service has received it and is holding its answer.
+        await vi.waitFor(() => expect(stack.core.seen.length).toBe(arrived + i + 1));
         controller.abort();
         await pending;
       }
@@ -134,7 +135,7 @@ describe('the per-session cap on the user stream', () => {
     }
     // The stand-in service counts a stream it opens after its client is gone and never hears it
     // close; what is asserted is the BFF's count, through the next admission.
-    await new Promise((r) => setTimeout(r, 400));
+    await vi.waitFor(() => expect(stack.core.pending).toBe(0));
     stack.core.openStreams = 0;
     const after = await open(cookie);
     expect(after.res.status).toBe(200);

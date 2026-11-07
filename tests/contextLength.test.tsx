@@ -115,7 +115,7 @@ describe('the context_length error code', () => {
     restore = stub.restore;
 
     const cid = useChatStore.getState().createConversation();
-    useChatStore.setState({ activeId: cid });
+    useChatStore.setState({ activeId: cid, screenId: cid });
     await sendMessage({ conversationId: cid, text: 'and the next step?', auth: devAuth });
 
     const state = useChatStore.getState();

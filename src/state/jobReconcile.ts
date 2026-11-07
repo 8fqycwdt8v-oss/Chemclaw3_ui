@@ -152,7 +152,9 @@ export async function checkJob(
     jobId: string,
     getToken: TokenGetter,
     sessionId?: string,
-  ) => Promise<DurableJobStatus> = api.getJob,
+  ) => Promise<DurableJobStatus> = (jobId, token, sessionId) =>
+    // Read on the tracker's and the takeover's own schedule, not at the person's request.
+    api.getJob(jobId, token, sessionId, { poll: true }),
   onError?: (error: unknown) => void,
 ): Promise<JobCheck> {
   try {

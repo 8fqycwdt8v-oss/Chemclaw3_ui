@@ -328,6 +328,21 @@ function EmptyBoard({ complete }: { complete: boolean }): React.JSX.Element {
   );
 }
 
+/** "Good morning, Mara." from the clock and the account's first name; no name, no comma. */
+export function greeting(at: Date, name?: string | null): string {
+  const hour = at.getHours();
+  const part =
+    hour < 5
+      ? 'Good evening'
+      : hour < 12
+        ? 'Good morning'
+        : hour < 18
+          ? 'Good afternoon'
+          : 'Good evening';
+  const first = name?.trim().split(/\s+/)[0];
+  return first ? `${part}, ${first}.` : `${part}.`;
+}
+
 export function ActivityBoard(): React.JSX.Element {
   const { auth, ready } = useAuth();
   const visible = useDocumentVisible();
@@ -375,11 +390,15 @@ export function ActivityBoard(): React.JSX.Element {
   const empty = model.cards.length === 0 && model.needs.length === 0 && model.away.length === 0;
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    // `relative`: a row's screen-reader-only text is positioned absolutely, and without a
+    // positioned scroller its containing block is outside it, so it escapes the clip and makes the
+    // page scroll as soon as the content above it grows.
+    <div className="relative min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-wide px-4 py-8">
         <h2 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
           <Activity aria-hidden className="size-6" /> Activity
         </h2>
+        <p className="mb-1 text-base text-ink">{greeting(new Date(), auth.account?.name)}</p>
         {stale && (
           <p className="mb-1 inline-flex items-center gap-1 text-xs text-warn-ink">
             <TriangleAlert aria-hidden className="size-3.5" />

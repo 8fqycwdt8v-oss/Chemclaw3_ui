@@ -16,6 +16,7 @@ export const DETAILS_KEY = 'chemclaw3.notify-details';
 
 let detailsAccount = 'anon';
 const detailsKey = (): string => `${DETAILS_KEY}.${detailsAccount}`;
+const WELCOME_KEY = 'chemclaw3.welcome-seen';
 
 const read = (key = STORAGE_KEY): boolean => {
   try {
@@ -41,6 +42,12 @@ interface PrefsState {
    */
   notifyDetails: boolean;
   setNotifyDetails: (on: boolean) => void;
+  /**
+   * The first-run welcome tour has been finished or skipped. Off until then, so a new browser sees
+   * the tour once; a person can always reopen it from the empty conversation.
+   */
+  welcomeSeen: boolean;
+  setWelcomeSeen: (seen: boolean) => void;
   /** Read the signed-in account's own choice; another account's never carries over. */
   loadNotifyDetails: (account: string | null | undefined) => void;
 }
@@ -48,6 +55,17 @@ interface PrefsState {
 export const usePrefsStore = create<PrefsState>()((set) => ({
   drawStructures: read(),
   notifyDetails: read(detailsKey()),
+  welcomeSeen: read(WELCOME_KEY),
+
+  setWelcomeSeen(seen) {
+    try {
+      if (seen) localStorage.setItem(WELCOME_KEY, 'on');
+      else localStorage.removeItem(WELCOME_KEY);
+    } catch {
+      // The tour is then offered again next time; nothing is lost.
+    }
+    set({ welcomeSeen: seen });
+  },
 
   loadNotifyDetails(account) {
     detailsAccount = account || 'anon';

@@ -10,7 +10,7 @@
  *   `Announcer` cover it.
  */
 
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronUp, ClipboardCopy, FlaskConical, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { AssistantMessage, ChatMessage, TraceEntry } from '../state/types.ts';
@@ -40,6 +40,14 @@ import { cn } from '@/lib/utils';
  * The rest stay on their trace step.
  */
 const MAX_RESULT_BLOCKS = 3;
+
+/**
+ * The welcome tour and example questions, in their own chunk: they are only for an empty
+ * conversation, and the first-load budget (`scripts/check-bundle.mjs`) is for what every page needs.
+ */
+const WelcomeTour = lazy(() =>
+  import('./WelcomeTour.tsx').then((m) => ({ default: m.WelcomeTour })),
+);
 
 /**
  * The rail's closing row: the answer itself as a step (words, and time from the last announced step
@@ -691,10 +699,9 @@ export function MessageList({ conversationId }: { conversationId: string }): Rea
               whole transcript.
             </EmptyState>
           ) : (
-            <EmptyState icon={<FlaskConical className="size-5" />} title="Chemclaw">
-              Process &amp; analytical development assistant. Ask about a reaction, a property, or
-              what to run next.
-            </EmptyState>
+            <Suspense fallback={null}>
+              <WelcomeTour />
+            </Suspense>
           ))}
 
         {shown.map((message, i) => (

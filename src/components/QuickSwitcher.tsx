@@ -11,6 +11,7 @@ import { CornerDownLeft, FolderInput, Plus, Search, Server, Activity, Square } f
 import { useAuth } from '../auth/AuthContext.tsx';
 import { useChatStore } from '../state/chatStore.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
+import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import { stopTurn } from '../state/sendMessage.ts';
 import {
   currentProjectId,
@@ -149,6 +150,7 @@ export function QuickSwitcher({
   // Re-read the list when a state changes (an answer ends, a run starts), not per token.
   // Not computed while closed: the dialog stays mounted, and a key per store write is wasted then.
   useKnownJobsRevision();
+  usePlanDecisionsRevision();
   const stateKey = useChatStore((s) =>
     open ? sidebarLayoutKey(s, '', viewing, enabled ? projects : null) : '',
   );

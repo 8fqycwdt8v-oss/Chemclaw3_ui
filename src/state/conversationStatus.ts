@@ -9,6 +9,7 @@
 
 import { turnActivity } from './turnActivity.ts';
 import { planDecisionLock } from './planDecision.ts';
+import { decisionOf, usePlanDecisions } from './planDecisions.ts';
 import { RECONCILE_WINDOW_MS } from './jobRules.ts';
 import { heldLine } from './heldCopy.ts';
 import { MAX_PARALLEL_TURNS, runningTurnCount, viewedAt } from './turns.ts';
@@ -256,8 +257,11 @@ export function conversationStatus(conv: Conversation, ctx: StatusContext): Conv
 
   // A plan only its author (or the owner) may decide is not waiting on someone else in a shared
   // conversation: the card tells them so, and the sidebar must not call it theirs.
+  // A plan this browser has seen decided is no longer waiting, though its request is still the
+  // transcript's last message.
   const mayDecide =
     scan.asksApproval &&
+    decisionOf(last?.latestPlanHash) === undefined &&
     planDecisionLock(last?.latestPlanAuthor, ctx.viewer ?? null, conv.membership) === null;
   if ((scan.asksQuestion || mayDecide) && !ctx.turn) {
     return result(
@@ -440,7 +444,7 @@ export const statusComputations = (): number => computations;
  * walks all conversations (the strip, the sidebar, the title, the switcher) recomputes one status
  * per token instead of all of them. Keyed on the identity of each input: the conversation (its
  * messages), its turn and held message (and the turns map while one is held, since its words count
- * them), the feed, the viewer, and the known-run maps.
+ * them), the feed, the viewer, the known-run maps and the decided plans.
  */
 export function statusOf(s: ChatState, id: string, viewing: boolean): ConversationStatus | null {
   const conv = Object.hasOwn(s.conversations, id) ? s.conversations[id] : undefined;
@@ -459,6 +463,8 @@ export function statusOf(s: ChatState, id: string, viewing: boolean): Conversati
     known.jobs,
     known.sessions,
     known.awaitingRequests,
+    // A plan decided here stops its row asking, though nothing in the transcript changed.
+    usePlanDecisions.getState().byHash,
   ];
   const hit = memos.get(key);
   if (hit && hit.deps.every((dep, i) => dep === deps[i])) return hit.status;

@@ -30,7 +30,7 @@ import type {
 import { mergeTranscript } from './transcript.ts';
 import { forgetLiveActivity, useKnownJobs } from './knownJobs.ts';
 import { runKey, seqNewer } from './runs.ts';
-import { forgetSidebarCollapsed, forgetStripHint } from './storageKeys.ts';
+import { forgetOpenTabs, forgetSidebarCollapsed, forgetStripHint } from './storageKeys.ts';
 import { forgetNotifyDetails, usePrefsStore } from './prefsStore.ts';
 import { useToasts } from './toasts.ts';
 import { useExhibitPane } from './exhibitPane.ts';
@@ -1441,6 +1441,7 @@ export function forgetLocalHistory(opts?: { stopped?: boolean; remote?: boolean 
   // groups were folded). Registered by the modules that own it, so this file imports none of them.
   for (const reset of historyResets) reset();
   forgetSidebarCollapsed();
+  forgetOpenTabs();
   forgetStripHint();
   // What the account's activity and the notices said belongs to the person who is leaving, and so
   // does their choice to see details in notifications (the next person's opt-in must not inherit it).

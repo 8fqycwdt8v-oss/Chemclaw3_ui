@@ -14,6 +14,7 @@ import { keys, queryClient } from '../api/queryClient.ts';
 import { STALE } from './AttentionStrip.tsx';
 import { useChatStore } from '../state/chatStore.ts';
 import { useKnownJobsRevision } from '../state/knownJobs.ts';
+import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import { projectsEnabled, useProjects } from '../state/projects.ts';
 import { refreshActivity, useActivitySnapshot } from '../state/activitySync.ts';
 import {
@@ -29,6 +30,7 @@ import { STATE_LABEL, StatusGlyph } from './chem/StatusGlyph.tsx';
 import { ProjectMonogram } from './chem/ProjectDot.tsx';
 import { LiveLine, OVERRUN_ANSWER_MS, stillRunning } from './LiveLine.tsx';
 import { RunProgress } from './RunProgress.tsx';
+import { BoardDecision, useBoardDecision } from './BoardDecision.tsx';
 import { formatElapsed, kindLabel, relativeTime } from '../lib/format.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
 import { useNow } from '../lib/ticker.ts';
@@ -81,16 +83,19 @@ function RunLine({ run }: { run: BoardItem['runs'][number] }): React.JSX.Element
   );
 }
 
-function ItemRow({
+export function ItemRow({
   item,
   showProject = false,
   showWhen = false,
+  onDecide,
 }: {
   item: BoardItem;
   /** Name the project: for rows lifted out of their project's card. */
   showProject?: boolean;
   /** Say when it ended, for the "while you were away" strip. */
   showWhen?: boolean;
+  /** Opens the decision dialog for a row that waits on a plan. */
+  onDecide?: (item: BoardItem) => void;
 }): React.JSX.Element {
   return (
     <li>
@@ -166,6 +171,11 @@ function ItemRow({
           )}
         </span>
       </Link>
+      {item.plan && onDecide && (
+        <div className="pb-2 pl-8">
+          <BoardDecision item={item} onOpen={onDecide} size="xs" />
+        </div>
+      )}
     </li>
   );
 }
@@ -225,18 +235,20 @@ function ProjectCard({ card }: { card: BoardCard }): React.JSX.Element {
 }
 
 /** The two sections that span the page: what needs the person, and what finished unseen. */
-function Strip({
+export function Strip({
   title,
   icon,
   tone,
   items,
   showWhen,
+  onDecide,
 }: {
   title: string;
   icon: React.ReactNode;
   tone: string;
   items: BoardItem[];
   showWhen: boolean;
+  onDecide?: (item: BoardItem) => void;
 }): React.JSX.Element | null {
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
@@ -254,7 +266,13 @@ function Strip({
       </h3>
       <ul className="mt-1 grid grid-cols-1 gap-x-4 lg:grid-cols-2">
         {shown.map((item) => (
-          <ItemRow key={item.id} item={item} showProject showWhen={showWhen} />
+          <ItemRow
+            key={item.id}
+            item={item}
+            showProject
+            showWhen={showWhen}
+            {...(onDecide ? { onDecide } : {})}
+          />
         ))}
       </ul>
       {items.length > 6 && (
@@ -343,7 +361,21 @@ export function greeting(at: Date, name?: string | null): string {
   return first ? `${part}, ${first}.` : `${part}.`;
 }
 
-export function ActivityBoard(): React.JSX.Element {
+/**
+ * The board's data and how it is kept fresh, for every screen that shows it (the board and the
+ * overview): the model from this browser's conversations and the account-wide snapshot, polled
+ * gently while the screen is open and in front, and the sentence saying which of the two it is.
+ */
+export function useBoard(): {
+  model: BoardModel;
+  totals: ReturnType<typeof boardTotals>;
+  source: string;
+  asked: boolean;
+  snapshot: ReturnType<typeof useActivitySnapshot.getState>['result'];
+  account: string | null | undefined;
+  /** The service is unreachable or its snapshot is not answering: the counts are last known. */
+  stale: boolean;
+} {
   const { auth, ready } = useAuth();
   const visible = useDocumentVisible();
   const enabled = useProjects(projectsEnabled);
@@ -360,6 +392,7 @@ export function ActivityBoard(): React.JSX.Element {
   // The cards as one string, so a token flush that changes nothing here renders nothing.
   // The runs the snapshot reports are counted by the status model, which the chat store cannot signal.
   useKnownJobsRevision();
+  usePlanDecisionsRevision();
   const key = useChatStore((s) =>
     JSON.stringify(boardModel(s, enabled ? projects : null, activity, Date.now())),
   );
@@ -387,6 +420,12 @@ export function ActivityBoard(): React.JSX.Element {
           ? 'The service did not answer, so this shows only what this browser knows.'
           : 'This browser only: work started in another tab or on another device is not shown.'
         : '';
+  return { model, totals, source, asked, snapshot, account: auth.account?.name, stale };
+}
+
+export function ActivityBoard(): React.JSX.Element {
+  const { model, totals, source, asked, snapshot, account, stale } = useBoard();
+  const decision = useBoardDecision();
   const empty = model.cards.length === 0 && model.needs.length === 0 && model.away.length === 0;
 
   return (
@@ -398,7 +437,7 @@ export function ActivityBoard(): React.JSX.Element {
         <h2 className="mb-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
           <Activity aria-hidden className="size-6" /> Activity
         </h2>
-        <p className="mb-1 text-base text-ink">{greeting(new Date(), auth.account?.name)}</p>
+        <p className="mb-1 text-base text-ink">{greeting(new Date(), account)}</p>
         {stale && (
           <p className="mb-1 inline-flex items-center gap-1 text-xs text-warn-ink">
             <TriangleAlert aria-hidden className="size-3.5" />
@@ -422,6 +461,7 @@ export function ActivityBoard(): React.JSX.Element {
           {asked || snapshot ? source : <Loading size="xs">Checking your other devices…</Loading>}
         </p>
 
+        {decision.dialog}
         {empty ? (
           <EmptyBoard complete={snapshot?.state === 'ok'} />
         ) : (
@@ -432,6 +472,7 @@ export function ActivityBoard(): React.JSX.Element {
               tone="border-warn/40 bg-warn-soft/40"
               items={model.needs}
               showWhen={false}
+              onDecide={decision.open}
             />
             <Strip
               title="Finished while you were away"

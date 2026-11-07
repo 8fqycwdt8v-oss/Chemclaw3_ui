@@ -36,3 +36,16 @@ export const STRIP_HINT_KEY = 'chemclaw.strip.hint';
 
 /** Remove every account's strip-hint flag. */
 export const forgetStripHint = (): void => forgetKeysUnder(STRIP_HINT_KEY);
+
+/**
+ * Which conversations are open as tabs, in order. Per account for the reason the folded groups
+ * are: the ids are this account's conversations, and a shared workstation must not carry one
+ * person's tabs to the next.
+ */
+export const OPEN_TABS_KEY = 'chemclaw.tabs';
+
+export const openTabsKey = (account: string | null | undefined): string =>
+  `${OPEN_TABS_KEY}.${account || 'anon'}`;
+
+/** Remove every account's open tabs, and any unscoped entry. */
+export const forgetOpenTabs = (): void => forgetKeysUnder(OPEN_TABS_KEY);

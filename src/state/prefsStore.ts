@@ -55,6 +55,7 @@ interface PrefsState {
 export const usePrefsStore = create<PrefsState>()((set) => ({
   drawStructures: read(),
   notifyDetails: read(detailsKey()),
+
   welcomeSeen: read(WELCOME_KEY),
 
   setWelcomeSeen(seen) {

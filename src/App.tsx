@@ -20,6 +20,7 @@ import { appShortcuts } from './hooks/appShortcuts.ts';
 import { setSwitcherOpener } from './state/switcherEvents.ts';
 import { useShortcuts, type Shortcut } from './hooks/useShortcuts.ts';
 import { Sidebar } from './components/Sidebar.tsx';
+import { useTabSync } from './state/tabSync.ts';
 import { TopBar } from './components/TopBar.tsx';
 import { MessageList } from './components/MessageList.tsx';
 import { Composer } from './components/Composer.tsx';
@@ -44,6 +45,9 @@ const ShortcutSheet = lazy(() =>
 
 const loadQuickSwitcher = () => import('./components/QuickSwitcher.tsx');
 const QuickSwitcher = lazy(() => loadQuickSwitcher().then((m) => ({ default: m.QuickSwitcher })));
+const TabStrip = lazy(() =>
+  import('./components/TabStrip.tsx').then((m) => ({ default: m.TabStrip })),
+);
 
 /**
  * Pull a transcript the server has and this browser does not. Only for `sessionOrigin === 'server'`
@@ -423,6 +427,7 @@ export function AppShell({
     return () => clearTimeout(timer);
   }, []);
   useMarkViewed(conversationId);
+  const tabCount = useTabSync(children ? undefined : conversationId);
 
   useVisualViewport();
   useRemoteTranscript(conversationId, rehydrateNonce);
@@ -469,6 +474,11 @@ export function AppShell({
           onShowShortcuts={() => setShowingShortcuts(true)}
           conversationId={children ? undefined : conversationId}
         />
+        {tabCount >= 2 && (
+          <Suspense fallback={null}>
+            <TabStrip activeId={children ? undefined : conversationId} />
+          </Suspense>
+        )}
         {/* The rail is a sibling of <main>, not inside it, and takes the same `conversationId` as the transcript. */}
         <div className="flex min-h-0 flex-1">
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">

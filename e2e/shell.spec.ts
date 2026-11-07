@@ -44,7 +44,11 @@ for (const width of [390, 320]) {
   });
 }
 
-test('a skip link is the first thing a keyboard reaches', async ({ page }) => {
+test('a skip link is the first thing a keyboard reaches', async ({ page, browserName }) => {
+  test.skip(
+    browserName === 'webkit',
+    'Safari\'s Tab skips links unless "Press Tab to highlight each item" is on (Option+Tab otherwise)',
+  );
   await page.goto('/');
   // The tab order only means anything once the app has rendered its controls.
   await expect(page.getByPlaceholder(/Ask about a reaction/)).toBeVisible();

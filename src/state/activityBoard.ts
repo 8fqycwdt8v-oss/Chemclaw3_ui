@@ -38,6 +38,21 @@ export interface BoardItem {
   elsewhere: boolean;
   /** The project it is filed in, so a row lifted out of its card still says whose it is. */
   project: { name: string; color: ProjectColor } | null;
+  /**
+   * Set when what the person owes is a decision on a plan (not a question or a failure): the plan
+   * as the conversation's own card holds it, so the decision made from here binds to the same
+   * revision. Nothing here is a decision itself; `BoardDecision` shows the conversation's card.
+   */
+  plan: BoardPlan | null;
+}
+
+export interface BoardPlan {
+  sessionId: string | null;
+  todos: string[] | null;
+  hash: string | null;
+  scope: string[] | null;
+  /** Absent: the plan streamed into this browser's own turn. `null`: the session owner's. */
+  author?: string | null;
 }
 
 export interface BoardCard {
@@ -167,6 +182,20 @@ export function boardModel(
       runs,
       elsewhere,
       project: project ? { name: project.name, color: project.color } : null,
+      plan:
+        lane === 'needs' &&
+        status.state === 'needs_you' &&
+        last &&
+        last.trace.some((e) => e.kind === 'approval_request') &&
+        !last.trace.some((e) => e.kind === 'question')
+          ? {
+              sessionId: conv.sessionId,
+              todos: last.latestPlan,
+              hash: last.latestPlanHash,
+              scope: last.latestPlanScope,
+              ...(last.latestPlanAuthor !== undefined ? { author: last.latestPlanAuthor } : {}),
+            }
+          : null,
     };
     if (lane === 'needs') {
       needs.push(item);

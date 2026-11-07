@@ -22,7 +22,7 @@ import { PlanStrip } from './PlanStrip.tsx';
 import { ActivityLine } from './ActivityLine.tsx';
 import { ResultBlock } from './ResultBlock.tsx';
 import { LazyExhibitCard as ExhibitCard } from './exhibits/lazy.tsx';
-import { ApprovalPrompt, QuestionPrompt } from './Prompts.tsx';
+import { QuestionPrompt } from './Prompts.tsx';
 import { prefill, prefillAndSend } from '../state/composerEvents.ts';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { useChatStore } from '../state/chatStore.ts';
@@ -44,6 +44,17 @@ const MAX_RESULT_BLOCKS = 3;
 /**
  * The welcome tour and example questions, in their own chunk: they are only for an empty
  * conversation, and the first-load budget (`scripts/check-bundle.mjs`) is for what every page needs.
+ */
+/**
+ * The plan approval, in its own chunk: only a turn that asks for a decision shows it, and by then
+ * the answer has taken longer to arrive than the chunk to load.
+ */
+const ApprovalPrompt = lazy(() =>
+  import('./ApprovalPrompt.tsx').then((m) => ({ default: m.ApprovalPrompt })),
+);
+
+/**
+ * The welcome tour (below)
  */
 const WelcomeTour = lazy(() =>
   import('./WelcomeTour.tsx').then((m) => ({ default: m.WelcomeTour })),
@@ -332,16 +343,25 @@ const AssistantBubble = memo(function AssistantBubble({
 
         {question && <QuestionPrompt question={question.question} options={question.options} />}
         {approval && (
-          <ApprovalPrompt
-            prompt={approval.prompt}
-            sessionId={sessionId}
-            // Stable identities: both come off the store's message and are replaced only by a new
-            // `plan` event, so passing them straight through does not re-run the card's effect.
-            planTodos={message.latestPlan}
-            planHash={message.latestPlanHash}
-            planScope={message.latestPlanScope}
-            planAuthor={message.latestPlanAuthor}
-          />
+          <Suspense
+            fallback={
+              <div
+                aria-hidden
+                className="mt-3 h-24 rounded-lg border border-warn/40 bg-warn-soft"
+              />
+            }
+          >
+            <ApprovalPrompt
+              prompt={approval.prompt}
+              sessionId={sessionId}
+              // Stable identities: both come off the store's message and are replaced only by a new
+              // `plan` event, so passing them straight through does not re-run the card's effect.
+              planTodos={message.latestPlan}
+              planHash={message.latestPlanHash}
+              planScope={message.latestPlanScope}
+              planAuthor={message.latestPlanAuthor}
+            />
+          </Suspense>
         )}
       </div>
 

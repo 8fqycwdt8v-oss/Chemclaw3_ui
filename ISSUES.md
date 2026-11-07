@@ -32,11 +32,12 @@ the per-conversation streams. What is not built:
   active project's own first page adds (`GET /sessions?project=`, read once per project for the
   twelve first), and what this browser holds; a project's conversations beyond that first page are
   not paged in its group, and the transcript cache still keeps 30.
-- The board, the attention strip's popovers and the sidebar rows only open a conversation. Approving
-  a plan, answering a question or retrying a failed answer from any of them (inline actions) is not
-  built. It needs a product and safety decision first (whether a plan may be approved without
-  opening the conversation, where the plan's scope and the author check are read), and then the
-  same confirmation and author checks as the conversation's own cards.
+- **Answering a question or retrying a failed answer from the board, the strip or the sidebar is
+  not built.** Those send a message, which belongs in its conversation (the composer's dry-run and
+  profile controls are there); they only open it. Deciding a _plan_ from the board and the overview
+  is built (`BoardDecision`): it shows the conversation's own plan card in a dialog, so the plan,
+  the tools approving authorises, both confirmations and the author rule are the same, and a
+  decision made there stops every row asking (`planDecisions`).
 - **Result headlines are in-app by default.** A row, the New popover and the board show the first
   line of an answer or a run's headline. An OS notification is generic until the person turns on
   "Show details in notifications" (stored per account): then its title is the event's and its body

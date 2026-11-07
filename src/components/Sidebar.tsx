@@ -21,6 +21,7 @@ import {
 import { useLocation, useNavigate } from 'react-router';
 import {
   Activity,
+  LayoutDashboard,
   BookOpen,
   ChevronDown,
   ChevronRight,
@@ -56,6 +57,7 @@ import { openSwitcher } from '../state/switcherEvents.ts';
 import { modKey } from '../hooks/useShortcuts.ts';
 import { ProjectMonogram } from '@/components/chem/ProjectDot';
 import { useKnownJobs, useKnownJobsRevision } from '../state/knownJobs.ts';
+import { usePlanDecisionsRevision } from '../state/planDecisions.ts';
 import { relativeTime } from '../lib/format.ts';
 import { logger } from '../lib/logger.ts';
 import { leaveConversation } from './MembersPanel.tsx';
@@ -944,6 +946,7 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
   const projects = useProjects((s) => s.projects);
   // The layout counts runs the activity snapshot reports, which the chat store cannot signal.
   useKnownJobsRevision();
+  usePlanDecisionsRevision();
   const layoutKey = useChatStore((s) =>
     sidebarLayoutKey(s, needle, visibleTab, enabled ? projects : null),
   );
@@ -1168,6 +1171,10 @@ export function SidebarBody({ onNavigate }: { onNavigate?: () => void }): React.
         {/* Non-conversation screens: the one that changes (Activity) stays in reach; the rest sit
             behind "More", which still carries the review count. */}
         <nav aria-label="Other views" className="flex flex-col gap-1">
+          {/* The day's start: what waits on the person and every conversation by project. */}
+          <SidebarLink to="/overview" icon={<LayoutDashboard />} onNavigate={onNavigate}>
+            Overview
+          </SidebarLink>
           {/* What is running and waiting across conversations; the count is the work in flight. */}
           <SidebarLink
             to="/activity"

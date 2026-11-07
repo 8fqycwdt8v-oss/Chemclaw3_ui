@@ -22,7 +22,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ApprovalPrompt } from '../src/components/Prompts.tsx';
+import { ApprovalPrompt } from '../src/components/ApprovalPrompt.tsx';
 import { api } from '../src/api/client.ts';
 import { ApiError } from '../src/api/errors.ts';
 import type { PlanStatus } from '../src/api/client.ts';

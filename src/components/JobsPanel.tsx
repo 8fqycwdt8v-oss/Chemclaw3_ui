@@ -79,7 +79,7 @@ function JobSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): React.JSX.Element {
-  const { auth } = useAuth();
+  const { auth, ready } = useAuth();
   const isReviewer = useIsReviewer();
   const [status, setStatus] = useState<DurableJobStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -147,7 +147,9 @@ function JobSheet({
     }
   };
 
-  if (open && loadedFor !== jobId) {
+  // Not before sign-in settles: a deep link opens the sheet while the placeholder provider still
+  // throws for every token, which would show "Could not obtain a valid session token".
+  if (open && ready && loadedFor !== jobId) {
     setLoadedFor(jobId);
     setNotice(null);
     load(jobId);

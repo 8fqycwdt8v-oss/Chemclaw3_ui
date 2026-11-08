@@ -216,7 +216,8 @@ test.describe('a shared session', () => {
     await expect(lastAnswer(bob.page).getByRole('button', { name: 'Approve plan' })).toBeEnabled();
 
     await openView(bob.page, /^Review queue\b/);
-    const row = bob.page.getByRole('listitem').filter({ hasText: tag });
+    // The main pane's row: the conversation tab strip lists the same title, so a page-wide match is two.
+    const row = bob.page.getByRole('main').getByRole('listitem').filter({ hasText: tag });
     await expect(row).toBeVisible();
     await expect(row.getByText(/^Shared by /)).toBeVisible();
   });

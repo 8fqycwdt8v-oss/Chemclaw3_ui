@@ -529,10 +529,18 @@ describe('the sealed sign-in cookie', () => {
 
 describe('an anonymous flood of sign-ins', () => {
   it('cannot stop a different browser from signing in, and keeps nothing on the server', async () => {
-    const flood = Array.from({ length: 1_500 }, () =>
-      fetch(`${stack.bffUrl}/auth/login`, { redirect: 'manual' }),
-    );
-    const answers = await Promise.all(flood);
+    // 1,500 sign-ins, sent in batches of 100: what is under test is the cap on *pending sign-ins*
+    // (a count the server keeps), not on simultaneous connections. All 1,500 at once overflow the
+    // listen queue of a macOS host (`kern.ipc.somaxconn` is 128, so the overflow is reset with
+    // ECONNRESET) and pass only on a Linux host, whose queue holds thousands.
+    const answers: Response[] = [];
+    for (let sent = 0; sent < 1_500; sent += 100) {
+      const batch = Array.from({ length: 100 }, () =>
+        fetch(`${stack.bffUrl}/auth/login`, { redirect: 'manual' }),
+      );
+      answers.push(...(await Promise.all(batch)));
+    }
+    expect(answers).toHaveLength(1_500);
     expect(answers.every((r) => r.status === 302)).toBe(true);
 
     const browser = freshBrowser();

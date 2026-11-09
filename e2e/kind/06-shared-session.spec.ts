@@ -15,6 +15,7 @@ import {
   expect,
   lastAnswer,
   newConversation,
+  openView,
   requireTwoPeople,
   runTag,
   say,
@@ -214,11 +215,9 @@ test.describe('a shared session', () => {
     await ask(bob.page, PLAN(tag));
     await expect(lastAnswer(bob.page).getByRole('button', { name: 'Approve plan' })).toBeEnabled();
 
-    await bob.page
-      .getByRole('navigation', { name: 'Other views' })
-      .getByRole('button', { name: /^Review queue\b/ })
-      .click();
-    const row = bob.page.getByRole('listitem').filter({ hasText: tag });
+    await openView(bob.page, /^Review queue\b/);
+    // The main pane's row: the conversation tab strip lists the same title, so a page-wide match is two.
+    const row = bob.page.getByRole('main').getByRole('listitem').filter({ hasText: tag });
     await expect(row).toBeVisible();
     await expect(row.getByText(/^Shared by /)).toBeVisible();
   });

@@ -27,7 +27,11 @@ test.use({
   },
 });
 
-test('a chain RDKit cannot name says a retry may differ, and offers none', async ({ page }) => {
+test('a chain RDKit cannot name says a retry may differ, and offers none', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'the stack limit is a V8 flag; only Chromium takes it');
   await page.goto('/');
   const box = page.getByLabel('Message');
   await box.focus();

@@ -11,6 +11,7 @@
  * which navigates to it and takes the draft and the app with it.
  */
 
+import { anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Composer } from '../src/components/Composer.tsx';
@@ -74,9 +75,12 @@ beforeEach(() => {
     activeId: CONVERSATION,
     drafts: {},
     sessionProfiles: {},
-    composerLock: false,
-    banner: null,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
   });
 });
 
@@ -201,6 +205,6 @@ describe('chemclaw:insert-structure', () => {
     });
 
     await waitFor(() => expect(useChatStore.getState().drafts[CONVERSATION]).toContain('CCO'));
-    expect(useChatStore.getState().streaming).toBeNull();
+    expect(anyTurn()).toBeNull();
   });
 });

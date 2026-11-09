@@ -14,7 +14,7 @@ import { useNewestRead } from '../hooks/useNewestRead.ts';
 import { queryClient, useApiInfiniteQuery } from '../api/queryClient.ts';
 import { jobsQuery } from '../api/queries.ts';
 import { relativeTime } from '../lib/format.ts';
-import { isTerminalJobStatus } from '../state/jobReconcile.ts';
+import { isTerminalJobStatus } from '../state/jobRules.ts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
@@ -79,7 +79,7 @@ function JobSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): React.JSX.Element {
-  const { auth } = useAuth();
+  const { auth, ready } = useAuth();
   const isReviewer = useIsReviewer();
   const [status, setStatus] = useState<DurableJobStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -147,7 +147,9 @@ function JobSheet({
     }
   };
 
-  if (open && loadedFor !== jobId) {
+  // Not before sign-in settles: a deep link opens the sheet while the placeholder provider still
+  // throws for every token, which would show "Could not obtain a valid session token".
+  if (open && ready && loadedFor !== jobId) {
     setLoadedFor(jobId);
     setNotice(null);
     load(jobId);
@@ -315,7 +317,7 @@ export function JobsPanel(): React.JSX.Element {
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
         <div>
-          <h2 className="mb-1 text-lg font-semibold tracking-tight">Durable runs</h2>
+          <h2 className="mb-1 text-lg font-semibold tracking-tight">Calculations</h2>
           <p className="text-sm text-ink-muted">
             Every calculation, campaign and report this service has run — with the reason each was
             launched, which is what makes an old one findable.

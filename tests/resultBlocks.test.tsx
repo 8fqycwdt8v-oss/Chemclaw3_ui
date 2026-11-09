@@ -13,6 +13,7 @@
  * how many it did not — a silent truncation would read as "that is all the turn stored".
  */
 
+import { anyBanner } from './turnProbes.ts';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
@@ -272,6 +273,6 @@ describe('a stored result becomes a block in the answer', () => {
     // Nothing asked for this read, so its failure raises no banner and leaves no broken card —
     // the step in the agent's work below still offers the same result and reports properly.
     await waitFor(() => expect(screen.queryByText('organic-azide')).toBeNull());
-    expect(useChatStore.getState().banner).toBeNull();
+    expect(anyBanner()).toBeNull();
   });
 });

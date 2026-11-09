@@ -95,7 +95,10 @@ test('the agent writes a table, the chemist corrects a cell, and the comparison 
 
   await expect(pane.getByRole('button', { name: 'Edit Yield (%), row 1: 85' })).toBeVisible();
   const picker = pane.getByRole('combobox', { name: 'Revision' });
-  await expect(picker.locator('option:checked')).toHaveText(/^r2 · you · \d\d:\d\d \(latest\)$/);
+  // The revision names its author and the note the cell edit wrote for the history.
+  await expect(picker.locator('option:checked')).toHaveText(
+    /^r2 · you · \d\d:\d\d — “Edited Yield \(%\) in row 1” \(latest\)$/,
+  );
   // A person's revision carries no transcription warning.
   await expect(pane.getByRole('note')).toHaveCount(0);
 
@@ -104,6 +107,22 @@ test('the agent writes a table, the chemist corrects a cell, and the comparison 
   const compare = pane.getByRole('region', { name: 'Compare revisions' });
   await expect(compare.getByText('rows[0].yield')).toBeVisible();
   await expect(compare).toContainText('1 change from revision 1 to revision 2');
+
+  // Delete it: asked first, with what goes, and then it is gone from the pane.
+  await pane.getByRole('button', { name: 'More for this artefact' }).click();
+  await page.getByRole('menuitem', { name: /^Delete/ }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('Solvent ranking for the amination');
+  await expect(confirm).toContainText('all 2 of its revisions');
+  const deleted = page.waitForRequest(
+    (request) =>
+      request.method() === 'DELETE' && /\/exhibits\/xb-[0-9a-f]{16}$/.test(request.url()),
+  );
+  await confirm.getByRole('button', { name: 'Delete artefact' }).click();
+  await deleted;
+  await expect(
+    pane.getByRole('heading', { name: 'Solvent ranking for the amination' }),
+  ).toHaveCount(0);
 });
 
 test('a report is watched being written, then becomes the artefact', async ({ page, isMobile }) => {
@@ -154,7 +173,7 @@ test('a 3D structure turns under the keyboard, reads as a table, and downloads a
   if (isMobile) {
     await page.getByRole('button', { name: 'Artefacts (2)' }).click();
   } else {
-    await page.getByRole('button', { name: 'Show artefacts: 2' }).click();
+    await page.getByRole('button', { name: 'Artefacts: 2' }).click();
   }
   const pane = isMobile
     ? page.getByRole('dialog', { name: 'Artefacts' })

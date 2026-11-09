@@ -1,8 +1,8 @@
 /**
  * What the pinned core contract (`contracts/core-openapi.json`) says, held against this UI.
  *
- * The wire types are generated from that document, so most of what a hand-mirror's test used to
- * check is true by construction. What is left is what generation cannot see:
+ * The wire types are generated from that document, so most of what a hand-written mirror would
+ * need checked is true by construction. What is left is what generation cannot see:
  *
  *  1. **The BFF whitelist and the requests this client makes against the routes the document
  *     declares.** A whitelist entry with no route is a dead button; a request the whitelist
@@ -29,7 +29,7 @@ import { ROUTES } from '../server/routes.ts';
 import { generate, loadPinned } from '../scripts/generate-api.mjs';
 import { useChatStore } from '../src/state/chatStore.ts';
 import type { AssistantMessage } from '../src/state/types.ts';
-import { EVENT_TYPES, STATED_READINGS, normalizeEvent } from '../shared/events.ts';
+import { EVENT_TYPES, JOB_OUTCOMES, STATED_READINGS, normalizeEvent } from '../shared/events.ts';
 import {
   decodeExhibitDiff,
   decodeExhibitList,
@@ -121,6 +121,33 @@ describe('the requests this client makes', () => {
     ).toEqual([]);
   });
 
+  it('read the files that name the base URL too, not a fixed list of three', () => {
+    const files = new Set(requests.map((request) => request.file));
+    // The activity, project and user-stream requests live in files the old list did not name.
+    expect(files.has('src/api/activity.ts')).toBe(true);
+    expect(files.has('src/api/projects.ts')).toBe(true);
+    expect(files.has('src/state/userStream.ts')).toBe(true);
+  });
+
+  it('include the multi-project requests, each checked against the contract and the whitelist', () => {
+    const called = new Set(requests.map((request) => `${request.method} ${request.template}`));
+    for (const route of [
+      'GET /activity',
+      'GET /events',
+      'GET /projects',
+      'POST /projects',
+      'PATCH /projects/{}',
+      'DELETE /projects/{}',
+      'PATCH /sessions/{}',
+      'GET /sessions',
+    ]) {
+      expect(called.has(route), `${route} is not found in the client's source`).toBe(true);
+      expect(registered.has(route), `${route} is not in the pinned contract`).toBe(true);
+      const [method, template] = route.split(' ') as [string, string];
+      expect(forwarded(method, template), `${route} is not forwarded by the BFF`).toBe(true);
+    }
+  });
+
   it('are read from source the way a wrong one would be', () => {
     // The assertions above pass over a tree that agrees today; this shows the reader can see a
     // request that does not.
@@ -180,6 +207,8 @@ const DISPOSITION = {
   job_completed: 'row',
   job_failed: 'row',
   awaiting_answer: 'other-consumer',
+  // The user stream's opening frame: a position and no news; the stream consumer reads it.
+  stream_ready: 'other-consumer',
   capability_degraded: 'message',
   note_recorded: 'row',
   approval_request: 'row',
@@ -356,6 +385,66 @@ describe('the lists this UI keeps match the document', () => {
     expect([...DESIGN_STATUSES].sort()).toEqual(
       [...schemas.StatusIn!.properties.status.enum].sort(),
     );
+  });
+});
+
+describe('what this UI reads off a response is declared by the document', () => {
+  const answers = (path: string, method: string): Schema => doc.paths[path][method].responses;
+  const lower = (headers: Schema): string[] =>
+    Object.keys(headers).map((name) => name.toLowerCase());
+
+  it('names the stream-cap marker on the 429 of /events, and the 501 that sends a client elsewhere', () => {
+    const events = answers('/events', 'get');
+    expect(lower(events['429'].headers)).toEqual(
+      expect.arrayContaining(['retry-after', 'x-chemclaw-stream-cap']),
+    );
+    expect(events['501']).toBeDefined();
+  });
+
+  it('names the budget scope header, closed to the two values it reads', () => {
+    const turn = answers('/sessions/{session_id}/messages', 'post')['429'].headers;
+    expect(lower(turn)).toContain('x-budget-scope');
+    expect(turn['X-Budget-Scope'].schema.enum).toEqual(['session', 'account']);
+  });
+
+  it('says on every activity snapshot whether the deployment keeps a record', () => {
+    expect(schemas.ActivityOut!.required).toContain('durable');
+    expect(schemas.ActivityOut!.properties.durable.type).toBe('boolean');
+  });
+
+  it('closes how a run ends that did not complete', () => {
+    expect(schemas.JobFailedEvent!.properties.outcome.enum).toEqual([...JOB_OUTCOMES]);
+  });
+
+  it('declares the 409 bodies the artefact writes are read by: a stale base and the cap', () => {
+    // The rebase prompt is built from `detail.code` and `detail.head_revision`.
+    const stale = schemas.StaleRevisionOut!.properties.detail;
+    const staleDetail = schemas[stale.$ref.split('/').pop()!]!;
+    expect(staleDetail.properties.code.const).toBe('stale_revision');
+    expect(staleDetail.properties.head_revision.type).toBe('integer');
+    // The session cap has its own error kind, keyed on the code.
+    const limit = schemas.ExhibitLimitOut!.properties.detail;
+    const limitDetail = schemas[limit.$ref.split('/').pop()!]!;
+    expect(limitDetail.properties.code.const).toBe('exhibit_limit');
+    expect(limitDetail.properties.message.type).toBe('string');
+
+    const body = (path: string): string =>
+      JSON.stringify(answers(path, 'post')['409'].content['application/json'].schema);
+    expect(body('/sessions/{session_id}/exhibits')).toContain('ExhibitLimitOut');
+    expect(body('/sessions/{session_id}/exhibits/{exhibit_id}/revisions')).toContain(
+      'StaleRevisionOut',
+    );
+    expect(body('/sessions/{session_id}/exhibits/{exhibit_id}/revisions')).toContain(
+      'ExhibitLimitOut',
+    );
+  });
+
+  it('declares the delete an artefact is removed by, and the op the other tabs hear it as', () => {
+    const removed = answers('/sessions/{session_id}/exhibits/{exhibit_id}', 'delete');
+    expect(removed['204']).toBeDefined();
+    expect(removed['403']).toBeDefined();
+    expect(removed['404']).toBeDefined();
+    expect(schemas.ExhibitEvent!.properties.op.enum).toContain('deleted');
   });
 });
 

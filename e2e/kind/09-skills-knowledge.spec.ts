@@ -10,6 +10,7 @@ import {
   NOTE_CHIP,
   newConversation,
   openTrace,
+  openView,
   realModel,
   runTag,
   say,
@@ -27,10 +28,7 @@ test('a skill of my own: kept, listed, read back, used on a turn, and removed', 
     `whenever a workup or the ${name} skill is mentioned.\n---\n\n` +
     `When reporting a workup, end the answer with the line "${codeWord}".\n`;
 
-  await page
-    .getByRole('navigation', { name: 'Other views' })
-    .getByRole('button', { name: 'Skills' })
-    .click();
+  await openView(page, 'Skills');
   await expect(page.getByRole('heading', { name: 'Yours', level: 2 })).toBeVisible();
   await page.getByLabel('Your skill, as a whole SKILL.md').fill(body);
   await page.getByRole('button', { name: 'Keep it' }).click();

@@ -6,7 +6,8 @@
  * the width is persisted.
  *
  * Auto-open: an artefact the agent creates during a turn opens the pane, unless the reader closed
- * it during that turn. `turnStarted` re-arms; `close` disarms.
+ * it during that conversation's turn. `turnStarted` re-arms; `close` disarms. Per conversation, so
+ * a turn starting in another one neither re-arms nor is silenced by a close made here.
  */
 
 import { create } from 'zustand';
@@ -20,11 +21,23 @@ import { MAX_EXHIBIT_REFS, type ExhibitRef } from '../../shared/exhibitConstants
 export const PANE_MIN_PX = 300;
 export const PANE_MAX_PX = 760;
 export const PANE_DEFAULT_PX = 420;
+/** What the column always leaves the transcript, whatever width was stored. */
+export const TRANSCRIPT_MIN_PX = 480;
 /** One arrow-key press. Shift+arrow moves four of these, the common "large step" convention. */
 export const PANE_STEP_PX = 16;
 
 export const clampWidth = (px: number): number =>
   Math.round(Math.min(PANE_MAX_PX, Math.max(PANE_MIN_PX, Number.isFinite(px) ? px : 0)));
+
+/** Tailwind's `lg`, where the pane is a column; below it the pane is a sheet. */
+const WIDE = '(min-width: 64rem)';
+const narrowNow = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  !window.matchMedia(WIDE).matches;
+
+/** What "Ask about this" did, so the pane can say it. */
+export type AddRefResult = 'added' | 'updated' | 'present' | 'full';
 
 /** Which half of the right column is showing. */
 export type PaneTab = 'artefacts' | 'index';
@@ -43,12 +56,21 @@ interface ExhibitPaneState {
    * leaks across sessions or artefacts (`revisionShown`).
    */
   focus: Record<string, PaneFocus>;
-  /** Set by a close and cleared at the start of a turn — see the module docstring. */
-  dismissedThisTurn: boolean;
+  /**
+   * Set by a close and cleared at the start of that conversation's next turn — see the module
+   * docstring. Keyed by conversation id.
+   */
+  dismissedThisTurn: Record<string, boolean>;
   /** Persisted, per account. */
   widthPx: number;
   /** Artefacts to attach to the next message, per conversation (`exhibit_refs`). Not persisted. */
   refs: Record<string, ExhibitRef[]>;
+  /**
+   * A deliberate open (a card's Open, a "My artefacts" row, the toggle) asked for focus to move into
+   * the pane; the artefact's heading takes it once drawn (`takeFocusRequest`). An auto-open never
+   * moves focus away from what the reader is typing.
+   */
+  focusRequested: boolean;
 
   /** Open the pane on one artefact — a card's Open, a "My artefacts" row. Never auto. */
   show: (sessionId: string, exhibitId: string, revision?: number) => void;
@@ -57,8 +79,11 @@ interface ExhibitPaneState {
    * cannot swap the document.
    */
   reveal: (sessionId: string, fallback: string) => void;
-  /** The reader closed it. Disarms the auto-open until the next turn. */
-  close: () => void;
+  /**
+   * The reader closed it while looking at `conversationId` (`null`: none). Disarms that
+   * conversation's auto-open until its next turn.
+   */
+  close: (conversationId: string | null) => void;
   setTab: (tab: PaneTab) => void;
   /** Show `revision` of one artefact in one session (`0` is the head). */
   setRevision: (sessionId: string, exhibitId: string, revision: number) => void;
@@ -68,22 +93,32 @@ interface ExhibitPaneState {
    */
   pin: (sessionId: string, exhibitId: string) => void;
   setWidth: (px: number) => void;
-  /** A turn began: the auto-open is re-armed. */
-  turnStarted: () => void;
+  /** A turn began in `conversationId`: its auto-open is re-armed. */
+  turnStarted: (conversationId: string) => void;
   /**
-   * The agent created an artefact: open on it unless closed this turn. Returns whether it opened.
+   * The agent created an artefact in `conversationId`: open on it unless closed this turn. Returns
+   * whether it opened.
    */
-  autoOpen: (sessionId: string, exhibitId: string) => boolean;
+  autoOpen: (sessionId: string, exhibitId: string, conversationId: string) => boolean;
   /**
    * The agent began drafting a document: open the column under the same rule (no focus to set yet).
    * Returns whether it opened.
    */
-  openForDraft: () => boolean;
+  openForDraft: (conversationId: string) => boolean;
   /** Put `exhibitId` in front for `sessionId` without opening anything — a turn's new artefact in
    *  a conversation that is not on screen, waiting for the reader to come back to it. */
   focusOnly: (sessionId: string, exhibitId: string) => void;
-  /** Add an artefact chip to a conversation's composer. False when it is already there or full. */
-  addRef: (conversationId: string, ref: ExhibitRef) => boolean;
+  /**
+   * Add an artefact chip to a conversation's composer. The same artefact at another revision
+   * replaces its chip (the reader is asking about what they see now); a full strip refuses.
+   */
+  addRef: (conversationId: string, ref: ExhibitRef) => AddRefResult;
+  /** Whether focus was asked for, clearing the request. */
+  takeFocusRequest: () => boolean;
+  /** A conversation was deleted: its chips and its session's focus go with it. */
+  dropConversation: (conversationId: string, sessionId: string | null) => void;
+  /** Every conversation was deleted. */
+  dropAll: () => void;
   removeRef: (conversationId: string, exhibitId: string) => void;
   /** A refused message's chips, put back — only where none have been attached since. */
   restoreRefs: (conversationId: string, refs: readonly ExhibitRef[]) => void;
@@ -160,29 +195,40 @@ export const useExhibitPane = create<ExhibitPaneState>()(
       sheetOpen: false,
       tab: 'artefacts',
       focus: {},
-      dismissedThisTurn: false,
+      dismissedThisTurn: {},
       widthPx: PANE_DEFAULT_PX,
       refs: {},
+      focusRequested: false,
 
+      // `sheetOpen` only where the sheet is the pane: set on a wide screen, it would slide a modal
+      // sheet open by itself the next time the window is made narrow.
       show(sessionId, exhibitId, revision = 0) {
         set((s) => ({
           open: true,
-          sheetOpen: true,
+          sheetOpen: narrowNow(),
           tab: 'artefacts',
+          focusRequested: true,
           focus: { ...s.focus, [sessionId]: { exhibitId, revision } },
         }));
       },
       reveal(sessionId, fallback) {
         set((s) => ({
           open: true,
-          sheetOpen: true,
+          sheetOpen: narrowNow(),
+          focusRequested: true,
           focus: s.focus[sessionId]
             ? s.focus
             : { ...s.focus, [sessionId]: { exhibitId: fallback, revision: 0 } },
         }));
       },
-      close() {
-        set({ open: false, sheetOpen: false, dismissedThisTurn: true });
+      close(conversationId) {
+        set((s) => ({
+          open: false,
+          sheetOpen: false,
+          ...(conversationId
+            ? { dismissedThisTurn: { ...s.dismissedThisTurn, [conversationId]: true } }
+            : {}),
+        }));
       },
       setTab(tab) {
         set({ tab });
@@ -205,11 +251,15 @@ export const useExhibitPane = create<ExhibitPaneState>()(
       setWidth(px) {
         set({ widthPx: clampWidth(px) });
       },
-      turnStarted() {
-        set({ dismissedThisTurn: false });
+      turnStarted(conversationId) {
+        set((s) => {
+          if (!s.dismissedThisTurn[conversationId]) return {};
+          const { [conversationId]: _re, ...rest } = s.dismissedThisTurn;
+          return { dismissedThisTurn: rest };
+        });
       },
-      autoOpen(sessionId, exhibitId) {
-        if (get().dismissedThisTurn) return false;
+      autoOpen(sessionId, exhibitId, conversationId) {
+        if (get().dismissedThisTurn[conversationId]) return false;
         // The column only — see `sheetOpen`.
         set((s) => ({
           open: true,
@@ -218,17 +268,44 @@ export const useExhibitPane = create<ExhibitPaneState>()(
         }));
         return true;
       },
-      openForDraft() {
-        if (get().dismissedThisTurn) return false;
+      openForDraft(conversationId) {
+        if (get().dismissedThisTurn[conversationId]) return false;
         set({ open: true, tab: 'artefacts' });
         return true;
       },
       addRef(conversationId, ref) {
         const current = refsOf(get(), conversationId);
-        if (current.length >= MAX_EXHIBIT_REFS) return false;
-        if (current.some((r) => r.exhibit_id === ref.exhibit_id)) return false;
+        const held = current.find((r) => r.exhibit_id === ref.exhibit_id);
+        if (held) {
+          if (held.revision === ref.revision) return 'present';
+          set((s) => ({
+            refs: {
+              ...s.refs,
+              [conversationId]: current.map((r) => (r === held ? ref : r)),
+            },
+          }));
+          return 'updated';
+        }
+        if (current.length >= MAX_EXHIBIT_REFS) return 'full';
         set((s) => ({ refs: { ...s.refs, [conversationId]: [...current, ref] } }));
+        return 'added';
+      },
+      takeFocusRequest() {
+        if (!get().focusRequested) return false;
+        set({ focusRequested: false });
         return true;
+      },
+      dropConversation(conversationId, sessionId) {
+        set((s) => {
+          const refs = { ...s.refs };
+          delete refs[conversationId];
+          const focus = { ...s.focus };
+          if (sessionId) delete focus[sessionId];
+          return { refs, focus };
+        });
+      },
+      dropAll() {
+        set({ refs: {}, focus: {} });
       },
       removeRef(conversationId, exhibitId) {
         set((s) => ({

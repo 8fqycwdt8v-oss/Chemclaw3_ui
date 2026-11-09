@@ -124,9 +124,13 @@ test('a citation-only ELN record says its structure was not given by the source'
     page,
     say(
       `[[e2e:cite]] ${tag} ${CITATION_ONLY}`,
-      `${tag}: Look up our ORD record suzuki-flow-hte-04620 from the Suzuki flow HTE import and ` +
-        'cite it by its record id exactly as the search returns it. Do not summarise it; just ' +
-        'cite it.',
+      // The note id as the UI shows it: a bare `suzuki-flow-hte-04620` names no source, so search
+      // cannot find it and a model cannot know the `reaction-eln-ord.` form (measured 2026-11-05).
+      // "Plain text" because the chip linkifier leaves inline code alone by design, and this test
+      // is about the record's tier, not about how a model formats an id (the test above is).
+      `${tag}: Open our ORD record ${CITATION_ONLY} from the Suzuki flow HTE import with ` +
+        'expand_note and cite it by that id, written as plain text without backticks. Do not ' +
+        'summarise it; just cite it.',
     ),
   );
   const chip = lastAnswer(page)
@@ -143,7 +147,11 @@ test('a citation-only record, read through the BFF, discloses its tier', async (
   // says "structure not given by the source". Read under the page's own session, through the BFF —
   // the same request `CitationChip` → `NoteSheet` makes.
   const { page } = alice;
-  const res = await page.request.get(`/api/notes/${CITATION_ONLY}`);
+  // `page.request` is a bare API client: the BFF refuses an `/api` call that lacks the CSRF header
+  // (GET included) once sign-in is enforced, and a browser's own fetch is what adds it in the app.
+  const res = await page.request.get(`/api/notes/${CITATION_ONLY}`, {
+    headers: { 'x-chemclaw-csrf': '1' },
+  });
   expect(res.status(), `GET /notes/${CITATION_ONLY}`).toBe(200);
   const body = await res.text();
   expect(body).toMatch(/structure not given by the source/i);

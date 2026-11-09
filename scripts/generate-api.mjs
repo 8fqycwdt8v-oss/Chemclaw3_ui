@@ -20,7 +20,7 @@
  * generated into something that quietly reads it wrong.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { argv, exit } from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -300,4 +300,4 @@ async function main() {
   }
 }
 
-if (argv[1] && resolve(argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(argv[1])) await main();

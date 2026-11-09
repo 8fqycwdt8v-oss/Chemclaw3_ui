@@ -60,8 +60,10 @@ beforeEach(() => {
     },
     order: [CONVERSATION],
     activeId: CONVERSATION,
-    composerLock: false,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
     drafts: {},
   });
 });
@@ -99,15 +101,18 @@ describe('the @artefact chips', () => {
   });
 
   it('stop at the service’s cap, and never hold one artefact twice', () => {
-    const add = (n: number): boolean =>
+    const add = (n: number, revision = 0) =>
       useExhibitPane.getState().addRef(CONVERSATION, {
         exhibit_id: `xb-${String(n).padStart(16, '0')}`,
-        revision: 0,
+        revision,
       });
-    expect(add(1)).toBe(true);
-    expect(add(1)).toBe(false);
-    for (let n = 2; n <= MAX_EXHIBIT_REFS; n += 1) expect(add(n)).toBe(true);
-    expect(add(99)).toBe(false);
+    expect(add(1)).toBe('added');
+    expect(add(1)).toBe('present');
+    for (let n = 2; n <= MAX_EXHIBIT_REFS; n += 1) expect(add(n)).toBe('added');
+    expect(add(99)).toBe('full');
+    // Asking again about a newer revision moves the chip to it, even with the strip full.
+    expect(add(1, 3)).toBe('updated');
+    expect(refsOf(useExhibitPane.getState(), CONVERSATION)[0]?.revision).toBe(3);
     expect(refsOf(useExhibitPane.getState(), CONVERSATION)).toHaveLength(MAX_EXHIBIT_REFS);
     // Per conversation: another one's composer is untouched.
     expect(refsOf(useExhibitPane.getState(), 'elsewhere')).toEqual([]);

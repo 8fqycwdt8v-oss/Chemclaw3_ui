@@ -24,7 +24,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { useChatStore } from '../src/state/chatStore.ts';
+import { persistedSlice, useChatStore } from '../src/state/chatStore.ts';
 import { ReviewQueue } from '../src/components/ReviewQueue.tsx';
 import type { CheckIn } from '../src/api/client.ts';
 import { stubFetch } from './helpers.ts';
@@ -185,7 +185,7 @@ describe('the check-in store', () => {
     // outcome must not: a stored `failed` would outlive the failure, and a stored `ready` would
     // outlive the evidence for it — the next page claims again.
     useChatStore.getState().addCheckIns([row()]);
-    const persisted = useChatStore.persist.getOptions().partialize?.(useChatStore.getState());
+    const persisted = persistedSlice(useChatStore.getState());
     expect(persisted).toHaveProperty('checkIns');
     expect(persisted).not.toHaveProperty('checkInClaim');
   });
@@ -203,9 +203,7 @@ describe('the check-in store', () => {
     // Aged out on the same clock as the digest feed, never on having been seen: an unread check-in
     // is exactly the one whose loss the sweep exists to prevent.
     useChatStore.getState().addCheckIns([row()]);
-    const persisted = useChatStore.persist.getOptions().partialize?.(useChatStore.getState()) as {
-      checkIns: unknown[];
-    };
+    const persisted = persistedSlice(useChatStore.getState());
     expect(persisted.checkIns).toHaveLength(1);
   });
 });

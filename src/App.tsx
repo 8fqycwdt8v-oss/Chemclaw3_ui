@@ -3,7 +3,7 @@
  * not-found panel appear inside the normal chrome.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from './auth/AuthContext.tsx';
 import { useChatStore } from './state/chatStore.ts';
@@ -11,20 +11,43 @@ import { api } from './api/client.ts';
 import { logger } from './lib/logger.ts';
 import { useJobStreams } from './hooks/useJobStreams.ts';
 import { useJobNotifications } from './hooks/useJobNotifications.ts';
+import { pollActivity } from './state/activitySync.ts';
+import { useDocumentVisible } from './lib/visibility.ts';
+import { useKnownJobs } from './state/knownJobs.ts';
+import { useMarkViewed } from './hooks/useConversationStatus.ts';
 import { useVisualViewport } from './hooks/useVisualViewport.ts';
+import { appShortcuts } from './hooks/appShortcuts.ts';
+import { setSwitcherOpener } from './state/switcherEvents.ts';
 import { useShortcuts, type Shortcut } from './hooks/useShortcuts.ts';
-import { ShortcutSheet } from './components/ShortcutSheet.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
+import { useTabSync } from './state/tabSync.ts';
 import { TopBar } from './components/TopBar.tsx';
 import { MessageList } from './components/MessageList.tsx';
-import { JobFeed } from './components/JobFeed.tsx';
 import { Composer } from './components/Composer.tsx';
 import { RightColumn } from './components/exhibits/RightColumn.tsx';
 // The transcript→messages mapping lives in its own module, tested against real payloads.
 import { transcriptToMessages } from './state/transcript.ts';
 import { resumeInterruptedTurn } from './state/sendMessage.ts';
+import { useToasts } from './state/toasts.ts';
+import { MAX_PARALLEL_TURNS, interruptedKey, runningTurnCount } from './state/turns.ts';
 import { followSharedConversation } from './state/sharedSync.ts';
+import { pendingPlacementKey } from './state/projects.ts';
 import { useMembers } from './components/MembersPanel.tsx';
+
+const Toasts = lazy(() => import('./components/Toasts.tsx').then((m) => ({ default: m.Toasts })));
+const JobFeed = lazy(() =>
+  import('./components/JobFeed.tsx').then((m) => ({ default: m.JobFeed })),
+);
+
+const ShortcutSheet = lazy(() =>
+  import('./components/ShortcutSheet.tsx').then((m) => ({ default: m.ShortcutSheet })),
+);
+
+const loadQuickSwitcher = () => import('./components/QuickSwitcher.tsx');
+const QuickSwitcher = lazy(() => loadQuickSwitcher().then((m) => ({ default: m.QuickSwitcher })));
+const TabStrip = lazy(() =>
+  import('./components/TabStrip.tsx').then((m) => ({ default: m.TabStrip })),
+);
 
 /**
  * Pull a transcript the server has and this browser does not. Only for `sessionOrigin === 'server'`
@@ -56,14 +79,17 @@ function useRemoteTranscript(conversationId: string | undefined, nonce: number):
         remote = await api.getMessages(sessionId, auth);
       } catch (err) {
         if (!cancelled) {
-          useChatStore.getState().setBanner({
-            kind: 'warn',
-            text:
-              err instanceof Error
-                ? `Could not load this conversation’s earlier messages: ${err.message}`
-                : 'Could not load this conversation’s earlier messages.',
-            action: 'retry',
-          });
+          useChatStore.getState().setBanner(
+            {
+              kind: 'warn',
+              text:
+                err instanceof Error
+                  ? `Could not load this conversation’s earlier messages: ${err.message}`
+                  : 'Could not load this conversation’s earlier messages.',
+              action: 'retry',
+            },
+            conversationId,
+          );
         }
         return;
       }
@@ -121,25 +147,60 @@ function useRemoteTranscript(conversationId: string | undefined, nonce: number):
 }
 
 /**
- * Pick up an answer a reload interrupted, for the conversation on screen. Separate from
- * `useRemoteTranscript`, which runs only for an empty conversation. Torn down on navigation.
+ * Pick up every answer a reload interrupted, not only the one on screen: each was a turn running on
+ * the service, and the service drops a turn's deferred unload stop only when its page reattaches.
+ * The conversation on screen goes first, then the most recently used; each follows live while this
+ * browser has a free turn slot and polls the transcript after that. Separate from
+ * `useRemoteTranscript`, which runs only for an empty conversation.
  */
-function useResumeInterruptedTurn(conversationId: string | undefined): void {
+function useResumeInterruptedTurns(): void {
   const { auth, ready } = useAuth();
-  // A boolean, not the message: this must fire when a conversation *acquires* an interrupted turn
-  // (a reload, or switching into one) and never again on the token flushes that follow.
-  const interrupted = useChatStore((s) =>
-    conversationId
-      ? (s.conversations[conversationId]?.messages.some(
-          (m) => m.role === 'assistant' && m.interruptedByReload,
-        ) ?? false)
-      : false,
-  );
+  const activeId = useChatStore((s) => s.screenId ?? undefined);
+  // One primitive, so token flushes (which replace `conversations` every frame) change nothing and
+  // the effect fires only when a conversation acquires or loses an interrupted turn.
+  const interrupted = useChatStore((s) => interruptedKey(s, activeId));
+  /** The recovery each conversation was given, so a new arrival does not restart the others. */
+  const started = useRef(new Map<string, () => void>());
 
   useEffect(() => {
-    if (!ready || !conversationId || !interrupted) return;
-    return resumeInterruptedTurn(conversationId, auth);
-  }, [auth, ready, conversationId, interrupted]);
+    if (!ready) return;
+    const ids = interrupted ? interrupted.split(',') : [];
+    // A recovery is left to finish when its conversation moves on (a new message makes the cut-off
+    // answer no longer the newest): it re-checks the message before writing, and stopping it here
+    // would leave "interrupted" on the old one for good.
+    for (const id of ids) {
+      if (started.current.has(id)) continue;
+      const free = runningTurnCount(useChatStore.getState()) < MAX_PARALLEL_TURNS;
+      const stop = resumeInterruptedTurn(id, auth, { follow: free });
+      if (stop) started.current.set(id, stop);
+    }
+  }, [auth, ready, interrupted]);
+
+  useEffect(
+    () => () => {
+      for (const stop of started.current.values()) stop();
+      started.current.clear();
+    },
+    [],
+  );
+}
+
+/**
+ * File a conversation in its project once it has a session to file: a placement chosen on a new
+ * conversation (inherited, or moved before the first message) cannot be written earlier.
+ */
+function usePlacementSync(): void {
+  const { auth, ready } = useAuth();
+  const pending = useChatStore((s) => pendingPlacementKey(s.conversations));
+  useEffect(() => {
+    if (!ready || !pending) return;
+    // A write the service did not answer stays pending; it is asked again after a growing wait.
+    const stop = new AbortController();
+    void import('./state/placementRetry.ts').then((m) =>
+      m.keepFlushingPlacements(auth, stop.signal),
+    );
+    return () => stop.abort();
+  }, [auth, ready, pending]);
 }
 
 /**
@@ -262,12 +323,52 @@ function useAwaitingBadge(): void {
           .syncAwaiting(
             next.requests.filter((r) => r.state === 'waiting').map((r) => r.request_id),
           );
+        useKnownJobs
+          .getState()
+          .setAwaitingRequests(next.requests.filter((r) => r.state === 'waiting'));
       })
       .catch(() => {
         awaitingRead = false;
         logger.warn('pending.read_failed', {});
       });
   }, [auth, ready]);
+}
+
+/**
+ * Read the account's activity snapshot gently while this tab is in front, whichever tab holds the
+ * streams: a turn running in another tab or on another device is on no stream, and this is how the
+ * sidebar and the board come to show it. A hidden tab reads nothing; coming back reads at once.
+ */
+function useActivityPoll(): void {
+  const { auth, ready } = useAuth();
+  const visible = useDocumentVisible();
+  useEffect(() => {
+    if (!ready || !visible) return;
+    const controller = new AbortController();
+    void pollActivity(auth, controller.signal);
+    return () => controller.abort();
+  }, [auth, ready, visible]);
+}
+
+/**
+ * The work that belongs to the page, not to a screen: it keeps running while the person moves
+ * between conversations and panels, and restarts for neither. Mounted once by the layout route
+ * around every screen of the app (`Standing` in `routes.tsx`), so a route change does not remount
+ * it (an election join, a stream or a poll restarting per navigation).
+ */
+export function useStandingWork(): void {
+  useResumeInterruptedTurns();
+  useDigests();
+  useCheckIns();
+  useAwaitingBadge();
+  usePlacementSync();
+  // Watches several conversations, not just the one on screen: a job launched in one and completing
+  // while the chemist reads another is the case the feature exists for.
+  useJobStreams();
+  useActivityPoll();
+  // Title badge, and a notification if they opted in. A completion that lands while the tab is
+  // backgrounded is the case this whole path exists for.
+  useJobNotifications();
 }
 
 export function AppShell({
@@ -280,91 +381,120 @@ export function AppShell({
 }): React.JSX.Element {
   const [rehydrateNonce, setRehydrateNonce] = useState(0);
   const [showingShortcuts, setShowingShortcuts] = useState(false);
+  // The sheet's chunk is fetched the first time it is asked for, and stays mounted after.
+  const [sheetLoaded, setSheetLoaded] = useState(false);
+  if (showingShortcuts && !sheetLoaded) setSheetLoaded(true);
   const navigate = useNavigate();
+
+  // The switcher chunk loads the first time it is asked for; each opening starts from an empty
+  // query (`switcherRun` keys it).
+  const [switcher, setSwitcher] = useState({ loaded: false, open: false, run: 0 });
 
   // Held in a memo so the listener is bound once rather than on every render of the shell.
   const shortcuts = useMemo<Shortcut[]>(
-    () => [
-      {
-        key: 'k',
-        mod: true,
-        label: 'New conversation',
-        run: () => {
-          const id = useChatStore.getState().createConversation();
-          void navigate(`/c/${id}`);
-        },
-      },
-      {
-        key: '/',
-        mod: true,
-        label: 'Search conversations',
-        // Two copies of the sidebar exist (column and drawer); focus the one that is visible
-        // (`offsetParent`).
-        run: () => {
-          const boxes = Array.from(
-            document.querySelectorAll<HTMLInputElement>('[data-conversation-search]'),
-          );
-          (boxes.find((box) => box.offsetParent !== null) ?? boxes[0])?.focus();
-        },
-      },
-      {
-        key: 'j',
-        mod: true,
-        label: 'Write a message',
-        run: () => document.getElementById('composer')?.focus(),
-      },
-      {
-        key: '?',
-        shift: true,
-        label: 'Show this list',
-        run: () => setShowingShortcuts(true),
-      },
-    ],
+    () =>
+      appShortcuts({
+        navigate: (to) => void navigate(to),
+        openSwitcher: () => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 })),
+        showShortcuts: () => setShowingShortcuts(true),
+      }),
     [navigate],
   );
   useShortcuts(shortcuts);
+  const toasting = useToasts((s) => s.items.length > 0);
+  // The finished-jobs band loads when the conversation on screen has a result to show, and then stays
+  // (its undo lives in it). Its place is held while the chunk arrives, so nothing moves.
+  const anyFinished = useChatStore((s) =>
+    s.jobFeed.some((j) => !j.dismissed && s.screenId !== null && j.conversationId === s.screenId),
+  );
+  const [feedLoaded, setFeedLoaded] = useState(false);
+  if (anyFinished && !feedLoaded) setFeedLoaded(true);
+  // The sidebar's search field opens the switcher too.
+  useEffect(
+    () =>
+      setSwitcherOpener(() => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 }))),
+    [],
+  );
+  // Warm the switcher as soon as the app is idle, so the first Mod+K opens without a wait and
+  // keys typed straight after it are not lost to a chunk still arriving.
+  useEffect(() => {
+    const warm = (): void => void loadQuickSwitcher().catch(() => undefined);
+    if (window.requestIdleCallback) {
+      const handle = window.requestIdleCallback(warm, { timeout: 1_500 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = setTimeout(warm, 1_000);
+    return () => clearTimeout(timer);
+  }, []);
+  useMarkViewed(conversationId);
+  const tabCount = useTabSync(children ? undefined : conversationId);
 
   useVisualViewport();
   useRemoteTranscript(conversationId, rehydrateNonce);
-  useResumeInterruptedTurn(conversationId);
   useSharedConversationSync(conversationId);
-  useDigests();
-  useCheckIns();
-  useAwaitingBadge();
-  // Watches several conversations, not just this one: a job launched in one and completing while
-  // the chemist reads another is the case the feature exists for.
-  useJobStreams();
-  // Title badge, and a notification if they opted in. A completion that lands while the tab is
-  // backgrounded is the case this whole path exists for.
-  useJobNotifications();
 
   // What the banner's Retry does: clear it and let the transcript read run again.
   const onRetry = useCallback(() => {
+    const { screenId } = useChatStore.getState();
+    useChatStore.getState().setBanner(null, screenId ?? undefined);
     useChatStore.getState().setBanner(null);
     setRehydrateNonce((n) => n + 1);
   }, []);
 
   return (
-    <div className="flex h-full">
-      <ShortcutSheet
-        shortcuts={shortcuts}
-        open={showingShortcuts}
-        onOpenChange={setShowingShortcuts}
-      />
+    <div className="relative flex h-full overflow-hidden">
+      {sheetLoaded && (
+        <Suspense fallback={null}>
+          <ShortcutSheet
+            shortcuts={shortcuts}
+            open={showingShortcuts}
+            onOpenChange={setShowingShortcuts}
+          />
+        </Suspense>
+      )}
+      {switcher.loaded && (
+        <Suspense fallback={null}>
+          <QuickSwitcher
+            key={switcher.run}
+            open={switcher.open}
+            onOpenChange={(open) => setSwitcher((v) => ({ ...v, open }))}
+          />
+        </Suspense>
+      )}
+      {toasting && (
+        <Suspense fallback={null}>
+          <Toasts />
+        </Suspense>
+      )}
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onRetry={onRetry} conversationId={children ? undefined : conversationId} />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <TopBar
+          onRetry={onRetry}
+          onOpenSwitcher={() => setSwitcher((v) => ({ loaded: true, open: true, run: v.run + 1 }))}
+          onShowShortcuts={() => setShowingShortcuts(true)}
+          conversationId={children ? undefined : conversationId}
+        />
+        {tabCount >= 2 && (
+          <Suspense fallback={null}>
+            <TabStrip activeId={children ? undefined : conversationId} />
+          </Suspense>
+        )}
         {/* The rail is a sibling of <main>, not inside it, and takes the same `conversationId` as the transcript. */}
         <div className="flex min-h-0 flex-1">
-          <main className="flex min-w-0 flex-1 flex-col">
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             {children ??
               (conversationId && (
                 <>
                   {/* Keyed so switching conversations resets the window, the scroll pin and the
                       scroll position together, rather than three effects racing to do it. */}
                   <MessageList key={conversationId} conversationId={conversationId} />
-                  <JobFeed />
                   <Composer conversationId={conversationId} />
+                  {/* Below the composer, so it never stands above a decision in the transcript. */}
+                  {feedLoaded && (
+                    <Suspense fallback={<div aria-hidden className="h-9 shrink-0" />}>
+                      <JobFeed />
+                    </Suspense>
+                  )}
                 </>
               ))}
           </main>

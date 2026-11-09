@@ -58,6 +58,11 @@ export type ApiErrorKind =
    */
   | 'exhibit_limit'
   /**
+   * 422 on an artefact write: the service refused the spec, title or note. Re-kinded by the
+   * artefact writes, since the status alone means `message_too_long` on the turn route.
+   */
+  | 'invalid_spec'
+  /**
    * 422 on the turn route about the attached artefact references (unknown, or too many), not the
    * text. Re-kinded by `streamTurn`, which knows it sent references.
    */
@@ -72,6 +77,12 @@ export type ApiErrorKind =
    * refusal.
    */
   | 'rate_limited'
+  /**
+   * 429 `too many concurrent turns for this user`: the per-user cap on running turns, counting
+   * queued messages and detached turns. Carries a `Retry-After`, but is a different thing from the
+   * rate limiter: the message is held and sent when a slot frees, not shown as a failure.
+   */
+  | 'actor_turn_cap'
   /**
    * Admission control shed the turn (a 503 before the stream, or an in-stream `at_capacity`).
    * Retryable.
@@ -97,6 +108,12 @@ export type ApiErrorKind =
    * question goes back to the composer.
    */
   | 'queue_cancelled'
+  /**
+   * 429 with `X-Chemclaw-Stream-Cap: 1`: the account already holds the service's maximum of open
+   * event streams. Nothing is spent and nothing failed; the turn or run is unaffected, so read the
+   * transcript instead of attaching.
+   */
+  | 'stream_cap'
   /**
    * `stream_lagged`: this view fell behind and was cut off; the turn runs on. Reattach or read the
    * transcript.
@@ -136,13 +153,20 @@ export class ApiError extends Error {
   readonly correlationId: string;
   /** Seconds to wait before retrying, from `Retry-After`; zero when none was sent. */
   readonly retryAfterSeconds: number;
+  /** For `budget_exhausted`: which budget is spent, when the service says. */
+  readonly budgetScope: 'session' | 'account' | undefined;
 
   constructor(
     kind: ApiErrorKind,
     message: string,
     status?: number,
     /** Overrides the kind-derived default; the service may know better about one failure. */
-    options?: { retryable?: boolean; correlationId?: string; retryAfterSeconds?: number },
+    options?: {
+      retryable?: boolean;
+      correlationId?: string;
+      retryAfterSeconds?: number;
+      budgetScope?: 'session' | 'account';
+    },
   ) {
     super(message);
     this.name = 'ApiError';
@@ -152,6 +176,7 @@ export class ApiError extends Error {
       options?.retryable ?? (kind === 'capacity' || kind === 'network' || kind === 'rate_limited');
     this.correlationId = options?.correlationId ?? '';
     this.retryAfterSeconds = options?.retryAfterSeconds ?? 0;
+    this.budgetScope = options?.budgetScope;
   }
 }
 
@@ -197,6 +222,9 @@ export function retryAfterSeconds(header: string | null | undefined): number | n
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
+/** The per-user turn cap's `detail` (`troubleshooting.md`: "too many concurrent turns for this user"). */
+const ACTOR_TURN_CAP = /too many concurrent turns/i;
+
 /**
  * Map an HTTP failure to a typed error. A 429 with `Retry-After` is the refilling rate limiter;
  * without one it is a spent budget. `correlationId` is carried on every branch so every banner has
@@ -216,6 +244,13 @@ export function errorFromStatus(
    * default.
    */
   code?: string,
+  /**
+   * The response's `X-Budget-Scope` (`session` or `account`), which only a spent budget carries.
+   * Anything else reads as "not said".
+   */
+  budgetScope?: string | null,
+  /** The response's `X-Chemclaw-Stream-Cap`: `1` marks a 429 as the open-stream cap. */
+  streamCap?: string | null,
 ): ApiError {
   const options = correlationId ? { correlationId } : undefined;
   // Only the reattach route answers 410, and only with this code. A 410 without it is not a
@@ -286,6 +321,25 @@ export function errorFromStatus(
         options,
       );
     case 429: {
+      // Before the `Retry-After` branch: the cap sends one too. Matched by its sentence, since the
+      // service gives it no code.
+      if (ACTOR_TURN_CAP.test(detail ?? '')) {
+        return new ApiError(
+          'actor_turn_cap',
+          'Too many of your answers are running at once.',
+          429,
+          { ...options, retryAfterSeconds: retryAfterSeconds(retryAfter) ?? 0 },
+        );
+      }
+      // The stream cap sends no `Retry-After` and is not a spent budget: tell them apart first.
+      if (streamCap?.trim() === '1') {
+        return new ApiError(
+          'stream_cap',
+          'Too many live views are open for your account.',
+          429,
+          options,
+        );
+      }
       // The header's presence picks the kind; parsing only supplies the number. An unreadable value
       // is still a rate limit, shown without a countdown.
       if (retryAfter?.trim()) {
@@ -297,11 +351,12 @@ export function errorFromStatus(
           { ...options, retryAfterSeconds: retryAfterSeconds(retryAfter) ?? 0 },
         );
       }
+      const scope = budgetScope?.trim().toLowerCase();
       return new ApiError(
         'budget_exhausted',
         detail || 'The usage budget for this service is exhausted.',
         429,
-        options,
+        scope === 'session' || scope === 'account' ? { ...options, budgetScope: scope } : options,
       );
     }
     case 503:
@@ -349,13 +404,17 @@ export function errorFromEvent(event: {
   code: string;
   retryable: boolean;
   correlation_id: string;
+  scope?: 'session' | 'account' | null | undefined;
 }): ApiError {
   const options = { retryable: event.retryable, correlationId: event.correlation_id };
   switch (event.code) {
     case 'budget_exhausted':
       // Can lock the composer, but only if the event says it is not retryable (older services send
       // a shed turn here with `retryable=true`).
-      return new ApiError('budget_exhausted', event.message, undefined, options);
+      return new ApiError('budget_exhausted', event.message, undefined, {
+        ...options,
+        ...(event.scope ? { budgetScope: event.scope } : {}),
+      });
     case 'at_capacity':
       // Shed: "not now". Same kind as the front door's 503.
       return new ApiError('capacity', event.message, undefined, options);

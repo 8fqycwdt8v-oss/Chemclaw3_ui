@@ -1,7 +1,9 @@
 /**
  * Linkify the agent's citations. Ids arrive as plain text in the answer, so they are found in the
- * markdown AST; a remark plugin, unlike a regex over HTML, leaves code fences, inline code and link
- * text alone.
+ * markdown AST; a remark plugin, unlike a regex over HTML, leaves code fences and link text alone.
+ * Inline code is linked only when the whole span is exactly one id (`rxn-amide-edc`): models wrap
+ * the ids they cite in backticks, and an id so wrapped is still a citation (owner decision
+ * 2026-11-06). A span holding anything more (`expand_note("rxn-1")`) stays code.
  */
 
 import { visit, SKIP } from 'unist-util-visit';
@@ -9,6 +11,11 @@ import type { Node, Parent } from 'unist';
 
 interface TextNode extends Node {
   type: 'text';
+  value: string;
+}
+
+interface InlineCodeNode extends Node {
+  type: 'inlineCode';
   value: string;
 }
 
@@ -57,6 +64,9 @@ const PATTERNS: { kind: string; re: RegExp }[] = [
 
 const combined = new RegExp(PATTERNS.map((p) => p.re.source).join('|'), 'g');
 
+/** One citation id and nothing else: what an inline code span must hold to become a chip. */
+const wholeId = new RegExp(`^(?:${PATTERNS.map((p) => p.re.source).join('|')})$`);
+
 // `report-` is both a note and a job prefix. Classify job-shaped ids first: `PATTERNS` order only
 // governs tokenising, this order breaks the tie.
 const CLASSIFICATION_ORDER = ['job', 'note'] as const;
@@ -83,6 +93,22 @@ export const CITE_HREF = '#cite/';
  */
 export function remarkCitations() {
   return (tree: Node): void => {
+    visit(
+      tree,
+      'inlineCode',
+      (node: InlineCodeNode, index: number | undefined, parent: Parent | undefined) => {
+        if (!parent || index === undefined || parent.type === 'link') return;
+        const token = node.value.trim();
+        if (!wholeId.test(token)) return;
+        const link: LinkNode = {
+          type: 'link',
+          url: `${CITE_HREF}${kindOf(token)}/${token}`,
+          children: [{ type: 'text', value: token } as TextNode],
+        };
+        parent.children.splice(index, 1, link as Parent['children'][number]);
+        return [SKIP, index + 1];
+      },
+    );
     visit(tree, 'text', (node: TextNode, index: number | undefined, parent: Parent | undefined) => {
       if (!parent || index === undefined) return;
       // Never rewrite inside code or an existing link.

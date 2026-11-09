@@ -9,14 +9,15 @@
  * says whose each question was.
  */
 
+import { anyBanner } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { api, type PlanStatus } from '../src/api/client.ts';
 import { queryClient } from '../src/api/queryClient.ts';
-import { ApprovalPrompt, planDecisionLock } from '../src/components/Prompts.tsx';
+import { ApprovalPrompt, planDecisionLock } from '../src/components/ApprovalPrompt.tsx';
 import { senderOf } from '../src/components/MessageList.tsx';
-import { MembersPanel } from '../src/components/MembersPanel.tsx';
+import { MembersPanel } from '../src/components/MembersPanelBody.tsx';
 import { SidebarBody, adoptShared } from '../src/components/Sidebar.tsx';
 import { newConversation, useChatStore } from '../src/state/chatStore.ts';
 import { transcriptToMessages } from '../src/state/transcript.ts';
@@ -60,8 +61,8 @@ beforeEach(() => {
     order: [],
     activeId: null,
     drafts: {},
-    banner: null,
-    streaming: null,
+    banners: {},
+    accountBanner: null,
   });
 });
 
@@ -249,11 +250,16 @@ describe('the sidebar', () => {
     seed({ owner: OWNER });
     mount();
 
+    // The menu opens asynchronously (Radix portal + focus handling). Testing Library's 1 s default
+    // is enough alone but not inside the full parallel suite on the shared CI runner, where this
+    // case failed with "Unable to find role=menuitem" while passing in isolation. A longer ceiling
+    // only waits longer when the machine is slow; it does not weaken the assertion.
+    const slow = { timeout: 5000 };
     fireEvent.pointerDown(
-      await screen.findByRole('button', { name: /Actions for Amination work-up/ }),
+      await screen.findByRole('button', { name: /Actions for Amination work-up/ }, slow),
       { button: 0, ctrlKey: false },
     );
-    expect(await screen.findByRole('menuitem', { name: /Leave conversation/ })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: /Leave conversation/ }, slow)).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /Branch/ })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /Delete/ })).toBeNull();
   });
@@ -358,7 +364,7 @@ describe('sending into a conversation somebody else owns', () => {
       false,
     );
     expect(useChatStore.getState().conversations[id]?.sessionId).toBe(SID);
-    const banner = useChatStore.getState().banner;
+    const banner = anyBanner();
     expect(banner?.text).toMatch(/no longer have access to this shared conversation/);
     // And no "start a fresh session", which would leave the shared conversation just the same.
     expect(banner?.action).toBeUndefined();
@@ -368,6 +374,6 @@ describe('sending into a conversation somebody else owns', () => {
     restore = stubFetch(() => json(409, { detail: 'a turn is already running' })).restore;
     const id = seed({ owner: OWNER });
     await sendMessage({ conversationId: id, text: 'next', auth });
-    expect(useChatStore.getState().banner?.action).toBe('retry');
+    expect(anyBanner()?.action).toBe('retry');
   });
 });

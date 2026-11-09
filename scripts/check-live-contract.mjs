@@ -18,7 +18,7 @@
  * documents, not their bytes.
  */
 
-import { resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { argv, env, exit } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { readCopy } from './lib/contractLock.mjs';
@@ -100,4 +100,4 @@ async function main() {
   );
 }
 
-if (argv[1] && resolve(argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(argv[1])) await main();

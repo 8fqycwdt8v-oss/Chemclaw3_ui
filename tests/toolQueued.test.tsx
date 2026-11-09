@@ -50,10 +50,13 @@ describe('a queued tool call', () => {
       conversations: {},
       order: [],
       activeId: null,
-      composerLock: false,
-      banner: null,
+      turns: {},
+      budgetLocked: {},
+      accountLock: false,
+      heldSends: {},
+      banners: {},
+      accountBanner: null,
       jobFeed: [],
-      streaming: null,
     });
   });
 

@@ -17,7 +17,12 @@ import { MemoryRouter } from 'react-router';
 import type { Digest } from '../src/api/client.ts';
 
 vi.mock('../src/auth/AuthContext.tsx', () => {
-  const value = { auth: { getAccessToken: async () => null, mode: 'dev' }, ready: true };
+  const value = {
+    auth: { getAccessToken: async () => null, mode: 'dev', account: null },
+    ready: true,
+    refresh: () => undefined,
+    failure: null,
+  };
   return { useAuth: () => value, useIsReviewer: () => true };
 });
 
@@ -106,13 +111,16 @@ describe('Reset app', () => {
         new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }),
       )) as typeof fetch;
     try {
-      const { SidebarBody } = await import('../src/components/Sidebar.tsx');
+      // Reached from the account menu in the top bar.
+      const { TopBar } = await import('../src/components/TopBar.tsx');
       render(
         <MemoryRouter>
-          <SidebarBody />
+          <TopBar />
         </MemoryRouter>,
       );
-      fireEvent.click(await screen.findByRole('button', { name: 'Reset app' }));
+      const account = await screen.findByRole('button', { name: /Account and build details/ });
+      fireEvent.pointerDown(account, { button: 0, ctrlKey: false });
+      fireEvent.click(await screen.findByRole('menuitem', { name: /Reset app/ }));
       fireEvent.click(await screen.findByRole('button', { name: 'Reset everything' }));
     } finally {
       globalThis.fetch = original;
@@ -176,5 +184,46 @@ describe('stored notices past the age cutoff', () => {
     expect(written).toContain('FRESH-JOB');
     expect(written).not.toContain('STALE-DIGEST');
     expect(written).not.toContain('STALE-JOB');
+  });
+});
+
+describe('a read mark missing on one side of the fold', () => {
+  const MARK = Date.now() - 2_000;
+  const cases: [string, number | undefined, number | undefined, number | undefined][] = [
+    // [case, ours, theirs, written]
+    ['theirs is missing: ours is written', MARK, undefined, MARK],
+    ['ours is missing: theirs is written', undefined, MARK, MARK],
+    ['both are missing: none is written', undefined, undefined, undefined],
+  ];
+
+  it.each(cases)('%s', async (_name, ours, theirs, written) => {
+    const { store, useChatStore, flushChatPersistence, markDiskChanged } = await freshStore();
+    const id = useChatStore.getState().createConversation();
+    useChatStore.setState((s) => ({
+      conversations: {
+        ...s.conversations,
+        [id]: { ...s.conversations[id]!, lastViewedAt: ours } as never,
+      },
+    }));
+    // What another tab left on disk for the same conversation.
+    store.set(
+      KEY,
+      JSON.stringify({
+        version: 3,
+        state: {
+          conversations: {
+            [id]: { ...useChatStore.getState().conversations[id], lastViewedAt: theirs },
+          },
+          order: [id],
+        },
+      }),
+    );
+    markDiskChanged();
+    flushChatPersistence();
+
+    const disk = JSON.parse(store.get(KEY) ?? '{}') as {
+      state: { conversations: Record<string, { lastViewedAt?: number }> };
+    };
+    expect(disk.state.conversations[id]?.lastViewedAt).toBe(written);
   });
 });

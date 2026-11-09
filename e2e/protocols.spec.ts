@@ -28,6 +28,8 @@ test('the protocol list is reachable from the shell and opens a document', async
 }) => {
   await page.goto('/');
   await openSidebar(page, isMobile);
+  // Behind "More": the views that outlive a conversation share one disclosure.
+  await page.getByRole('button', { name: /^More/ }).click();
   await page.getByRole('button', { name: 'Experiment protocols' }).click();
 
   await expect(page).toHaveURL(/\/protocols$/);

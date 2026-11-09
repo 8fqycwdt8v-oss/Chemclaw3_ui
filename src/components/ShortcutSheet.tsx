@@ -7,7 +7,7 @@
  * following — the failure a hand-written help panel has is that it describes last month's keys.
  */
 
-import { describeShortcut, type Shortcut } from '../hooks/useShortcuts.ts';
+import { describeShortcut, modKey, type Shortcut } from '../hooks/useShortcuts.ts';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 
 export function ShortcutSheet({
@@ -26,8 +26,9 @@ export function ShortcutSheet({
           <div>
             <h2 className="text-sm font-semibold">Keyboard shortcuts</h2>
             <p className="mt-1 text-xs text-ink-muted">
-              None of these fire while you are typing, so a compound name with a{' '}
-              <span className="font-mono">k</span> in it is safe.
+              While you are typing, only switching, Stop and the jumps to what needs you work, and
+              only with {modKey()} held (the Alt chords too, except on a Mac, where Option moves the
+              caret), so a compound name with a <span className="font-mono">k</span> in it is safe.
             </p>
           </div>
           <dl className="flex flex-col gap-2">
@@ -43,7 +44,11 @@ export function ShortcutSheet({
           <p className="text-xs text-ink-muted">
             {/* Said rather than bound: Radix owns Escape for every sheet, dialog and menu here, and
                 a global handler would race them. Stop is a visible control and stays one. */}
-            Escape closes whatever is open. Stopping a turn is the button beside the composer.
+            Escape closes whatever is open. Stop is also the button beside the composer.
+          </p>
+          <p className="text-xs text-ink-muted">
+            In the conversation list the arrow keys, Home and End move between rows, and Shift+F10
+            (or the menu key) opens the actions of the row you are on.
           </p>
         </div>
       </SheetContent>

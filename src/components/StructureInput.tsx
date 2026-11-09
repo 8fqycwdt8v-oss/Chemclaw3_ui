@@ -31,6 +31,9 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Loading } from '@/components/chem/Feedback';
 import { Molecule } from './Molecule.tsx';
+import { STRUCTURE_FILE, TOO_COMPLEX_EXPLANATION } from './structureText.ts';
+
+export { STRUCTURE_FILE, TOO_COMPLEX_EXPLANATION };
 
 /**
  * What RDKit said about one particular string (`of`). "Checking" is derived from `of` not matching
@@ -75,18 +78,6 @@ function checkOf(raw: string, verdict: Verdict | null): Check {
 const DEBOUNCE_MS = 180;
 
 export const FIELD_PLACEHOLDER = 'Paste SMILES, drop a .mol or .sdf, or draw it';
-
-/**
- * What both checking surfaces say about a molecule RDKit read and could not name; each appends one
- * clause of its own. The limit is the JS stack at the moment of the call, so a second check may
- * differ — said plainly, with no retry button (`scripts/measure-rdkit-rangeerror.mjs`;
- * `tests/rdkitTooComplex.test.tsx`, `e2e/rdkit-too-complex.spec.ts`).
- */
-export const TOO_COMPLEX_EXPLANATION =
-  'RDKit read this as a molecule and then ran out of stack naming it, so it is too complex to ' +
-  'name here. Nothing is wrong with it as chemistry: it is a limit of the JavaScript stack at ' +
-  'the moment of the check rather than of the structure, so checking the same structure again ' +
-  'may give a different answer.';
 
 /** `n record` / `n records`. */
 const recordCount = (n: number): string => `${n} record${n === 1 ? '' : 's'}`;
@@ -137,12 +128,6 @@ export function recordsNote(
  */
 export const SKETCHER_ALTERNATIVE =
   'Drawing needs a pointer. Cancel to paste SMILES or drop a MOL or SDF file instead — every route ends at the same structure, confirmed the same way.';
-
-/**
- * Structure file extensions this panel reads; shared with the composer's drop routing. Checked here
- * because the picker's `accept=` does not filter drops.
- */
-export const STRUCTURE_FILE = /\.(mol|sdf|mdl)$/i;
 
 /**
  * The largest structure file read; the whole file is parsed, so the bound is stated to the chemist

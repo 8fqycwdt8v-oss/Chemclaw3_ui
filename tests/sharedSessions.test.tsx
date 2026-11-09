@@ -250,11 +250,16 @@ describe('the sidebar', () => {
     seed({ owner: OWNER });
     mount();
 
+    // The menu opens asynchronously (Radix portal + focus handling). Testing Library's 1 s default
+    // is enough alone but not inside the full parallel suite on the shared CI runner, where this
+    // case failed with "Unable to find role=menuitem" while passing in isolation. A longer ceiling
+    // only waits longer when the machine is slow; it does not weaken the assertion.
+    const slow = { timeout: 5000 };
     fireEvent.pointerDown(
-      await screen.findByRole('button', { name: /Actions for Amination work-up/ }),
+      await screen.findByRole('button', { name: /Actions for Amination work-up/ }, slow),
       { button: 0, ctrlKey: false },
     );
-    expect(await screen.findByRole('menuitem', { name: /Leave conversation/ })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: /Leave conversation/ }, slow)).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /Branch/ })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /Delete/ })).toBeNull();
   });

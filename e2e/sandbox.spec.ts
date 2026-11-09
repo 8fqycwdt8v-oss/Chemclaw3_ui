@@ -196,7 +196,8 @@ test.describe('WebRTC', () => {
       await expect(probe('parent')).toHaveText(/^blocked: SecurityError/);
       // No `allow-top-navigation`, no `allow-popups`.
       await expect(probe('top')).toHaveText(/^blocked: SecurityError/);
-      await expect(probe('popup')).toHaveText('blocked: null');
+      // `window.open` returns null in Chromium and WebKit; Firefox throws InvalidAccessError.
+      await expect(probe('popup')).toHaveText(/^blocked: (null|InvalidAccessError)$/);
       // The prelude: the constructors are gone from the content's realm, so the probe's attempt
       // threw. Defence in depth only — see the residual in this file's header.
       await expect(probe('rtc')).toHaveText(/^blocked: TypeError/);
@@ -261,6 +262,10 @@ test('a running page cannot open a connection through resource hints', async ({
   test.skip(
     browserName === 'webkit',
     'WebKit opens the socket for preconnect and fetch-preload hints whatever the CSP says (ISSUES.md)',
+  );
+  test.skip(
+    browserName === 'firefox',
+    'headless Firefox opens no speculative connection even on a page without a policy, so the control below cannot hold',
   );
   // One TCP port, so one project at a time; hint handling is not viewport-dependent.
   test.skip(isMobile, 'the TCP listener is a single port');

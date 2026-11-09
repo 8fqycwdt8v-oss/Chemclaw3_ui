@@ -46,7 +46,7 @@ services:
       POSTGRES_SEEDS: postgres
 
   temporal-ui:
-    image: temporalio/ui:2.31.2
+    image: temporalio/ui:2.58.1
     depends_on:
       - temporal
     environment:

@@ -31,6 +31,11 @@ import { spawnSync } from 'node:child_process';
 
 const TAG = process.env.IMAGE_TAG ?? 'chemclaw3-ui:ci';
 const PORT = Number(process.env.CONTAINER_PORT ?? 8080);
+// Where the published port binds and where it is probed from. Both default to loopback, which is right when the
+// job runs on the Docker host; a job that itself runs in a container (Gitea runner) reaches the host's published
+// port through the host gateway, so there the bind is 0.0.0.0 and the probe goes to host.docker.internal.
+const BIND_HOST = process.env.CONTAINER_BIND_HOST ?? '127.0.0.1';
+const PROBE_HOST = process.env.CONTAINER_PROBE_HOST ?? '127.0.0.1';
 const NAME = process.env.CONTAINER_NAME ?? 'chemclaw3-ui-gate';
 const REQUIRED = process.env.CI_REQUIRE_CONTAINER === '1';
 
@@ -101,7 +106,7 @@ const started = run(runner, [
   '--name',
   NAME,
   '-p',
-  `127.0.0.1:${PORT}:8080`,
+  `${BIND_HOST}:${PORT}:8080`,
   '-e',
   'AUTH_MODE=dev',
   '-e',
@@ -118,7 +123,7 @@ if (started.status !== 0) {
   process.exit(1);
 }
 
-const served = run(process.execPath, ['scripts/check-serving.mjs', `http://127.0.0.1:${PORT}`]);
+const served = run(process.execPath, ['scripts/check-serving.mjs', `http://${PROBE_HOST}:${PORT}`]);
 if (served.status !== 0) {
   console.error(
     '\ncheck-container: the container is up but does not serve what it must. Its log:\n',

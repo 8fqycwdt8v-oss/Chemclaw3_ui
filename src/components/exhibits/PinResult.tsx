@@ -16,9 +16,10 @@ import { useState } from 'react';
 import { Pin } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext.tsx';
 import { api } from '../../api/client.ts';
-import { keys, queryClient, useApiQuery } from '../../api/queryClient.ts';
+import { useApiQuery } from '../../api/queryClient.ts';
 import { exhibitsQuery } from '../../api/queries.ts';
 import { useExhibitPane } from '../../state/exhibitPane.ts';
+import { refreshExhibitReads } from '../../state/exhibitEvents.ts';
 import { Button } from '@/components/ui/button';
 
 export function PinResult({
@@ -45,7 +46,8 @@ export function PinResult({
         auth,
       );
       setState('pinned');
-      void queryClient.invalidateQueries({ queryKey: keys.exhibits(sessionId) });
+      // The pane waits for the list to hold the new artefact rather than falling back to another.
+      void refreshExhibitReads(sessionId, made.exhibit_id);
       useExhibitPane.getState().show(sessionId, made.exhibit_id);
     } catch (err) {
       setState({ failed: err instanceof Error ? err.message : 'The result could not be pinned.' });

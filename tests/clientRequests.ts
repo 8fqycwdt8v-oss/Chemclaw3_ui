@@ -7,8 +7,8 @@
  * site, so `tsc` holds the keys and the required fields.
  */
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import ts from 'typescript';
 
 /**
@@ -58,13 +58,27 @@ export interface ClientRequest {
   line: number;
 }
 
-/** The files that can build a request to the service. `src/lib/logger.ts` is deliberately out:
- *  it posts to `/api/client-events`, which is the BFF's own route and has no upstream at all. */
-const REQUEST_SOURCES = [
-  'src/api/client.ts',
-  'src/api/streamTurn.ts',
-  'src/hooks/useJobStreams.ts',
-];
+/**
+ * The files that can build a request to the service: everything under `src/api/`, and any other
+ * file under `src/` that names the service's base URL (which it must to reach the service at all,
+ * as `tests/pathEncoding.test.ts` reads the tree). `src/lib/logger.ts` is deliberately out: it posts
+ * to `/api/client-events`, which is the BFF's own route and has no upstream at all.
+ */
+export function requestSources(dir = 'src', out: string[] = []): string[] {
+  for (const entry of readdirSync(resolve(process.cwd(), dir), { withFileTypes: true })) {
+    const relative = join(dir, entry.name);
+    if (entry.isDirectory()) requestSources(relative, out);
+    else if (/\.tsx?$/.test(entry.name) && relative !== 'src/lib/logger.ts') {
+      if (
+        relative.startsWith('src/api/') ||
+        readFileSync(resolve(process.cwd(), relative), 'utf8').includes('apiBase')
+      ) {
+        out.push(relative);
+      }
+    }
+  }
+  return out;
+}
 
 /**
  * A call's path argument as a template, or `null` if it is not a path this client sends.
@@ -111,7 +125,7 @@ function pathTemplate(node: ts.Expression): string | null {
  */
 export function clientRequests(override?: SourceOverride): ClientRequest[] {
   const out: ClientRequest[] = [];
-  for (const relative of override ? Object.keys(override) : REQUEST_SOURCES) {
+  for (const relative of override ? Object.keys(override) : requestSources()) {
     const file = parse(
       relative,
       override?.[relative] ?? readFileSync(resolve(process.cwd(), relative), 'utf8'),
@@ -126,7 +140,18 @@ export function clientRequests(override?: SourceOverride): ClientRequest[] {
       }
       if (ts.isCallExpression(node)) {
         const isOpen = node.expression.getText(file).endsWith('.open');
-        const pathArg = isOpen ? node.arguments[1] : node.arguments[0];
+        // `request(auth, 'PATCH', '/projects/…', body)`: the method and path come second and third.
+        const verbSecond = node.arguments[1];
+        const asHelper =
+          node.expression.getText(file) === 'request' &&
+          verbSecond !== undefined &&
+          ts.isStringLiteral(verbSecond) &&
+          /^[A-Z]+$/.test(verbSecond.text);
+        const pathArg = asHelper
+          ? node.arguments[2]
+          : isOpen
+            ? node.arguments[1]
+            : node.arguments[0];
         const template = pathArg ? pathTemplate(pathArg) : null;
         if (template !== null) {
           const options = node.arguments.find((arg): arg is ts.ObjectLiteralExpression =>
@@ -135,8 +160,9 @@ export function clientRequests(override?: SourceOverride): ClientRequest[] {
           const verb = node.arguments[0];
           const { line } = file.getLineAndCharacterOfPosition(node.getStart(file));
           out.push({
-            method:
-              isOpen && verb && ts.isStringLiteral(verb)
+            method: asHelper
+              ? (verbSecond as ts.StringLiteral).text
+              : isOpen && verb && ts.isStringLiteral(verb)
                 ? verb.text
                 : options
                   ? requestMethod(options)

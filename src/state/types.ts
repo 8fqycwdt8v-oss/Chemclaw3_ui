@@ -123,7 +123,7 @@ export interface TraceEntry {
     endedAt?: number;
   };
   /** `reason` may legitimately be empty; the service does not always have one. */
-  jobFailure?: { jobId: string; reason: string };
+  jobFailure?: { jobId: string; reason: string; cancelled?: boolean };
   question?: { question: string; options: string[] };
   note?: { noteId: string; reference: string };
   approval?: { prompt: string };
@@ -286,7 +286,22 @@ export interface Conversation {
   sessionOrigin: 'local' | 'server';
   title: string;
   createdAt: number;
+  /**
+   * Bumped by every store write to the conversation, token flushes included. It decides which copy
+   * wins in the cross-tab merge; never sort or compare "newest" on it (`lastActivityAt`).
+   */
   updatedAt: number;
+  /**
+   * When the person last sent here or created it, and nothing else: the sidebar's order and the
+   * watch set rank on it, because `updatedAt` moves on every token and would reorder rows while
+   * two answers stream. Absent on conversations stored before v4 (read as `updatedAt`).
+   */
+  lastActivityAt?: number;
+  /**
+   * When the person last had this conversation in front of them with the tab visible. Anything
+   * that ended after it is unread. Absent reads as `updatedAt`, so nothing is unread on upgrade.
+   */
+  lastViewedAt?: number;
   messages: ChatMessage[];
   /**
    * The server session was replaced mid-conversation, so the agent no longer remembers the turns
@@ -299,9 +314,65 @@ export interface Conversation {
    * owner's, so those controls are hidden.
    */
   membership?: { owner: string | null };
+  /**
+   * The person's own project for this conversation (`api/projects.ts`), as the service last said or
+   * as chosen here and not yet written. Absent or `null`: no project.
+   */
+  projectId?: string | null;
+  /** The choice in `projectId` is not on the service yet (no session to file, or a write pending). */
+  projectPending?: true;
+  /** The person named it: the first message no longer renames the conversation. */
+  customTitle?: true;
 }
 
+/**
+ * Why a conversation cannot take a message right now: `turn_in_flight` while its own turn runs,
+ * `budget_exhausted` for a spent budget. Derived (`composerLockFor`), never stored.
+ */
 export type ComposerLock = false | 'turn_in_flight' | 'budget_exhausted';
+
+/**
+ * One turn this browser is running or following, per conversation. `stop` and `abandon` are the
+ * turn's own closures, so the store can stop it without importing the orchestrator.
+ */
+export interface LiveTurn {
+  conversationId: string;
+  messageId: string;
+  abort: AbortController;
+  /**
+   * Stop the turn on the server, then abort the local stream. Aborting alone would leave the turn
+   * running, since the backend detaches on disconnect. The promise settles when the server has
+   * answered the stop.
+   */
+  stop: () => Promise<void> | void;
+  /**
+   * The same cancellation sent while the document is discarded: only a `keepalive` request
+   * survives navigation. See `src/state/sendMessage.ts`.
+   */
+  abandon: () => void;
+  /** When the turn began, for "answering for 0:42". */
+  startedAt: number;
+  /**
+   * The turn is followed through `GET /turn/stream` (a reload's recovery), which holds one of the
+   * account's few stream slots; a live POST does not.
+   */
+  watching?: boolean;
+}
+
+/**
+ * A message the service's per-user turn cap (or this browser's count of it) turned away. It is
+ * held here, not refused, and sent when a slot frees. Only primitives: the auth handle and
+ * attachments live with the timer in `heldSends.ts`.
+ */
+export interface HeldSend {
+  text: string;
+  /** When the person pressed Send; the oldest is released first. */
+  since: number;
+  /** Not before this instant (`Retry-After`, then backoff), or `null` to wait for a local slot. */
+  retryAt: number | null;
+  /** How many times the service has turned it away. */
+  attempts: number;
+}
 
 export interface Banner {
   kind: 'error' | 'warn' | 'info';
@@ -312,4 +383,6 @@ export interface Banner {
    * mistaken for a spent budget.
    */
   retryAfterSeconds?: number;
+  /** When that wait ends (epoch ms); set by `setBanner` so the countdown survives a remount. */
+  retryUntil?: number;
 }

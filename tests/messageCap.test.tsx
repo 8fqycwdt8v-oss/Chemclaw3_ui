@@ -62,9 +62,12 @@ function seedStore(): void {
     activeId: CONVERSATION,
     drafts: {},
     sessionProfiles: {},
-    composerLock: false,
-    banner: null,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
   });
 }
 

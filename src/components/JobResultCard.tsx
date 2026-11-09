@@ -4,9 +4,9 @@
  * assumed; an unknown shape renders just the id.
  */
 
-import { CircleX, FileText } from 'lucide-react';
+import { Ban, CircleAlert, CircleX, FileText } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import type { JobSummary } from '../../shared/events.ts';
+import type { JobOutcome, JobSummary } from '../../shared/events.ts';
 import { EXHIBIT_ID_RE } from '../../shared/exhibitConstants.ts';
 import { keys, queryClient } from '../api/queryClient.ts';
 import { formatEnergy } from '../lib/format.ts';
@@ -64,9 +64,12 @@ export function JobResultCard({
   summary,
   sessionId = null,
   conversationId = null,
+  showId = true,
 }: {
   jobId: string;
   summary: JobSummary | undefined;
+  /** Whether the run's id is printed (a trace row keeps it for a ticket; a band names the kind). */
+  showId?: boolean;
   /** The session the job belongs to — what "Open report" opens the artefact in. */
   sessionId?: string | null;
   /** The conversation holding that session, when the card may be shown outside it. */
@@ -82,11 +85,12 @@ export function JobResultCard({
   return (
     <>
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        {/* The id stays the sole content of its element: it is what a chemist copies into a
-            ticket, and what the job tests match exactly. */}
-        <span className="font-mono text-2xs text-ink-muted">{jobId}</span>
+        <span className="text-sm font-medium">Calculation finished</span>
         {converged === true && <Badge tone="ok">converged</Badge>}
         {converged === false && <Badge tone="warn">not converged</Badge>}
+        {/* Second line, quiet: the id is what a chemist copies into a ticket, not what they read.
+            It stays the sole content of its element, which the job tests match exactly. */}
+        {showId && <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>}
       </div>
 
       {smiles && <Molecule smiles={smiles} className="my-1" />}
@@ -111,16 +115,40 @@ export function JobResultCard({
 export function JobFailureCard({
   jobId,
   reason,
+  outcome = 'failed',
+  showId = true,
 }: {
   jobId: string;
   reason: string;
+  /** See `JobResultCard`. */
+  showId?: boolean;
+  /** How it ended. Only `failed` is a failure; the person's own stop and an unrecorded end are not. */
+  outcome?: JobOutcome;
 }): React.JSX.Element {
+  if (outcome !== 'failed') {
+    const stopped = outcome === 'cancelled';
+    const Icon = stopped ? Ban : CircleAlert;
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Icon
+          aria-hidden
+          className={`size-3.5 shrink-0 ${stopped ? 'text-ink-muted' : 'text-warn-ink'}`}
+        />
+        <span className="text-sm font-medium">
+          {stopped ? 'Calculation cancelled' : 'Calculation ended — no result recorded'}
+        </span>
+        <Badge tone={stopped ? 'neutral' : 'warn'}>{stopped ? 'cancelled' : 'no result'}</Badge>
+        {showId && <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>}
+      </div>
+    );
+  }
   return (
     <>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <CircleX aria-hidden className="size-3.5 shrink-0 text-danger-ink" />
-        <span className="font-mono text-2xs text-ink-muted">{jobId}</span>
+        <span className="text-sm font-medium">Calculation failed</span>
         <Badge tone="danger">failed</Badge>
+        {showId && <span className="basis-full font-mono text-2xs text-ink-muted">{jobId}</span>}
       </div>
       <p className="text-2xs text-danger-ink">
         {reason.trim() ||

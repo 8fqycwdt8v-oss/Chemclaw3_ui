@@ -39,9 +39,14 @@ export type Loosen<T, K extends keyof T> = Omit<T, K> & { [P in K]?: T[P] };
 
 /* ── sessions and transcripts ────────────────────────────────────────────── */
 
+/**
+ * `turn_running`, `jobs_running` and `project_id` are absent from a service that predates them:
+ * read `project_id` by key presence (`'project_id' in row`), since `null` is "unfiled" and absent
+ * is "not said".
+ */
 export type SessionSummary = Loosen<
   Served<Schemas['SessionSummary']>,
-  'created_at' | 'updated_at' | 'title'
+  'created_at' | 'updated_at' | 'title' | 'turn_running' | 'jobs_running' | 'project_id' | 'owned'
 >;
 export type SessionOut = Served<Schemas['SessionOut']>;
 export type Authorship = Loosen<Served<Schemas['Authorship']>, 'actor' | 'agent'>;
@@ -67,7 +72,7 @@ export type TurnStopOut = Schemas['TurnStopOut'];
 export type HealthzOut = Served<Schemas['HealthzOut']>;
 export type SharedSessionSummary = Loosen<
   Served<Schemas['SharedSessionSummary']>,
-  'owner' | 'title'
+  'owner' | 'title' | 'turn_running' | 'jobs_running' | 'project_id'
 >;
 export type AttachmentSummary = Served<Schemas['AttachmentSummary']>;
 export type StoredToolResult = Served<Schemas['StoredToolResult']>;
@@ -125,6 +130,16 @@ export type PlanDecisionIn = Schemas['PlanDecisionIn'];
 export type DecisionIn = Schemas['DecisionIn'];
 export type PendingAnswerIn = Schemas['PendingAnswerIn'];
 export type SessionIn = Schemas['SessionIn'];
+
+/* ── activity and projects ───────────────────────────────────────────────── */
+
+export type ActivityOut = Schemas['ActivityOut'];
+export type SessionActivityOut = Schemas['SessionActivityOut'];
+export type ActivityJobOut = Schemas['ActivityJobOut'];
+export type ProjectOut = Served<Schemas['ProjectOut']>;
+export type ProjectIn = Schemas['ProjectIn'];
+export type ProjectPatchIn = Schemas['ProjectPatchIn'];
+export type SessionPatchIn = Schemas['SessionPatchIn'];
 export type LocalSkillIn = Schemas['LocalSkillIn'];
 export type OrgSkillIn = Schemas['OrgSkillIn'];
 export type OrgSkillRevertIn = Schemas['OrgSkillRevertIn'];

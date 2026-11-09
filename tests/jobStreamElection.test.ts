@@ -26,7 +26,7 @@
  *
  * The module used to run its own campaign — `claim`/`heartbeat`/`resign`, an election window and a
  * three-second lease — and this file drove every way that could go wrong. It is now
- * `navigator.locks.request(LOCK, { mode: 'exclusive' }, …)` and the browser runs it, so the cases
+ * `navigator.locks.request(scopedName(LOCK, null), { mode: 'exclusive' }, …)` and the browser runs it, so the cases
  * did not go away, they changed what they are *about*:
  *
  *  - "hands over on the resignation rather than on the lease" became "hands over with nothing
@@ -51,6 +51,7 @@ import {
   CHANNEL,
   INTEREST_LEASE_MS,
   LOCK,
+  scopedName,
   ROTATION_MS,
   createStreamLeader,
   mergeWatchSets,
@@ -61,6 +62,12 @@ import { installLockManager } from './stubs/webLocks.ts';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { useJobStreams } from '../src/hooks/useJobStreams.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
+import { markUserStreamAbsent, resetUserStreamProbe } from '../src/state/userStream.ts';
+
+// What follows describes the per-conversation streams, which a service without `GET /events` gets.
+// The user stream is in `tests/userStream.test.ts`.
+beforeEach(() => markUserStreamAbsent());
+afterEach(() => resetUserStreamProbe());
 
 /**
  * Long enough for a membership to have settled: the lock granted (a microtask), the first `hello`
@@ -137,7 +144,7 @@ function openPeer(id: string): {
   note: (note: Note) => void;
   received: unknown[];
 } {
-  const channel = new BroadcastChannel(CHANNEL);
+  const channel = new BroadcastChannel(scopedName(CHANNEL, null));
   const received: unknown[] = [];
   channel.addEventListener('message', (event) => received.push((event as MessageEvent).data));
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -169,7 +176,7 @@ function openPeer(id: string): {
     // is the browser's queue and not something this file can get wrong.
     lead: () =>
       new Promise<void>((held) => {
-        void navigator.locks.request(LOCK, { mode: 'exclusive' }, () => {
+        void navigator.locks.request(scopedName(LOCK, null), { mode: 'exclusive' }, () => {
           held();
           return new Promise<void>((resolve) => {
             giveBack = resolve;
@@ -504,6 +511,14 @@ const auth: AuthProvider = {
   handleUnauthorized: async () => false,
 };
 
+// Taking over also reads the account-wide snapshot (`tests/activityTakeover.test.tsx`); this file
+// counts the streams' own requests.
+vi.mock('../src/state/activitySync.ts', () => ({
+  refreshActivity: () => Promise.resolve({ state: 'absent' }),
+  setActivityShare: () => undefined,
+  adoptSharedActivity: () => undefined,
+}));
+
 vi.mock('../src/auth/AuthContext.tsx', () => ({
   useAuth: () => ({ auth, ready: true, revision: 0, refresh: () => {} }),
 }));
@@ -725,6 +740,7 @@ describe('a leader that dies holding an ending it never relayed', () => {
       expect(card?.event).toEqual({
         type: 'job_completed',
         job_id: 'job-lost',
+        session_id: SID,
         summary: { converged: true },
       });
       expect(card?.sessionId).toBe(SID);
@@ -759,12 +775,17 @@ describe('a leader that dies holding an ending it never relayed', () => {
       );
       expect(events['job-failed']).toEqual({
         type: 'job_failed',
+        outcome: 'failed',
         job_id: 'job-failed',
+        session_id: SID,
         reason: 'SCF did not converge',
       });
       expect(events['job-cancelled']).toEqual({
         type: 'job_failed',
+        // The person's own stop, which is not a failure.
+        outcome: 'cancelled',
         job_id: 'job-cancelled',
+        session_id: SID,
         reason: 'cancelled',
       });
     } finally {
@@ -1008,6 +1029,9 @@ describe('two tabs watching different conversations', () => {
     // no lease at all passes the first assertion and holds a dead tab's stream for ever.
     //
     // On a clock: the lease is five minutes, which is not a wait a real-timer test can afford.
+    // The leader's chunk is imported when the hook mounts, which cannot settle under fake timers:
+    // load it first so no order of tests leaves it cold.
+    await import('../src/state/leaderStreams.ts');
     vi.useFakeTimers();
     try {
       seedConversations([SID, SID2, SID3]);
@@ -1140,7 +1164,7 @@ describe('two tabs watching different conversations', () => {
     expect(leader.leader.watched()).toContain(SID2);
 
     peer.goSilent();
-    new BroadcastChannel(CHANNEL).postMessage({
+    new BroadcastChannel(scopedName(CHANNEL, null)).postMessage({
       type: 'interest',
       from: 'zzzz-follower',
       sessions: [],
@@ -1378,6 +1402,7 @@ describe('a job finishing on the leader’s stream', () => {
     const frame = {
       type: 'job_completed',
       job_id: 'job-broadcast',
+      session_id: SID,
       summary: {},
     };
     globalThis.fetch = (() => {
@@ -1417,4 +1442,45 @@ describe('a job finishing on the leader’s stream', () => {
       unmount();
     }
   }, 15_000);
+});
+
+describe('a stale tab of another account', () => {
+  const post = (account: string | null, message: unknown): void => {
+    const channel = new BroadcastChannel(scopedName(CHANNEL, account));
+    channel.postMessage(message);
+    channel.close();
+  };
+
+  it('cannot relay a note into this account’s tab, and a malformed note from its own is not applied', async () => {
+    const heard: Note[] = [];
+    const mine = createStreamLeader((note) => heard.push(note), 'oid-mine');
+    tabs.push(mine);
+    await wait(SETTLED_MS);
+
+    post('oid-other', { type: 'note', from: 'stale', note: jobNote('from-the-other-account') });
+    // Same account, but not a note this app sends.
+    post('oid-mine', {
+      type: 'note',
+      from: 'weird',
+      note: { kind: 'job', event: 'x', sessionId: 1 },
+    });
+    post('oid-mine', { type: 'note', from: 'weird', note: { kind: '__proto__' } });
+    post('oid-mine', { type: 'note', from: 'peer', note: jobNote('from-my-account') });
+    await wait(100);
+
+    expect(heard.map((n) => (n.kind === 'job' ? n.event.job_id : n.kind))).toEqual([
+      'from-my-account',
+    ]);
+  });
+
+  it('does not compete with another account’s tab for the lead', async () => {
+    const other = createStreamLeader(() => undefined, 'oid-other');
+    tabs.push(other);
+    const mine = createStreamLeader(() => undefined, 'oid-mine');
+    tabs.push(mine);
+    await wait(SETTLED_MS);
+    // One lock per account: each tab leads its own account's streams.
+    expect(other.isLeader()).toBe(true);
+    expect(mine.isLeader()).toBe(true);
+  });
 });

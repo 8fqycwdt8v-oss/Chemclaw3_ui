@@ -43,7 +43,7 @@ const verdict = (literal: string, returned: number[]): string | null => {
 
 beforeEach(() => {
   cleanup();
-  useChatStore.setState({ conversations: {}, order: [], activeId: null, streaming: null });
+  useChatStore.setState({ conversations: {}, order: [], activeId: null, turns: {} });
 });
 
 describe('carrying numbers off the wire', () => {

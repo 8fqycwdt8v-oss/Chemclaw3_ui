@@ -12,6 +12,13 @@ import { CALC_ARTIFACT_REF } from '../shared/exhibitConstants.ts';
 const SID = '([0-9a-f]{32})';
 
 /**
+ * A project id: the service mints `uuid4().hex` (`agent/projects.py`), so exactly the shape of a
+ * session id, and a narrow pattern doubles as traversal protection. A longer id would be a 404
+ * upstream anyway (its own bound is 64).
+ */
+const PID = '([0-9a-f]{32})';
+
+/**
  * Knowledge-note ids: `note-{slug}`, where the slug may be model-written, so the set is everything
  * `encodeURIComponent` emits (including `!~*'()` and `%`). The segment is forwarded still-encoded;
  * `isTraversal` refuses anything a normalising hop would decode into a traversal. The length cap
@@ -111,6 +118,62 @@ function onlySessionId(search: string): boolean {
   );
 }
 
+/**
+ * Parse a raw query into its pairs, or `null` when it holds a malformed escape. Used by the
+ * validators below so each states only which keys it admits.
+ */
+function pairsOf(search: string): [string, string][] | null {
+  try {
+    decodeURIComponent(search.replace(/\+/g, ' '));
+    return [...new URLSearchParams(search).entries()];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A query holding at most the named keys, each at most once, each value checked by its own
+ * pattern. An empty query is admitted. Anything else (a stray key, a repeated key) is refused, so
+ * what reaches the service is what this app sends.
+ */
+function onlyKeys(patterns: Readonly<Record<string, RegExp>>): (search: string) => boolean {
+  return (search) => {
+    if (search === '') return true;
+    const pairs = pairsOf(search);
+    if (!pairs) return false;
+    const seen = new Set<string>();
+    return pairs.every(([key, value]) => {
+      const pattern = patterns[key];
+      if (!pattern || seen.has(key) || !pattern.test(value)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+}
+
+/** An ISO-8601 instant with an offset, which is what `GET /activity?since=` parses. */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * A session-list cursor: base64url with the padding stripped (`encode_session_cursor`), a
+ * timestamp and a session id inside, so well under 200 characters.
+ */
+const SESSION_CURSOR = /^[A-Za-z0-9_-]{1,200}$/;
+
+/** A user-stream cursor: `<event id>-<launch seq>`, both up to 18 digits (`_CURSOR` upstream). */
+export const EVENTS_CURSOR = /^[0-9]{1,18}-[0-9]{1,18}$/;
+
+/** A route that takes no query at all: any key is refused, not forwarded for the service to ignore. */
+const noQuery = onlyKeys({});
+
+const activityQuery = onlyKeys({ since: ISO_INSTANT });
+const eventsQuery = onlyKeys({ after: EVENTS_CURSOR });
+const projectsQuery = onlyKeys({ include_archived: /^(?:true|false)$/ });
+const sessionsQuery = onlyKeys({
+  after: SESSION_CURSOR,
+  project: new RegExp(`^${PID}$`),
+});
+
 /** What a proposal proposes. Two values, because the service's `ProposalKind` has exactly two. */
 const KIND = '(skill|profile)';
 
@@ -138,6 +201,29 @@ export interface Route {
    * is forwarded for the service to validate.
    */
   query?: (search: string) => boolean;
+  /**
+   * True for a read the page makes on its own schedule, whether or not the person is doing
+   * anything (the user stream, the activity poll, a conversation's job stream): it neither renews
+   * the session's idle clock nor keeps it renewed while it is held open. Otherwise an open tab
+   * would never let a session idle out.
+   */
+  background?: boolean;
+  /**
+   * True for a read the person makes by hand and the page also repeats on a timer (the tracker's
+   * look at an open run, a shared conversation's queue): it is `background` only when the request
+   * says so with `x-chemclaw-poll: 1` (`POLL_HEADER`, honoured on these routes only), and renews the idle clock otherwise.
+   */
+  pollable?: boolean;
+  /**
+   * True for a stream resumed by `Last-Event-ID`: the header must be an `EVENTS_CURSOR` or the
+   * request is refused, so a page cannot send the service a value it never issued.
+   */
+  resumable?: boolean;
+  /**
+   * True for the streams held per signed-in session without limit from the service's side: the
+   * BFF counts them and refuses the one past `MAX_EVENT_STREAMS_PER_SESSION`.
+   */
+  capped?: boolean;
 }
 
 export const ROUTES: readonly Route[] = [
@@ -160,8 +246,23 @@ export const ROUTES: readonly Route[] = [
   { method: 'POST', pattern: /^\/api\/sessions$/, target: () => '/sessions', sse: false },
   // The deployment's agent profiles, so the picker never hardcodes names.
   { method: 'GET', pattern: /^\/api\/profiles$/, target: () => '/profiles', sse: false },
-  // Added by the companion backend change: list the caller's sessions.
-  { method: 'GET', pattern: /^\/api\/sessions$/, target: () => '/sessions', sse: false },
+  // The caller's sessions, one page at a time (`after`), or those filed in one of their projects
+  // (`project`; a project that is not theirs is a 404 upstream).
+  {
+    method: 'GET',
+    pattern: /^\/api\/sessions$/,
+    target: () => '/sessions',
+    query: sessionsQuery,
+    sse: false,
+  },
+  // Rename a conversation (its owner) and/or file it in one of the caller's own projects.
+  {
+    method: 'PATCH',
+    pattern: new RegExp(`^/api/sessions/${SID}$`),
+    target: (m) => `/sessions/${m[1]}`,
+    query: noQuery,
+    sse: false,
+  },
   // Added by the companion backend change: read a transcript back after a reload.
   {
     method: 'GET',
@@ -211,6 +312,7 @@ export const ROUTES: readonly Route[] = [
     pattern: new RegExp(`^/api/sessions/${SID}/queue$`),
     target: (m) => `/sessions/${m[1]}/queue`,
     sse: false,
+    pollable: true,
   },
   // Reattach to a running turn after `stream_lagged`, or follow another member's; SSE.
   {
@@ -225,6 +327,60 @@ export const ROUTES: readonly Route[] = [
     pattern: new RegExp(`^/api/sessions/${SID}/events$`),
     target: (m) => `/sessions/${m[1]}/events`,
     sse: true,
+    background: true,
+    capped: true,
+  },
+  // The ONE per-user event stream: every conversation's job starts and endings, open questions and
+  // artefact writes, read by cursor and claiming nothing. SSE, and holds one of the same per-user
+  // slots as the per-conversation streams. `Last-Event-ID` is forwarded with the other headers.
+  {
+    method: 'GET',
+    pattern: /^\/api\/events$/,
+    target: () => '/events',
+    query: eventsQuery,
+    sse: true,
+    background: true,
+    capped: true,
+    resumable: true,
+  },
+  // What the caller's conversations are doing now, in one answer.
+  {
+    method: 'GET',
+    pattern: /^\/api\/activity$/,
+    target: () => '/activity',
+    query: activityQuery,
+    sse: false,
+    background: true,
+  },
+  // The caller's projects: their own folders for conversations.
+  {
+    method: 'GET',
+    pattern: /^\/api\/projects$/,
+    target: () => '/projects',
+    query: projectsQuery,
+    sse: false,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/projects$/,
+    target: () => '/projects',
+    query: noQuery,
+    sse: false,
+  },
+  {
+    method: 'PATCH',
+    pattern: new RegExp(`^/api/projects/${PID}$`),
+    target: (m) => `/projects/${m[1]}`,
+    query: noQuery,
+    sse: false,
+  },
+  // Its conversations are unplaced, never deleted.
+  {
+    method: 'DELETE',
+    pattern: new RegExp(`^/api/projects/${PID}$`),
+    target: (m) => `/projects/${m[1]}`,
+    query: noQuery,
+    sse: false,
   },
   {
     method: 'POST',
@@ -329,6 +485,7 @@ export const ROUTES: readonly Route[] = [
     target: (m) => `/jobs/${m[1]}`,
     query: onlySessionId,
     sse: false,
+    pollable: true,
   },
   {
     method: 'DELETE',
@@ -428,8 +585,8 @@ export const ROUTES: readonly Route[] = [
     sse: false,
   },
 
-  // Artefacts: session-scoped upstream (owner or member). No DELETE; revisions are POSTed against a
-  // `parent_revision`.
+  // Artefacts: session-scoped upstream (owner or member). Revisions are POSTed against a
+  // `parent_revision`; a DELETE removes the artefact and its revisions (owner or creator upstream).
   {
     method: 'GET',
     pattern: new RegExp(`^/api/sessions/${SID}/exhibits$`),
@@ -445,6 +602,13 @@ export const ROUTES: readonly Route[] = [
   },
   {
     method: 'GET',
+    pattern: new RegExp(`^/api/sessions/${SID}/exhibits/${XID}$`),
+    target: (m) => `/sessions/${m[1]}/exhibits/${m[2]}`,
+    labels: ['{id}', '{xid}'],
+    sse: false,
+  },
+  {
+    method: 'DELETE',
     pattern: new RegExp(`^/api/sessions/${SID}/exhibits/${XID}$`),
     target: (m) => `/sessions/${m[1]}/exhibits/${m[2]}`,
     labels: ['{id}', '{xid}'],
@@ -499,6 +663,14 @@ export interface ResolvedRoute {
   upload: boolean;
   /** See `Route.public`. */
   public: boolean;
+  /** See `Route.background`. */
+  background: boolean;
+  /** See `Route.capped`. */
+  capped: boolean;
+  /** See `Route.pollable`. */
+  pollable: boolean;
+  /** See `Route.resumable`. */
+  resumable: boolean;
   /**
    * The route's shape (`/sessions/{id}/messages`), used as the log/metrics label so ids never
    * become series.
@@ -547,6 +719,10 @@ export function resolveRoute(method: string, path: string, search = ''): Resolve
         sse: route.sse,
         upload: route.upload === true,
         public: route.public === true,
+        background: route.background === true,
+        capped: route.capped === true,
+        pollable: route.pollable === true,
+        resumable: route.resumable === true,
         template: route.target(templateGroups(route)),
       };
     }

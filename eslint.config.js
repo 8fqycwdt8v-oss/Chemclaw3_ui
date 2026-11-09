@@ -63,7 +63,9 @@ export default tseslint.config(
       'dist/**',
       'node_modules/**',
       'playwright-report/**',
+      'playwright-report-kind/**',
       'test-results/**',
+      'test-results-kind/**',
       // Generated from the pinned contract (`scripts/generate-api.mjs`); `generate:check` holds it.
       'shared/generated/**',
       '.claude/worktrees/**',

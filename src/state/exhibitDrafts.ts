@@ -102,7 +102,12 @@ export function applyDraft(sessionId: string, event: ExhibitDraftEvent): boolean
  */
 export function settleDraft(
   sessionId: string,
-  event: { op: 'created' | 'revised'; exhibit_id: string; kind: string; call_id?: string },
+  event: {
+    op: 'created' | 'revised' | 'deleted';
+    exhibit_id: string;
+    kind: string;
+    call_id?: string;
+  },
 ): string | null {
   const { op, exhibit_id: exhibitId } = event;
   const callId = event.call_id ?? '';
@@ -144,4 +149,13 @@ export function dropDraft(sessionId: string, callId: string): void {
 /** The turn ended: discard unsettled drafts; settled ones are removed by their refetch. */
 export function discardUnsettled(sessionId: string): void {
   update(sessionId, (drafts) => drafts.filter((d) => d.settledAs !== null));
+}
+
+/** The conversation was deleted: its session's drafts go with it. */
+export function dropDraftsForSession(sessionId: string): void {
+  update(sessionId, () => []);
+}
+
+export function dropAllDrafts(): void {
+  useExhibitDrafts.setState({ drafts: {} });
 }

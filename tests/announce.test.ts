@@ -11,9 +11,10 @@
  * the answer from the top, over and over.
  */
 
+import { anyBanner, anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { announceStatus, describeAnswer, registerAnnouncer } from '../src/state/announce.ts';
-import { sendMessage, stopStreaming } from '../src/state/sendMessage.ts';
+import { sendMessage, stopTurn } from '../src/state/sendMessage.ts';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { sseFrames, sseResponse, stubFetch } from './helpers.ts';
 
@@ -48,10 +49,14 @@ beforeEach(() => {
     },
     order: ['c1'],
     activeId: 'c1',
+    screenId: 'c1',
     drafts: {},
-    composerLock: false,
-    banner: null,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
   });
 });
 
@@ -125,9 +130,9 @@ describe('announcements', () => {
     const turn = sendMessage({ conversationId: 'c1', text: 'pKa?', auth });
     // Let the request reach the stub and register its abort listener before stopping.
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(useChatStore.getState().streaming).not.toBeNull();
+    expect(anyTurn()).not.toBeNull();
 
-    stopStreaming();
+    stopTurn('c1');
     await turn;
 
     expect(announced).toContain('Stopped before the answer was complete.');
@@ -145,7 +150,7 @@ describe('announcements', () => {
 
     await sendMessage({ conversationId: 'c1', text: 'pKa?', auth });
 
-    expect(useChatStore.getState().banner?.text).toContain('capacity');
+    expect(anyBanner()?.text).toContain('capacity');
     // Announcing here too would read the same sentence twice.
     expect(announced).toEqual([]);
   });

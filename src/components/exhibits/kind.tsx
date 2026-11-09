@@ -55,3 +55,9 @@ export function editedBy(
   if (viewer && author === viewer) return 'edited by you';
   return author ? `edited by ${author}` : 'edited by a person';
 }
+
+/** What an artefact with no title is called, wherever one is named. */
+export const UNTITLED = 'Untitled artefact';
+
+/** A revision as running text says it — the picker and the chips keep the short `r3`. */
+export const revisionWord = (revision: number): string => `revision ${revision}`;

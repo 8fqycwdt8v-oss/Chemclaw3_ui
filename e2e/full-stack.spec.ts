@@ -73,6 +73,11 @@ const needsModel = (): string =>
  * every later scenario.
  */
 const otherViews = () => page.getByRole('navigation', { name: 'Other views', exact: true });
+/** The views that outlive a conversation sit behind "More"; open it unless it already is. */
+const openMore = async () => {
+  const more = otherViews().getByRole('button', { name: /^More/ });
+  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
+};
 
 /**
  * Ask one question and wait for the turn to fully settle.
@@ -206,9 +211,10 @@ test('6 · a durable job is launched and tracked (Temporal)', async () => {
   // appears there is invisible to the chemist who started it. Asserted on the panel's own H2 —
   // the sidebar control is a button, so this cannot be satisfied by the thing just clicked, which
   // is exactly how the old assertion passed with the registry unreachable.
-  await otherViews().getByRole('button', { name: 'Durable runs', exact: true }).click();
+  await openMore();
+  await otherViews().getByRole('button', { name: 'Calculations', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: 'Durable runs', level: 2, exact: true }),
+    page.getByRole('heading', { name: 'Calculations', level: 2, exact: true }),
   ).toBeVisible();
   // And it resolved against the real registry rather than sitting on its loading state.
   //
@@ -223,6 +229,7 @@ test('6 · a durable job is launched and tracked (Temporal)', async () => {
 test('7 · the review queue is reachable and renders (what is waiting on a human)', async () => {
   // Anchored rather than `exact`: the link's name grows a "N waiting on you" badge when a plan or
   // question is open.
+  await openMore();
   await otherViews()
     .getByRole('button', { name: /^Review queue\b/ })
     .click();

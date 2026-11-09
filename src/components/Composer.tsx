@@ -12,7 +12,16 @@
  *   navigating away.
  */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Hexagon, Paperclip, Send, Square, Undo2, X } from 'lucide-react';
 import { api } from '../api/client.ts';
 import { config } from '../env.ts';
@@ -20,7 +29,11 @@ import { useAuth } from '../auth/AuthContext.tsx';
 import { useApiQuery } from '../api/queryClient.ts';
 import { profilesQuery } from '../api/queries.ts';
 import { useChatStore } from '../state/chatStore.ts';
-import { sendMessage, stopStreaming, warmSession } from '../state/sendMessage.ts';
+import { sendMessage, stopTurn, warmSession } from '../state/sendMessage.ts';
+import { cancelHeldSend } from '../state/heldSends.ts';
+import { openPath } from '../lib/navigateRef.ts';
+import { MAX_PARALLEL_TURNS, composerLockFor, runningTurnCount } from '../state/turns.ts';
+import { heldLine } from '../state/heldCopy.ts';
 import {
   INSERT_STRUCTURE_EVENT,
   PREFILL_EVENT,
@@ -45,12 +58,16 @@ import { mightBeStructure, readStructure } from '../chem/structure.ts';
 import { Molecule } from './Molecule.tsx';
 // `STRUCTURE_FILE` from the panel itself: a file dropped here goes to the panel or to the
 // attachment route, and which one is the panel's rule about what it can read.
-import {
-  STRUCTURE_FILE,
-  StructureInput,
-  TOO_COMPLEX_EXPLANATION,
-  type AcceptedStructure,
-} from './StructureInput.tsx';
+import { STRUCTURE_FILE, TOO_COMPLEX_EXPLANATION } from './structureText.ts';
+import type { AcceptedStructure } from './StructureInput.tsx';
+
+// The panel and its reading code load the first time it is opened, not with the app.
+const StructureInput = lazy(() =>
+  import('./StructureInput.tsx').then((m) => ({ default: m.StructureInput })),
+);
+
+/** A picture of a structure: uploaded as an image the structure reader can be asked about. */
+const IMAGE_FILE = /\.(png|jpe?g)$/i;
 
 /**
  * What a paste turned out to be, and where it landed: `raw` at `at`. The span matters because
@@ -257,15 +274,17 @@ export function Composer({ conversationId }: { conversationId: string }): React.
    */
   useEffect(() => () => uploadAbort.current?.abort(), [conversationId]);
 
-  const composerLock = useChatStore((s) => s.composerLock);
-  // Scoped to this conversation, so another conversation's stream does not lock this composer.
-  const streaming = useChatStore((s) =>
-    s.streaming?.conversationId === conversationId ? s.streaming : null,
-  );
+  // Per conversation: another conversation's turn does not lock this composer. A spent budget does,
+  // for this conversation or (once the service says so, or a second one hits it) the account.
+  const composerLock = useChatStore((s) => composerLockFor(s, conversationId));
+  const streaming = useChatStore((s) => s.turns[conversationId] ?? null);
+  // A message turned away by the turn cap, waiting for a slot — see `heldSends.ts`.
+  const held = useChatStore((s) => s.heldSends[conversationId] ?? null);
+  const runningTurns = useChatStore(runningTurnCount);
   // Whether this conversation's message is still waiting in a shared line; the control then
   // withdraws rather than stops.
   const waitingInLine = useChatStore((s) => {
-    const live = s.streaming?.conversationId === conversationId ? s.streaming : null;
+    const live = s.turns[conversationId];
     if (!live) return false;
     const message = s.conversations[conversationId]?.messages.find((m) => m.id === live.messageId);
     return message?.role === 'assistant' && Boolean(message.queuePlace);
@@ -295,9 +314,9 @@ export function Composer({ conversationId }: { conversationId: string }): React.
   // Updated after commit, not during render (StrictMode renders twice).
   useEffect(() => {
     autoSendRef.current = (message: string) => {
+      const state = useChatStore.getState();
       const isBlocked =
-        useChatStore.getState().composerLock !== false ||
-        useChatStore.getState().streaming !== null;
+        composerLockFor(state, conversationId) !== false || state.heldSends[conversationId];
       if (isBlocked || message.length > config.maxMessageChars || !message.trim()) return;
       setDraft(conversationId, '');
       void sendMessage({ conversationId, text: message, dryRun, auth });
@@ -400,7 +419,7 @@ export function Composer({ conversationId }: { conversationId: string }): React.
   const maxChars = config.maxMessageChars;
   const tooLong = text.length > maxChars;
   const isStreaming = streaming !== null;
-  const blocked = composerLock !== false || isStreaming;
+  const blocked = composerLock !== false || isStreaming || held !== null;
   // Typing stays open while auth resolves — that is the point of painting the shell early, and
   // `warmSession` needs the keystrokes. Only the two things that need a token are held back.
   const canSend = ready && !blocked && !tooLong && text.trim().length > 0;
@@ -538,10 +557,13 @@ export function Composer({ conversationId }: { conversationId: string }): React.
         onProgress: (fraction) =>
           setUpload((u) => (u?.state === 'busy' ? { ...u, progress: fraction } : u)),
       });
-      // rows is 0 for a non-tabular format, so only mention it when there is a table.
+      // rows is 0 for a non-tabular format, so only mention it when there is a table. An image has
+      // no text to read; what it is for is the structure reader, so say how to reach it.
       setUpload({
         state: 'ok',
-        text: `Attached ${summary.name}${summary.rows > 0 ? ` (${summary.rows} rows)` : ''}.`,
+        text: IMAGE_FILE.test(file.name)
+          ? `Attached ${summary.name}. Ask to read the structure in it.`
+          : `Attached ${summary.name}${summary.rows > 0 ? ` (${summary.rows} rows)` : ''}.`,
       });
     } catch (err) {
       if (abort.signal.aborted) {
@@ -605,11 +627,21 @@ export function Composer({ conversationId }: { conversationId: string }): React.
         </p>
       )}
       <div className="mx-auto w-full max-w-prose">
-        {composerLock === 'turn_in_flight' && !isStreaming && (
-          <p role="status" className="mb-2 text-xs text-warn-ink">
-            A turn is already running for this conversation. Wait for it, or start a fresh session
-            from the banner above.
-          </p>
+        {held && (
+          <div role="status" className="mb-2 flex items-start gap-2 text-xs text-warn-ink">
+            <span className="min-w-0 flex-1">
+              {held ? `${heldLine(held, runningTurns)}.` : ''} Your message goes out when one
+              finishes.
+            </span>
+            <Button
+              variant="outline"
+              size="xs"
+              className="shrink-0"
+              onClick={() => cancelHeldSend(conversationId)}
+            >
+              Cancel
+            </Button>
+          </div>
         )}
         {composerLock === 'budget_exhausted' && (
           <p role="alert" className="mb-2 text-xs text-danger-ink">
@@ -680,14 +712,16 @@ export function Composer({ conversationId }: { conversationId: string }): React.
         )}
 
         {structureOpen && (
-          <StructureInput
-            initialFile={droppedFile}
-            onAccept={insertStructure}
-            onClose={() => {
-              setStructureOpen(false);
-              setDroppedFile(null);
-            }}
-          />
+          <Suspense fallback={null}>
+            <StructureInput
+              initialFile={droppedFile}
+              onAccept={insertStructure}
+              onClose={() => {
+                setStructureOpen(false);
+                setDroppedFile(null);
+              }}
+            />
+          </Suspense>
         )}
 
         <div
@@ -728,7 +762,7 @@ export function Composer({ conversationId }: { conversationId: string }): React.
               e.preventDefault();
               submit();
             }}
-            placeholder="Ask about a reaction, a property, or what to run next…"
+            placeholder="Ask about a reaction or a property…"
             className={cn(
               'max-h-50 min-h-6 flex-1 resize-none bg-transparent outline-none placeholder:text-ink-subtle',
               // >=16px on small screens, or iOS zooms the whole page in on focus.
@@ -740,8 +774,9 @@ export function Composer({ conversationId }: { conversationId: string }): React.
             ref={fileRef}
             type="file"
             className="hidden"
-            // Restrict the picker to the types the service accepts.
-            accept=".csv,.tsv,.txt,.json,.md,.pdf,.docx,.xlsx,text/*,application/pdf"
+            // Restrict the picker to the types the service accepts; PNG and JPEG are pictures of a
+            // structure, which the service keeps as images for the structure reader.
+            accept=".csv,.tsv,.txt,.json,.md,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,text/*,application/pdf,image/png,image/jpeg"
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) void onUpload(file);
@@ -789,12 +824,22 @@ export function Composer({ conversationId }: { conversationId: string }): React.
 
           {isStreaming ? (
             waitingInLine ? (
-              <Button variant="outline" size="sm" onClick={stopStreaming}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="tap-target"
+                onClick={() => stopTurn(conversationId)}
+              >
                 <Undo2 className="size-3.5" />
                 Withdraw
               </Button>
             ) : (
-              <Button variant="destructive" size="sm" onClick={stopStreaming}>
+              <Button
+                variant="destructive"
+                size="sm"
+                className="tap-target"
+                onClick={() => stopTurn(conversationId)}
+              >
                 <Square className="size-3.5 fill-current" />
                 Stop
               </Button>
@@ -802,7 +847,13 @@ export function Composer({ conversationId }: { conversationId: string }): React.
           ) : (
             // The label is visually replaced by an icon on narrow screens, so the name has to be
             // carried explicitly — otherwise the primary control of the app is unnamed on a phone.
-            <Button size="sm" onClick={submit} disabled={!canSend} aria-label="Send">
+            <Button
+              size="sm"
+              className="tap-target"
+              onClick={submit}
+              disabled={!canSend}
+              aria-label="Send"
+            >
               <Send className="sm:hidden" />
               <span className="hidden sm:inline">Send</span>
             </Button>
@@ -847,6 +898,22 @@ export function Composer({ conversationId }: { conversationId: string }): React.
               Plan the turn without launching QM jobs or other expensive work.
             </span>
           </div>
+
+          {(runningTurns >= 2 || held) && (
+            // The capacity, and the way to the board that says which answers hold it. Not a live
+            // region: the end of each answer is announced on its own.
+            <button
+              type="button"
+              className={cn(
+                'focus-ring tap-target rounded-sm text-2xs tabular-nums underline-offset-2 hover:underline',
+                held && 'text-warn-ink',
+              )}
+              aria-label={`${runningTurns} of ${MAX_PARALLEL_TURNS} answers running. Open the activity board`}
+              onClick={() => openPath('/activity')}
+            >
+              {runningTurns} of {MAX_PARALLEL_TURNS} answers
+            </button>
+          )}
 
           <span id={hintId} className="text-2xs">
             {text.length > maxChars * 0.8 ? (

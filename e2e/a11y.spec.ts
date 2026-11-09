@@ -1,5 +1,16 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import {
+  answered,
+  ask,
+  asking,
+  newSessionId,
+  openConversation,
+  openSidebar,
+  script,
+  seedConversations,
+  withBackend,
+} from './multi.ts';
 
 /**
  * Automated accessibility checks on the states a chemist actually sits in.
@@ -122,6 +133,24 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto('/');
       await expect(page.getByPlaceholder(/Ask about a reaction/)).toBeVisible();
       await expectTheme(page, theme);
+      await scan(page);
+    });
+
+    test('a transcript that scrolls is a named region a keyboard can reach', async ({ page }) => {
+      await seedConversations(page, [
+        {
+          id: 'c-long',
+          sessionId: newSessionId(),
+          title: 'Long one',
+          messages: Array.from({ length: 8 }, (_, i) => answered(`Question ${i}`)).flat(),
+        },
+      ]);
+      await page.setViewportSize({ width: 900, height: 420 });
+      await page.goto('/c/c-long');
+      await expectTheme(page, theme);
+      const transcript = page.getByRole('region', { name: 'Conversation transcript' });
+      await expect(transcript).toBeVisible();
+      await expect(transcript).toHaveAttribute('tabindex', '0');
       await scan(page);
     });
 
@@ -307,9 +336,7 @@ for (const theme of ['light', 'dark'] as const) {
       // or in the sheet below `lg`. Its own read-only fixture session (`GEOMETRY_SESSION`).
       await seedArtefactConversation(page, 'e2e-a11y-geometry', '2'.repeat(32));
       await page.goto('/c/e2e-a11y-geometry');
-      await page
-        .getByRole('button', { name: isMobile ? 'Artefacts (2)' : 'Show artefacts: 2' })
-        .click();
+      await page.getByRole('button', { name: isMobile ? 'Artefacts (2)' : 'Artefacts: 2' }).click();
       const pane = isMobile
         ? page.getByRole('dialog', { name: 'Artefacts' })
         : page.getByRole('complementary', { name: 'Artefacts' });
@@ -330,9 +357,7 @@ for (const theme of ['light', 'dark'] as const) {
       // title, and whose content axe scans *inside* the cross-origin frame.
       await seedArtefactConversation(page, 'e2e-a11y-wave3', '1'.repeat(32));
       await page.goto('/c/e2e-a11y-wave3');
-      await page
-        .getByRole('button', { name: isMobile ? 'Artefacts (3)' : 'Show artefacts: 3' })
-        .click();
+      await page.getByRole('button', { name: isMobile ? 'Artefacts (3)' : 'Artefacts: 3' }).click();
       const pane = isMobile
         ? page.getByRole('dialog', { name: 'Artefacts' })
         : page.getByRole('complementary', { name: 'Artefacts' });
@@ -425,7 +450,213 @@ for (const theme of ['light', 'dark'] as const) {
       test.skip(!isMobile, 'the drawer only exists below lg');
       await page.goto('/');
       await page.getByRole('button', { name: 'Conversations' }).click();
-      await expect(page.getByRole('button', { name: 'Reset app' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^More/ })).toBeVisible();
+      await scan(page);
+    });
+
+    test('the sidebar, with projects and every status', async ({ page, request, isMobile }) => {
+      await withBackend(page, ['projects', 'rename']);
+      // Unique: the fixture's project list is shared by every run of this file.
+      const projectName = `Suzuki ${theme} ${Date.now().toString(36)}`;
+      const created = await request.post('http://127.0.0.1:4322/projects', {
+        headers: { 'x-fixture-backend': 'projects' },
+        data: { name: projectName, color: 'teal' },
+      });
+      const project = (await created.json()) as { id: string };
+      const sids = Array.from({ length: 4 }, () => newSessionId());
+      // One answer running for the whole scan, so the spinner state is on screen.
+      await script(request, { sessionId: sids[0] as string, turns: [{ durationMs: 60_000 }] });
+      await seedConversations(page, [
+        {
+          id: 'c-running',
+          sessionId: sids[0] as string,
+          title: 'Running one',
+          projectId: project.id,
+        },
+        {
+          id: 'c-asks',
+          sessionId: sids[1] as string,
+          title: 'Asks a question',
+          messages: answered('q', { trace: [asking()] }),
+        },
+        {
+          id: 'c-new',
+          sessionId: sids[2] as string,
+          title: 'Has a new result',
+          projectId: project.id,
+          viewedAgoMs: 120_000,
+          messages: answered('q'),
+        },
+        {
+          id: 'c-cut',
+          sessionId: sids[3] as string,
+          title: 'Cut off by a reload',
+          messages: answered('q', { status: 'aborted', interrupted: true }),
+        },
+      ]);
+      await page.goto('/c/c-running');
+      await ask(page, 'Run the long one');
+      await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+      await openSidebar(page, isMobile);
+      await expect(page.getByRole('list', { name: 'Needs you', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: new RegExp(projectName) })).toBeVisible();
+      await expectTheme(page, theme);
+      await scan(page);
+    });
+
+    test('the quick switcher, open with results', async ({ page }) => {
+      const sids = [newSessionId(), newSessionId()];
+      await seedConversations(page, [
+        {
+          id: 'c-asks',
+          sessionId: sids[0] as string,
+          title: 'Asks a question',
+          messages: answered('q', { trace: [asking()] }),
+        },
+        {
+          id: 'c-new',
+          sessionId: sids[1] as string,
+          title: 'Has a new result',
+          viewedAgoMs: 120_000,
+          messages: answered('q'),
+        },
+      ]);
+      await page.goto('/c/c-asks');
+      await page.getByRole('heading', { name: 'Chemclaw', level: 1 }).click();
+      await page.keyboard.press('ControlOrMeta+k');
+      const dialog = page.getByRole('dialog', { name: 'Switch conversation' });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('option')).not.toHaveCount(0);
+      await expectTheme(page, theme);
+      await scan(page);
+    });
+
+    test('a toast for work that finished elsewhere', async ({ page, request, isMobile }) => {
+      const sa = newSessionId();
+      const sb = newSessionId();
+      await script(request, {
+        sessionId: sa,
+        turns: [{ durationMs: 3_000, text: 'Alpha is ready' }],
+      });
+      await seedConversations(page, [
+        { id: 'c-alpha', sessionId: sa, title: 'Alpha' },
+        { id: 'c-beta', sessionId: sb, title: 'Beta' },
+      ]);
+      await page.goto('/c/c-alpha');
+      await ask(page, 'Alpha question');
+      await openConversation(page, isMobile, 'Beta');
+      const region = page.getByRole('region', { name: 'Notifications' });
+      await expect(region).toContainText('Answer ready', { timeout: 15_000 });
+      await expectTheme(page, theme);
+      await scan(page);
+    });
+
+    test('the top bar: the attention strip with a lane open, and the account menu', async ({
+      page,
+    }) => {
+      const sids = [newSessionId(), newSessionId(), newSessionId()];
+      await seedConversations(page, [
+        {
+          id: 'c-plain',
+          sessionId: sids[0] as string,
+          title: 'Plain one',
+          messages: answered('q'),
+        },
+        {
+          id: 'c-asks',
+          sessionId: sids[1] as string,
+          title: 'Asks a question',
+          messages: answered('q', { trace: [asking()] }),
+        },
+        {
+          id: 'c-new',
+          sessionId: sids[2] as string,
+          title: 'Has a new result',
+          viewedAgoMs: 120_000,
+          messages: answered('q'),
+        },
+      ]);
+      await page.goto('/c/c-plain');
+      await expectTheme(page, theme);
+      const strip = page.getByRole('group', { name: 'What needs attention' });
+      await expect(strip.getByRole('button', { name: '1 needs you' })).toBeVisible();
+      // The bar as it sits, strip counts and all, then with each menu open over it: the menus are
+      // not modal, so the page behind them is not `aria-hidden` while its buttons stay focusable.
+      await scan(page);
+
+      await strip.getByRole('button', { name: '1 needs you' }).click();
+      await expect(page.getByRole('menuitem', { name: /^Asks a question/ })).toBeVisible();
+      await scan(page);
+      await page.keyboard.press('Escape');
+
+      await page.getByRole('button', { name: /Account and build details/ }).click();
+      await expect(page.getByRole('menuitem', { name: 'Notifications' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: /Reset app/ })).toBeVisible();
+      await scan(page);
+    });
+
+    test('the notification history and settings', async ({ page }) => {
+      await page.goto('/');
+      await expectTheme(page, theme);
+      await page.getByRole('button', { name: /Account and build details/ }).click();
+      await page.getByRole('menuitem', { name: 'Notifications' }).click();
+      await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible();
+      await scan(page);
+    });
+
+    test('the sidebar with its views open, and the switcher with a typed filter', async ({
+      page,
+      isMobile,
+    }) => {
+      const sa = newSessionId();
+      await seedConversations(page, [
+        { id: 'c-a', sessionId: sa, title: 'Ligand screen', messages: answered('q') },
+      ]);
+      await page.goto('/c/c-a');
+      await openSidebar(page, isMobile);
+      await page.getByRole('button', { name: /^More/ }).click();
+      await expect(page.getByRole('button', { name: 'Review queue' })).toBeVisible();
+      await expectTheme(page, theme);
+      await scan(page);
+      if (isMobile) await page.keyboard.press('Escape');
+
+      await page.getByRole('button', { name: 'Switch conversation' }).click();
+      await page.getByRole('combobox').fill('lig');
+      await expect(page.getByRole('option').first()).toContainText('Ligand screen');
+      await scan(page);
+    });
+
+    test('the activity board', async ({ page }) => {
+      const sids = [newSessionId(), newSessionId(), newSessionId()];
+      await seedConversations(page, [
+        {
+          id: 'c-asks',
+          sessionId: sids[0] as string,
+          title: 'Asks a question',
+          messages: answered('q', { trace: [asking()] }),
+        },
+        {
+          id: 'c-new',
+          sessionId: sids[1] as string,
+          title: 'Has a new result',
+          viewedAgoMs: 120_000,
+          messages: answered('q'),
+        },
+        {
+          id: 'c-bad',
+          sessionId: sids[2] as string,
+          title: 'Failed',
+          viewedAgoMs: 120_000,
+          messages: answered('q', {
+            status: 'error',
+            error: { kind: 'capacity', message: 'Shed.' },
+          }),
+        },
+      ]);
+      await page.goto('/activity');
+      await expect(page.getByRole('heading', { name: 'Activity', level: 2 })).toBeVisible();
+      await expect(page.getByRole('link', { name: /^Asks a question/ })).toBeVisible();
+      await expectTheme(page, theme);
       await scan(page);
     });
   });

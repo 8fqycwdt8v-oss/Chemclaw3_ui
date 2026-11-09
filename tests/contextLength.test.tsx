@@ -8,6 +8,7 @@
  * and the banner offers a fresh session instead.
  */
 
+import { anyBanner, anyLock } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -56,11 +57,14 @@ beforeEach(() => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     drafts: {},
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -111,14 +115,14 @@ describe('the context_length error code', () => {
     restore = stub.restore;
 
     const cid = useChatStore.getState().createConversation();
-    useChatStore.setState({ activeId: cid });
+    useChatStore.setState({ activeId: cid, screenId: cid });
     await sendMessage({ conversationId: cid, text: 'and the next step?', auth: devAuth });
 
     const state = useChatStore.getState();
-    expect(state.composerLock).toBe(false);
-    expect(state.banner?.action).toBe('reset');
-    expect(state.banner?.text).toContain(CONTEXT_LENGTH_MESSAGE);
-    expect(state.banner?.text).toContain('turn-ctx-1');
+    expect(anyLock()).toBe(false);
+    expect(anyBanner()?.action).toBe('reset');
+    expect(anyBanner()?.text).toContain(CONTEXT_LENGTH_MESSAGE);
+    expect(anyBanner()?.text).toContain('turn-ctx-1');
     const message = state.conversations[cid]?.messages.at(-1);
     expect(message?.role === 'assistant' && message.error?.kind).toBe('context_length');
     // The question comes back to the draft, so it can be carried into the fresh session.

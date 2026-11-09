@@ -29,11 +29,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import net from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import type { AddressInfo } from 'node:net';
 
-const ENTRY = new URL('../server/index.ts', import.meta.url).pathname;
+const ENTRY = fileURLToPath(new URL('../server/index.ts', import.meta.url));
 
 /** A stand-in Chemclaw service, so `/readyz` has something real to be ready about. */
 let upstream: http.Server;

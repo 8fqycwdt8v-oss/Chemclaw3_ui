@@ -47,8 +47,31 @@ describe('a cited experimental record', () => {
     expect(screen.getByText(/reaction-energy job/)).toBeTruthy();
   });
 
-  it('is not linkified inside code, where a reaction id is data rather than a citation', () => {
+  // Owner decision 2026-11-06: an id written in backticks is a citation. Live Haiku 5.5 wrote every
+  // note id it cited as an inline code span, so an answer citing six real notes showed no chip.
+  it('is a chip when an inline code span holds exactly that id', () => {
     show('Run `reaction-eln-ord.suzuki-flow-hte-04620` again.');
+
+    expect(
+      screen.getByRole('button', { name: 'reaction-eln-ord.suzuki-flow-hte-04620' }),
+    ).toBeTruthy();
+  });
+
+  it('is a chip for a knowledge-note id in backticks as well', () => {
+    show('Read `rxn-amide-edc` and `failure-dcm-amide-coupling` first.');
+
+    expect(screen.getByRole('button', { name: 'rxn-amide-edc' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'failure-dcm-amide-coupling' })).toBeTruthy();
+  });
+
+  it('stays code when the span holds more than one id', () => {
+    show('Call `expand_note("reaction-eln-ord.suzuki-flow-hte-04620")` to read it.');
+
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('stays code inside a fenced block', () => {
+    show('```\nreaction-eln-ord.suzuki-flow-hte-04620\n```');
 
     expect(screen.queryAllByRole('button')).toHaveLength(0);
   });

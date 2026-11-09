@@ -54,7 +54,7 @@ const sleep = (ms: number): Promise<void> =>
 export function followSharedConversation(conversationId: string, auth: AuthProvider): () => void {
   const store = (): ReturnType<typeof useChatStore.getState> => useChatStore.getState();
   const sessionId = (): string | null => store().conversations[conversationId]?.sessionId ?? null;
-  const ownTurnHere = (): boolean => store().streaming?.conversationId === conversationId;
+  const ownTurnHere = (): boolean => store().turns[conversationId] !== undefined;
   const visible = (): boolean =>
     typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
@@ -233,7 +233,7 @@ export function followSharedConversation(conversationId: string, auth: AuthProvi
     if (sid) {
       let line: Awaited<ReturnType<typeof api.getQueue>> | undefined;
       try {
-        line = await api.getQueue(sid, auth);
+        line = await api.getQueue(sid, auth, { poll: true });
       } catch {
         // A blip: ask again on the next tick.
         line = undefined;
@@ -281,10 +281,7 @@ export function followSharedConversation(conversationId: string, auth: AuthProvi
   // A turn this browser sent, in this conversation, has ended: other people's turns may have
   // landed around it — before it, while it waited in line.
   const unsubscribe = useChatStore.subscribe((state, previous) => {
-    if (
-      previous.streaming?.conversationId === conversationId &&
-      state.streaming?.conversationId !== conversationId
-    ) {
+    if (previous.turns[conversationId] !== undefined && state.turns[conversationId] === undefined) {
       void sync();
     }
   });

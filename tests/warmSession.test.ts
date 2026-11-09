@@ -11,6 +11,7 @@
  * nothing to flag it. These tests are about that.
  */
 
+import { anyBanner } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { sendMessage, warmSession } from '../src/state/sendMessage.ts';
@@ -36,10 +37,13 @@ beforeEach(() => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -159,7 +163,7 @@ describe('warmSession', () => {
     warmSession(cid, devAuth);
     await new Promise((r) => setTimeout(r, 0));
 
-    expect(useChatStore.getState().banner).toBeNull();
+    expect(anyBanner()).toBeNull();
     expect(useChatStore.getState().conversations[cid]?.sessionId).toBeNull();
   });
 });

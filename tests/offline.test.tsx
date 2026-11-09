@@ -57,7 +57,7 @@ beforeEach(() => {
   setOnline(true);
   const stub = stubFetch(() => new Response('{}', { status: 200 }));
   restore = stub.restore;
-  useChatStore.setState({ banner: null, activeId: null, conversations: {}, order: [] });
+  useChatStore.setState({ accountBanner: null, activeId: null, conversations: {}, order: [] });
 });
 
 afterEach(() => {

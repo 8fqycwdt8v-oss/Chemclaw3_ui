@@ -33,6 +33,7 @@ import {
   type TableSpec,
 } from '../shared/exhibits.ts';
 import { stubFetch } from './helpers.ts';
+import { dropAllEdits } from '../src/state/exhibitEdits.ts';
 import { VIEW } from './exhibitFixtures.ts';
 
 vi.mock('../src/auth/AuthContext.tsx', () => {
@@ -67,7 +68,11 @@ const REVISION = {
 const table = decodeExhibitView(VIEW) as ExhibitView & { spec: TableSpec };
 
 let restore: (() => void) | null = null;
-beforeEach(() => useExhibitPane.setState({ focus: {} }));
+beforeEach(() => {
+  useExhibitPane.setState({ focus: {} });
+  // Unsaved edits outlive the views by design; each test starts with none.
+  dropAllEdits();
+});
 afterEach(() => {
   cleanup();
   restore?.();
@@ -142,6 +147,18 @@ describe('a table artefact', () => {
 
   it('meets a stale edit with what moved, and applies it on the head only when asked', async () => {
     let posts = 0;
+    // The head the agent wrote meanwhile: row 2's yield filled in.
+    const headRows = [
+      { solvent: '2-MeTHF', yield: 82 },
+      { solvent: 'CPME', yield: 64 },
+    ];
+    const head = {
+      ...VIEW,
+      revision: 4,
+      head_revision: 4,
+      spec: { ...VIEW.spec, rows: headRows },
+      raw_spec: { ...VIEW.raw_spec, rows: headRows },
+    };
     const stub = stubFetch((url, init) => {
       if (init?.method === 'POST') {
         posts += 1;
@@ -149,6 +166,7 @@ describe('a table artefact', () => {
           ? json(409, { detail: { code: 'stale_revision', head_revision: 4 } })
           : json(201, { ...VIEW, revision: 5, head_revision: 5 });
       }
+      if (url.endsWith(`/exhibits/${XID}`)) return json(200, head);
       if (url.includes('/diff')) {
         return json(200, {
           from_revision: 2,
@@ -165,20 +183,50 @@ describe('a table artefact', () => {
     fireEvent.change(input, { target: { value: '85' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    const prompt = await screen.findByRole('alert');
-    expect(prompt.textContent).toContain('revised to revision 4 after you opened revision 2');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('revised to revision 4 after you opened revision 2');
+    const prompt = alert.parentElement!;
     // The diff is your base against the head the service named — what somebody else changed.
     await within(prompt).findByText('rows[1].yield');
     expect(stub.calls.some((c) => c.url.endsWith(`/exhibits/${XID}/diff?from=2&to=4`))).toBe(true);
     // Nothing was re-posted on its own.
     expect(posts).toBe(1);
 
-    fireEvent.click(
-      within(prompt).getByRole('button', { name: 'Save my edit on top of revision 4' }),
-    );
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Apply my change to revision 4' }));
     await waitFor(() => expect(posts).toBe(2));
-    const retried = stub.calls.filter((c) => c.init?.method === 'POST')[1];
-    expect(JSON.parse(String(retried?.init?.body)).parent_revision).toBe(4);
+    const retried = JSON.parse(
+      String(stub.calls.filter((c) => c.init?.method === 'POST')[1]?.init?.body),
+    );
+    expect(retried.parent_revision).toBe(4);
+    // The one cell is applied to the head: the agent's 64 in row 2 is kept, not reverted.
+    expect(retried.spec.rows).toEqual([
+      { solvent: '2-MeTHF', yield: 85 },
+      { solvent: 'CPME', yield: 64 },
+    ]);
+  });
+
+  it('keeps a refused cell value and sends it again on Retry', async () => {
+    let posts = 0;
+    const stub = stubFetch((_url, init) => {
+      if (init?.method === 'POST') {
+        posts += 1;
+        return posts === 1 ? json(503, { detail: 'busy' }) : json(201, { ...VIEW, revision: 3 });
+      }
+      return json(404, {});
+    });
+    restore = stub.restore;
+    render(<TableView sessionId={SID} view={table} spec={table.spec} isHead />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Yield (%), row 1: 82' }));
+    const input = screen.getByRole('textbox', { name: 'Yield (%), row 1' });
+    fireEvent.change(input, { target: { value: '85' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect((await screen.findByRole('alert')).textContent).toContain('“85” in row 1 was not saved');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(posts).toBe(2));
+    const sent = JSON.parse(
+      String(stub.calls.filter((c) => c.init?.method === 'POST')[1]?.init?.body),
+    );
+    expect(sent.spec.rows[0]).toEqual({ solvent: '2-MeTHF', yield: 85 });
   });
 
   it('offers no edit on an earlier revision', () => {
@@ -231,6 +279,11 @@ describe('a document artefact', () => {
           ? json(409, { detail: { code: 'stale_revision', head_revision: 3 } })
           : json(201, { ...VIEW, revision: 4 });
       }
+      // The retry re-reads the head, so it writes on top of where the artefact is now.
+      if (url.endsWith(`/exhibits/${XID}`)) {
+        const moved = { kind: 'document', markdown: '# Draft\n\nYield was 80%.' };
+        return json(200, { ...VIEW, revision: 3, head_revision: 3, spec: moved, raw_spec: moved });
+      }
       if (url.includes('/diff')) {
         return json(200, {
           from_revision: 2,
@@ -257,7 +310,7 @@ describe('a document artefact', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save as revision 3' }));
 
-    const prompt = await screen.findByRole('alert');
+    const prompt = (await screen.findByRole('alert')).parentElement!;
     expect((await within(prompt).findAllByText('lines 3-3')).length).toBeGreaterThan(0);
     expect(JSON.parse(String(stub.calls[0]?.init?.body))).toEqual({
       parent_revision: 2,
@@ -265,8 +318,9 @@ describe('a document artefact', () => {
       change_note: 'Corrected the yield',
     });
 
+    // A whole document cannot be re-applied, so the button says what it does: replace.
     fireEvent.click(
-      within(prompt).getByRole('button', { name: 'Save my edit on top of revision 3' }),
+      within(prompt).getByRole('button', { name: 'Replace revision 3 with my version' }),
     );
     await waitFor(() => expect(posts).toBe(2));
     const retried = stub.calls.filter((c) => c.init?.method === 'POST')[1];
@@ -274,6 +328,50 @@ describe('a document artefact', () => {
       parent_revision: 3,
       spec: { kind: 'document', markdown: '# Draft\n\nYield was 85%.' },
     });
+  });
+
+  it('keeps editing against the head, holding the chemist’s text, to merge by hand', async () => {
+    const moved = { kind: 'document', markdown: '# Draft\n\nYield was 80%.' };
+    const stub = stubFetch((url, init) => {
+      if (init?.method === 'POST') {
+        return json(409, { detail: { code: 'stale_revision', head_revision: 3 } });
+      }
+      if (url.endsWith(`/exhibits/${XID}`)) {
+        return json(200, {
+          ...VIEW,
+          kind: 'document',
+          revision: 3,
+          head_revision: 3,
+          spec: moved,
+          raw_spec: moved,
+        });
+      }
+      return json(200, { from_revision: 2, to_revision: 3, changes: [] });
+    });
+    restore = stub.restore;
+    render(<DocumentView sessionId={SID} view={doc} spec={spec} isHead />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Document text (Markdown)' }), {
+      target: { value: 'my edit' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save as revision 3' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing against revision 3' }));
+    const text = await screen.findByRole('textbox', { name: 'Document text (Markdown)' });
+    expect((text as HTMLTextAreaElement).value).toBe('my edit');
+    expect(screen.getByRole('button', { name: 'Save as revision 4' })).toBeTruthy();
+  });
+
+  it('keeps an open edit when the view is unmounted and drawn again', () => {
+    const { unmount } = render(<DocumentView sessionId={SID} view={doc} spec={spec} isHead />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Document text (Markdown)' }), {
+      target: { value: 'half written' },
+    });
+    // A tab switch, another pick, a closed pane: each unmounts the view.
+    unmount();
+    render(<DocumentView sessionId={SID} view={doc} spec={spec} isHead />);
+    const text = screen.getByRole('textbox', { name: 'Document text (Markdown)' });
+    expect((text as HTMLTextAreaElement).value).toBe('half written');
   });
 
   it('discards a stale edit without writing anything', async () => {

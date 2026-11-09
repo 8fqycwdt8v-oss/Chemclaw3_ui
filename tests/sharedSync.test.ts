@@ -15,8 +15,9 @@
  *    else's running turn live, with the service's refusals as ordinary states.
  */
 
+import { anyLock, anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useChatStore } from '../src/state/chatStore.ts';
+import { persistedSlice, useChatStore } from '../src/state/chatStore.ts';
 import { mergeTranscript, transcriptToMessages } from '../src/state/transcript.ts';
 import { followSharedConversation } from '../src/state/sharedSync.ts';
 import { config } from '../src/env.ts';
@@ -317,10 +318,13 @@ beforeEach(() => {
     order: [],
     activeId: null,
     drafts: {},
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -379,8 +383,8 @@ describe('followSharedConversation', () => {
       const w = messagesOf(cid).at(-1);
       return w?.role === 'assistant' && w.streamedText === 'Cs2CO3';
     }, 'the watched tokens');
-    expect(useChatStore.getState().streaming).toBeNull();
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyTurn()).toBeNull();
+    expect(anyLock()).toBe(false);
 
     // The turn ends and its exchange is stored: the placeholder becomes Bob's question and answer —
     // still one answer on the page, not two.
@@ -432,12 +436,13 @@ describe('followSharedConversation', () => {
 
   it('does not watch while this browser’s own turn is running there', async () => {
     const cid = alicesConversation();
-    useChatStore.getState().setStreaming({
+    useChatStore.getState().setTurn(cid, {
       conversationId: cid,
       messageId: 'mine',
       abort: new AbortController(),
       stop: () => undefined,
       abandon: () => undefined,
+      startedAt: 0,
     });
     const stub = stubFetch((url) => {
       if (url.endsWith(`/sessions/${SID}/messages`)) return json(ALICE_TURN);
@@ -460,8 +465,9 @@ describe('followSharedConversation', () => {
       abort: new AbortController(),
       stop: () => undefined,
       abandon: () => undefined,
+      startedAt: 0,
     };
-    useChatStore.getState().setStreaming(slot);
+    useChatStore.getState().setTurn(cid, slot);
     let reads = 0;
     const stub = stubFetch((url) => {
       if (url.endsWith(`/sessions/${SID}/messages`)) {
@@ -475,7 +481,7 @@ describe('followSharedConversation', () => {
 
     stop = followSharedConversation(cid, auth);
     await until(() => reads === 1, 'the read on open');
-    useChatStore.getState().setStreaming(null);
+    useChatStore.getState().setTurn(cid, null);
     await until(() => messagesOf(cid).length === 4, 'the read after the turn');
   });
 
@@ -599,7 +605,7 @@ describe('followSharedConversation', () => {
   it('never persists a watched turn', () => {
     const cid = alicesConversation();
     useChatStore.getState().startWatchedTurn(cid);
-    const persisted = useChatStore.persist.getOptions().partialize?.(useChatStore.getState()) as {
+    const persisted = persistedSlice(useChatStore.getState()) as {
       conversations: Record<string, { messages: ChatMessage[] }>;
     };
     const kept = persisted.conversations[cid]?.messages ?? [];

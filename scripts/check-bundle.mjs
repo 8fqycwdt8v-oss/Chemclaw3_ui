@@ -114,17 +114,30 @@ export function firstLoadFiles(html) {
  * radix-ui 1.7.0 fixes layers this app uses (a portalled layer inside a modal Dialog, which every
  * sheet is; Popover); holding it back to stay under the number would be the same ratchet. The
  * headroom is re-set to ~6%.
+ *
+ * **Re-set on 2026-11-07**, from 252,000 / 820,000, because the product used the headroom up:
+ * `main` (`a8434af`), with no dependency change, measured 15 bytes under the gzip bound, so the next
+ * feature of any size failed this check for a reason that was not the feature. Measured the same
+ * way, by `firstLoadFiles` and gzip level 9:
+ *
+ *     2026-10-17 (5d7d7b9)                   770,745 raw   236,581 gzip
+ *     main (a8434af)                         818,318 raw   251,985 gzip   (+47,573 / +15,404)
+ *     + artefact delete (this change)        818,853 raw   252,157 gzip   (+535 / +172)
+ *
+ * The delete's own cost is the relay of a deleted artefact between tabs, its request and its dedupe
+ * key; its cleanup is already a chunk of its own, loaded on the first delete. The growth since
+ * 2026-10-17 is not attributed per change here. The headroom is re-set to ~6% over `main`.
  */
 export const BUDGET = {
-  firstLoadGzip: 252_000,
-  firstLoadRaw: 820_000,
+  firstLoadGzip: 268_000,
+  firstLoadRaw: 870_000,
 };
 
 /** The measurement this budget was set from, so the headroom is checkable rather than asserted. */
 export const MEASURED = {
-  at: '2026-10-17',
-  firstLoadGzip: 236_581,
-  firstLoadRaw: 770_745,
+  at: '2026-11-07',
+  firstLoadGzip: 251_985,
+  firstLoadRaw: 818_318,
 };
 
 const kb = (bytes) => `${(bytes / 1024).toFixed(1)} kB`;

@@ -82,6 +82,14 @@
   --danger-ink: oklch(43% 0.17 22);
 
   --ring: oklch(51% 0.17 258);
+
+  /* The six project colours: a dot beside a name, never the only carrier of which project it is. */
+  --project-sky: oklch(58% 0.14 235);
+  --project-teal: oklch(57% 0.1 190);
+  --project-amber: oklch(60% 0.13 70);
+  --project-rose: oklch(58% 0.17 5);
+  --project-violet: oklch(56% 0.17 295);
+  --project-slate: oklch(55% 0.03 255);
   --radius: 0.7rem;
 }
 
@@ -124,6 +132,13 @@
   --danger-ink: oklch(86% 0.11 22);
 
   --ring: oklch(72% 0.145 258);
+
+  --project-sky: oklch(76% 0.12 235);
+  --project-teal: oklch(77% 0.1 190);
+  --project-amber: oklch(81% 0.13 70);
+  --project-rose: oklch(74% 0.14 5);
+  --project-violet: oklch(74% 0.14 295);
+  --project-slate: oklch(72% 0.03 255);
 }
 
 /* ── Static scales ───────────────────────────────────────────────────────── */
@@ -244,6 +259,13 @@
   --color-danger-soft: var(--danger-soft);
   --color-danger-ink: var(--danger-ink);
 
+  --color-project-sky: var(--project-sky);
+  --color-project-teal: var(--project-teal);
+  --color-project-amber: var(--project-amber);
+  --color-project-rose: var(--project-rose);
+  --color-project-violet: var(--project-violet);
+  --color-project-slate: var(--project-slate);
+
   /* shadcn vocabulary — aliases, not a second palette. */
   --color-background: var(--surface);
   --color-foreground: var(--ink);
@@ -282,6 +304,13 @@
     /* dvh tracks the shrinking viewport on mobile; the percentage above stays as
        the fallback for anything that does not support it. */
     height: 100dvh;
+  }
+
+  /* The app is a viewport-high shell whose panes scroll on their own; nothing may scroll the
+     page itself, or the bar, strip and sidebar leave and the shift outlives the route. Clip,
+     unlike hidden, also refuses a scroll that script (focus, scrollIntoView) asks for. */
+  #root {
+    overflow: clip;
   }
 
   body {
@@ -349,6 +378,40 @@
       height: max(100%, 2.75rem);
     }
   }
+}
+
+/* The same, for a control that is big enough for a pointer and only needs the finger's room: it
+   changes nothing on a fine pointer, and leaves alone a control that is already positioned (the
+   row's absolutely placed actions button). */
+@utility tap-target-coarse {
+  @media (pointer: coarse) {
+    &:where(:not(.absolute, .fixed, .sticky)) {
+      position: relative;
+    }
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      translate: -50% -50%;
+      width: max(100%, 2.75rem);
+      height: max(100%, 2.75rem);
+    }
+  }
+}
+
+/* The sweep of an indeterminate progress line (`RunProgress`). */
+@keyframes run-progress {
+  from {
+    left: -33%;
+  }
+  to {
+    left: 100%;
+  }
+}
+.run-progress {
+  animation: run-progress 1.8s ease-in-out infinite;
 }
 
 /* Visible only to assistive tech. Used for the live region and the headings that
@@ -559,5 +622,23 @@
 
   @page {
     margin: 14mm;
+  }
+}
+
+/* The drawer in a short window (a phone on its side, a page zoomed to 400%): the footer scrolls in a
+   share of the height, and the top controls give up some padding, so the list keeps rows. */
+@utility footer-short {
+  @media (height <= 600px) {
+    max-height: 35dvh;
+    overflow-y: auto;
+  }
+  @media (height <= 360px) {
+    max-height: 20dvh;
+  }
+}
+
+@utility pad-short {
+  @media (height <= 360px) {
+    padding: 0.375rem;
   }
 }

@@ -185,6 +185,32 @@ describe('the headers a streaming response is rewritten with', () => {
   });
 });
 
+describe('an upstream that dies in the middle of a stream', () => {
+  it('hangs up on the browser, so its reader can reconnect instead of waiting for ever', async () => {
+    const port = await startProxy({ CHEMCLAW_API_URL: upstreamUrl(), SSE_HEARTBEAT_MS: '0' });
+    respond = (res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('event: stream_ready\ndata: {"type":"stream_ready","cursor":"1-0"}\n\n');
+      // A restarted pod: the connection is reset with the body unfinished.
+      setTimeout(() => res.destroy(), 60);
+    };
+
+    const outcome = await new Promise<'ended' | 'hung'>((resolve) => {
+      const req = http.request({ port, host: '127.0.0.1', path: '/api/events' }, (res) => {
+        res.resume();
+        res.on('close', () => resolve('ended'));
+        res.on('error', () => resolve('ended'));
+        res.on('aborted', () => resolve('ended'));
+      });
+      req.on('error', () => resolve('ended'));
+      req.end();
+      setTimeout(() => resolve('hung'), 1_500);
+    });
+
+    expect(outcome).toBe('ended');
+  });
+});
+
 describe('the heartbeat', () => {
   let port = 0;
 

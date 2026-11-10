@@ -8,7 +8,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { useChatStore } from '../src/state/chatStore.ts';
 import { JobFeed } from '../src/components/JobFeed.tsx';
@@ -32,6 +32,11 @@ const SID = 'a'.repeat(32);
 const push = (event: JobCompletedEvent | JobFailedEvent): void =>
   useChatStore.getState().pushJobFinished(event, SID);
 
+/** Opens the folded band, as a person would. */
+const showAll = (): void => {
+  fireEvent.click(screen.getByRole('button', { name: /finished · Show$/ }));
+};
+
 /** JobFeed links back to the conversation a job came from, so it needs a router. */
 const renderFeed = () =>
   render(
@@ -45,14 +50,29 @@ beforeEach(() => {
   // it each render stacks on the last and every query finds two of everything.
   cleanup();
   useChatStore.setState({
-    conversations: {},
-    order: [],
-    activeId: null,
-    composerLock: false,
-    banner: null,
+    conversations: {
+      'c-feed': {
+        id: 'c-feed',
+        sessionId: SID,
+        title: 'Feed conversation',
+        createdAt: 1,
+        updatedAt: 1,
+        contextLost: false,
+        sessionOrigin: 'local',
+        messages: [],
+      } as never,
+    },
+    order: ['c-feed'],
+    activeId: 'c-feed',
+    screenId: 'c-feed',
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
     notifyOnJobComplete: false,
-    streaming: null,
   });
 });
 
@@ -122,16 +142,37 @@ describe('JobFeed', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('shows a finished job with its id and result', () => {
-    push(completion('qm-abc123'));
+  it('shows a finished job by what it is, with its result, and never by its id', () => {
+    push(completion('qm-abc123', { job: 'dft_optimization' }));
     renderFeed();
-    expect(screen.getByText('qm-abc123')).toBeTruthy();
+    showAll();
     expect(screen.getByText('converged')).toBeTruthy();
+    expect(screen.getByText('DFT optimisation')).toBeTruthy();
+    expect(screen.queryByText('qm-abc123')).toBeNull();
+  });
+
+  it('shows only what finished in the conversation on screen', () => {
+    useChatStore.getState().pushJobFinished(completion('other-run'), 'b'.repeat(32));
+    renderFeed();
+    expect(screen.queryByRole('region', { name: 'Finished background jobs' })).toBeNull();
+
+    push(completion('mine'));
+    cleanup();
+    renderFeed();
+    expect(screen.getByRole('button', { name: '1 finished · Show' })).toBeTruthy();
+  });
+
+  it('shows nothing on a panel, where no conversation is on screen', () => {
+    push(completion('calc-1'));
+    useChatStore.setState({ screenId: null });
+    const { container } = renderFeed();
+    expect(container.firstChild).toBeNull();
   });
 
   it('marks a non-converged run rather than presenting it as a result', () => {
     push(completion('qm-bad', { converged: false }));
     renderFeed();
+    showAll();
     expect(screen.getByText('not converged')).toBeTruthy();
   });
 
@@ -140,6 +181,7 @@ describe('JobFeed', () => {
     // `normalizeEvent` and the chemist waited on a job that had already died.
     push(failure('qm-dead', 'the SCF did not converge in 200 cycles'));
     renderFeed();
+    showAll();
     expect(screen.getByText('failed')).toBeTruthy();
     expect(screen.getByText('the SCF did not converge in 200 cycles')).toBeTruthy();
   });
@@ -149,6 +191,7 @@ describe('JobFeed', () => {
     // only content is a job id, which is indistinguishable from a success at a glance.
     push(failure('qm-quiet', ''));
     renderFeed();
+    showAll();
     expect(screen.getByText('failed')).toBeTruthy();
     expect(screen.getByText(/is not still running/)).toBeTruthy();
   });
@@ -161,7 +204,7 @@ describe('JobFeed', () => {
         {
           event: { type: 'job_completed', job_id: 'report-9', summary: {} },
           sessionId: SID,
-          conversationId: null,
+          conversationId: 'c-feed',
           receivedAt: Date.now(),
           seen: false,
           dismissed: false,
@@ -169,14 +212,80 @@ describe('JobFeed', () => {
       ],
     });
     renderFeed();
-    expect(screen.getByText('report-9')).toBeTruthy();
+    showAll();
+    expect(screen.getByText('Calculation finished')).toBeTruthy();
+  });
+
+  it('folds several results into one line, opens on demand, and says how many', () => {
+    push(completion('calc-1'));
+    push(completion('calc-2'));
+    push(completion('calc-3'));
+    renderFeed();
+    const toggle = screen.getByRole('button', { name: '3 finished · Show' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    // Folded: no card, no per-card controls, and nothing for a screen reader to re-read.
+    expect(screen.queryByText('Calculation finished')).toBeNull();
+    expect(
+      screen.getByRole('region', { name: 'Finished background jobs' }).getAttribute('aria-live'),
+    ).toBe('off');
+
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole('button', { name: '3 finished · Hide' }).getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(screen.getAllByText('Calculation finished')).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /^Dismiss/ })).toHaveLength(3);
+  });
+
+  it('stays one line for a single new result, and folds again once the person has seen it', () => {
+    push(completion('calc-1'));
+    renderFeed();
+    expect(screen.queryByText('Calculation finished')).toBeNull();
+    showAll();
+    expect(screen.getByText('Calculation finished')).toBeTruthy();
+
+    act(() => {
+      useChatStore.setState((s) => ({ jobFeed: s.jobFeed.map((j) => ({ ...j, seen: true })) }));
+    });
+    expect(screen.queryByText('Calculation finished')).toBeNull();
+    expect(screen.getByRole('button', { name: '1 finished · Show' })).toBeTruthy();
+  });
+
+  it('files a run the person cancelled folded and neutral, and lists it once the band is opened', () => {
+    push({ ...failure('stopped-1', ''), outcome: 'cancelled' });
+    renderFeed();
+    // Their own stop is not news: it does not open the band, and it is nowhere on screen until asked.
+    expect(useChatStore.getState().jobFeed[0]).toMatchObject({ seen: true });
+    expect(screen.queryByText('Calculation cancelled')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '1 finished · Show' }));
+    expect(screen.getByText('Calculation cancelled')).toBeTruthy();
+    expect(screen.queryByText('stopped-1')).toBeNull();
+    expect(screen.queryByText('Calculation failed')).toBeNull();
+  });
+
+  it('clears everything at once and brings it all back with one Undo', () => {
+    push(completion('calc-1'));
+    push(failure('calc-2'));
+    renderFeed();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(useChatStore.getState().jobFeed.every((j) => j.dismissed)).toBe(true);
+    expect(screen.queryByRole('button', { name: /finished ·/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo dismiss' }));
+    expect(useChatStore.getState().jobFeed.some((j) => j.dismissed)).toBe(false);
+    expect(screen.getByRole('button', { name: '2 finished · Show' })).toBeTruthy();
   });
 
   it('dismissing a card removes it from the screen', () => {
     push(completion('qm-abc123'));
     renderFeed();
-    fireEvent.click(screen.getByLabelText('Dismiss job qm-abc123'));
-    expect(screen.queryByText('qm-abc123')).toBeNull();
+    showAll();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Dismiss Calculation from Feed conversation' }),
+    );
+    expect(screen.queryByText('Calculation finished')).toBeNull();
   });
 
   it('offers Open report on a report job and focuses that artefact in the pane (G1)', async () => {
@@ -189,9 +298,11 @@ describe('JobFeed', () => {
           id: 'c-report',
           sessionId: SID,
           title: 'Process report',
+          messages: [],
         } as never,
       },
       activeId: 'c-report',
+      screenId: 'c-report',
     });
     useChatStore.getState().pushJobFinished(
       {
@@ -202,6 +313,7 @@ describe('JobFeed', () => {
       SID,
     );
     renderFeed();
+    showAll();
     fireEvent.click(screen.getByRole('button', { name: 'Open report' }));
     const pane = useExhibitPane.getState();
     expect(pane.open).toBe(true);
@@ -212,6 +324,7 @@ describe('JobFeed', () => {
     push(completion('qm-1'));
     push(completion('qm-2', { exhibit_id: 'not-an-artefact' }));
     renderFeed();
+    showAll();
     expect(screen.queryByRole('button', { name: 'Open report' })).toBeNull();
   });
 
@@ -249,6 +362,7 @@ describe('JobFeed', () => {
       conversations: { 'c-report': conversation as never },
       order: ['c-report'],
       activeId: 'c-report',
+      screenId: 'c-report',
     });
     const stub = stubFetch((url) =>
       url.includes('session_id=')
@@ -299,6 +413,7 @@ describe('JobFeed', () => {
       stub.restore();
     }
     renderFeed();
+    showAll();
     fireEvent.click(screen.getByRole('button', { name: 'Open report' }));
     expect(useExhibitPane.getState().focus[SID]).toEqual({
       exhibitId: 'xb-00aa11bb22cc33dd',

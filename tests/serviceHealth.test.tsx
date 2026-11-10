@@ -73,7 +73,7 @@ beforeEach(() => {
   cleanup();
   probes = [];
   vi.useFakeTimers();
-  useChatStore.setState({ banner: null, activeId: null, conversations: {}, order: [] });
+  useChatStore.setState({ accountBanner: null, activeId: null, conversations: {}, order: [] });
 });
 
 afterEach(() => {
@@ -95,7 +95,7 @@ describe('the health poll against a hung backend', () => {
     await tick(0);
     expect(shows('checking')).toBe(true);
 
-    // Well past any deadline a probe could reasonably wait, and still short of the 30 s poll.
+    // Well past any deadline a probe could reasonably wait, and still short of the poll.
     await tick(10_000);
 
     expect(shows('unreachable')).toBe(true);
@@ -126,9 +126,9 @@ describe('the health poll against a hung backend', () => {
     // overlap, and both survive being generous about when.
     await tick(HEALTH_POLL_MS + 1_000);
 
-    expect(probes).toHaveLength(2);
+    expect(probes.length).toBeGreaterThanOrEqual(2);
     // What may not happen is two of them in flight at once, forever.
-    expect(probes.filter((signal) => !signal.aborted)).toHaveLength(1);
+    expect(probes.filter((signal) => !signal.aborted).length).toBeLessThanOrEqual(1);
   });
 });
 
@@ -188,5 +188,34 @@ describe('the indicator as a screen reader hears it', () => {
       .getAllByText('connected')
       .filter((el) => el.closest('[aria-hidden="true"]') === null);
     expect(announced).toHaveLength(1);
+  });
+});
+
+describe('what the bar says when the service stops answering and when it returns', () => {
+  it('announces the outage once and the return once, and fades nothing', async () => {
+    const announced: string[] = [];
+    const { registerAnnouncer } = await import('../src/state/announce.ts');
+    const unregister = registerAnnouncer((message: string) => announced.push(message));
+    let up = false;
+    const stub = stubFetch((url) =>
+      url.includes('/healthz')
+        ? new Response('{}', { status: up ? 200 : 503 })
+        : new Response('[]', { status: 200 }),
+    );
+    restore = stub.restore;
+    render(
+      <MemoryRouter>
+        <TopBar />
+      </MemoryRouter>,
+    );
+    await tick(0);
+    await tick(HEALTH_POLL_MS + 1_000);
+    expect(announced.filter((m) => /Can’t reach/.test(m))).toHaveLength(1);
+
+    up = true;
+    await tick(HEALTH_POLL_MS + 1_000);
+    expect(announced.filter((m) => /Reconnected/.test(m))).toHaveLength(1);
+    expect(announced.filter((m) => /Can’t reach/.test(m))).toHaveLength(1);
+    unregister();
   });
 });

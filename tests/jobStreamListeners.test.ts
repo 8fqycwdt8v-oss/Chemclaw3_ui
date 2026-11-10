@@ -20,6 +20,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import type { AuthProvider } from '../src/auth/types.ts';
+import { markUserStreamAbsent, resetUserStreamProbe } from '../src/state/userStream.ts';
+
+// What follows describes the per-conversation streams, which a service without `GET /events` gets.
+// The user stream is in `tests/userStream.test.ts`.
+beforeEach(() => markUserStreamAbsent());
+afterEach(() => resetUserStreamProbe());
 
 const SID = 'a'.repeat(32);
 
@@ -36,6 +42,14 @@ const auth: AuthProvider = {
   logout: async () => undefined,
   handleUnauthorized: async () => false,
 };
+
+// Taking over also reads the account-wide snapshot (`tests/activityTakeover.test.tsx`); this file
+// counts the streams' own requests.
+vi.mock('../src/state/activitySync.ts', () => ({
+  refreshActivity: () => Promise.resolve({ state: 'absent' }),
+  setActivityShare: () => undefined,
+  adoptSharedActivity: () => undefined,
+}));
 
 vi.mock('../src/auth/AuthContext.tsx', () => ({
   useAuth: () => ({ auth, ready: true, revision: 0, refresh: () => {} }),
@@ -88,6 +102,8 @@ function stubAlwaysFailing(): void {
 async function load() {
   const { useJobStreams } = await import('../src/hooks/useJobStreams.ts');
   const { useChatStore } = await import('../src/state/chatStore.ts');
+  // The hook loads the leader's streams on demand; loaded here so the load is not under fake timers.
+  await import('../src/state/leaderStreams.ts');
   useChatStore.setState({
     conversations: {
       c1: {

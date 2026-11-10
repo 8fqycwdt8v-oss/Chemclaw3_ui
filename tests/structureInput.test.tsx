@@ -84,7 +84,7 @@ beforeEach(() => {
   resetHandles();
   resetSketcherStub();
   useEntityStore.getState().clear();
-  useChatStore.setState({ composerLock: false, streaming: null, drafts: {} });
+  useChatStore.setState({ turns: {}, drafts: {} });
 });
 
 afterEach(cleanup);
@@ -494,7 +494,7 @@ describe('the composer', () => {
     textarea.setSelectionRange(7, 7);
 
     fireEvent.click(screen.getByLabelText('Insert a structure'));
-    fireEvent.change(screen.getByPlaceholderText(FIELD_PLACEHOLDER), {
+    fireEvent.change(await screen.findByPlaceholderText(FIELD_PLACEHOLDER), {
       target: { value: 'BrC1=CC=C(OC)C=C1' },
     });
     await waitFor(() => expect(screen.queryByText('Insert')).toBeTruthy());
@@ -509,7 +509,7 @@ describe('the composer', () => {
     render(<Composer conversationId="c1" />);
 
     fireEvent.click(screen.getByLabelText('Insert a structure'));
-    fireEvent.change(screen.getByPlaceholderText(FIELD_PLACEHOLDER), {
+    fireEvent.change(await screen.findByPlaceholderText(FIELD_PLACEHOLDER), {
       target: { value: 'BrC1=CC=C(OC)C=C1' },
     });
     await waitFor(() => expect(screen.queryByText('Insert')).toBeTruthy());

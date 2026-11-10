@@ -4,7 +4,9 @@ dist
 .github
 tests
 playwright-report
+playwright-report-kind
 test-results
+test-results-kind
 *.md
 .env
 .env.local

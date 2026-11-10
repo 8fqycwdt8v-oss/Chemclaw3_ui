@@ -127,7 +127,9 @@ const lane: FullStackLane = {
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: /full-stack\.spec\.ts/,
+  // The four-repo suite, and the multi-project one that needs only the front door, a Postgres and
+  // the scripted model (`e2e/multi-project-stack.spec.ts` says how to start them).
+  testMatch: /(full-stack|multi-project-stack)\.spec\.ts/,
   // One at a time: see the header. `fullyParallel` here would have scenarios competing for the
   // front door's admission slots and for one conversation's turn lock.
   fullyParallel: false,

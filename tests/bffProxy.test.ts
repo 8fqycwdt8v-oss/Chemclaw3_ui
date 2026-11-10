@@ -96,6 +96,71 @@ describe('a signed-in request', () => {
     expect(lastSeen()?.headers[name]).toBeUndefined();
   });
 
+  it.each([
+    ['PATCH', `/api/sessions/${SID}`, '{"title":"x"}'],
+    ['PATCH', `/api/projects/${SID}`, '{"archived":true}'],
+    ['DELETE', `/api/projects/${SID}`, undefined],
+    ['POST', '/api/projects', '{"name":"x"}'],
+  ] as const)(
+    'forwards %s %s with the bearer, and refuses it without the CSRF header',
+    async (method, path, body) => {
+      const bare = await browser.request(`${stack.origin}${path}`, {
+        method,
+        headers: { origin: stack.origin, ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body } : {}),
+      });
+      expect(bare.status).toBe(403);
+      expect(
+        stack.core.seen.filter((s) => s.method === method && s.path.endsWith(path.slice(4))),
+      ).toEqual([]);
+
+      const res = await browser.request(`${stack.origin}${path}`, {
+        method,
+        headers: { ...same, ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body } : {}),
+      });
+      expect(res.status).toBe(200);
+      expect(lastSeen()?.method).toBe(method);
+      expect(lastSeen()?.body).toBe(body ?? '');
+      expect(lastSeen()?.headers.authorization).toMatch(/^Bearer /);
+    },
+  );
+
+  it('refuses a method the whitelist does not name, before the service sees it', async () => {
+    const res = await browser.request(`${stack.origin}/api/projects/${SID}`, {
+      method: 'PUT',
+      headers: same,
+    });
+    expect(res.status).toBe(404);
+    expect(stack.core.seen.filter((s) => s.path.startsWith('/projects'))).toEqual([]);
+  });
+
+  it('forwards Last-Event-ID on the user stream, and drops a stray query', async () => {
+    const cookie = [...browser.cookies(stack.origin)].map(([k, c]) => `${k}=${c.value}`).join('; ');
+    const open = await fetch(`${stack.bffUrl}/api/events`, {
+      headers: { cookie, ...CSRF, accept: 'text/event-stream', 'last-event-id': '12-34' },
+    });
+    expect(open.status).toBe(200);
+    const reader = (open.body as ReadableStream<Uint8Array>).getReader();
+    await reader.read();
+    expect(lastSeen()?.path).toBe('/events');
+    expect(lastSeen()?.headers['last-event-id']).toBe('12-34');
+    await reader.cancel();
+    await vi.waitFor(() => expect(stack.core.openStreams).toBe(0));
+    const stray = await browser.request(`${stack.origin}/api/events?after=nope`, { headers: CSRF });
+    expect(stray.status).toBe(404);
+  });
+
+  it('refuses a Last-Event-ID that is not a cursor the service issues', async () => {
+    const cookie = [...browser.cookies(stack.origin)].map(([k, c]) => `${k}=${c.value}`).join('; ');
+    for (const bad of ['garbage', '1-2-3', '-1-2', '12', '1'.repeat(19) + '-1']) {
+      const res = await fetch(`${stack.bffUrl}/api/events`, {
+        headers: { cookie, ...CSRF, accept: 'text/event-stream', 'last-event-id': bad },
+      });
+      expect(res.status, bad).toBe(400);
+    }
+  });
+
   it('drops a Set-Cookie the service sends, so it cannot plant a cookie on this origin', async () => {
     const res = await browser.request(`${stack.origin}/api/sessions`, { headers: CSRF });
     expect(res.headers.get('set-cookie')).toBeNull();

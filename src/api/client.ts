@@ -7,6 +7,7 @@
  * is a real fault.
  */
 
+import { POLL_HEADER } from '../../shared/auth.ts';
 import { config } from '../env.ts';
 import { logger } from '../lib/logger.ts';
 import type { AuthProvider } from '../auth/types.ts';
@@ -155,6 +156,14 @@ async function send(path: string, auth: TokenGetter, init: RequestInit): Promise
   }
 }
 
+/** A read the page repeats on a timer: the BFF then leaves the session's idle clock alone. */
+interface PollOption {
+  poll?: boolean;
+}
+
+const pollInit = (options: PollOption): RequestInit =>
+  options.poll ? { headers: { [POLL_HEADER]: '1' } } : {};
+
 async function request<T>(path: string, auth: TokenGetter, init: RequestInit = {}): Promise<T> {
   let res = await send(path, auth, init);
   // One retry, only on 401, only when the caller can recover; a second attempt would be a redirect
@@ -183,6 +192,8 @@ async function request<T>(path: string, auth: TokenGetter, init: RequestInit = {
       res.headers.get('retry-after'),
       failure.correlationId,
       failure.code,
+      res.headers.get('x-budget-scope'),
+      res.headers.get('x-chemclaw-stream-cap'),
     );
   }
   if (res.status === 204) return undefined as T;
@@ -208,6 +219,8 @@ async function requestPage<T>(path: string, auth: TokenGetter): Promise<{ body: 
       res.headers.get('retry-after'),
       failure.correlationId,
       failure.code,
+      res.headers.get('x-budget-scope'),
+      res.headers.get('x-chemclaw-stream-cap'),
     );
   }
   return { body: (await res.json()) as T, next: res.headers.get('x-next-cursor') ?? '' };
@@ -529,15 +542,28 @@ export const api = {
    * One page of sessions with the next cursor. Separate from `listSessions` (which folds 404 to
    * `[]`) so "no more pages" and "no such route" stay distinguishable.
    */
-  async pageSessions(getToken: TokenGetter, after?: string): Promise<SessionPage> {
-    const query = after ? `?after=${encodeURIComponent(after)}` : '';
+  async pageSessions(
+    getToken: TokenGetter,
+    after?: string,
+    /** Only the conversations this person filed in this project of theirs (shared ones included). */
+    project?: string,
+  ): Promise<SessionPage> {
+    const params = new URLSearchParams();
+    if (after) params.set('after', after);
+    if (project) params.set('project', project);
+    const query = params.size > 0 ? `?${params.toString()}` : '';
     try {
       // Through `requestPage` so the first authenticated call on boot can trigger sign-in.
       const page = await requestPage<SessionSummary[]>(`/sessions${query}`, getToken);
       return { sessions: page.body, next: page.next };
     } catch (err) {
+      // For the plain listing a 404 means the route is missing. For a project's it names a project
+      // that is not this person's (deleted elsewhere): also an empty page, but not a missing route.
       if (err instanceof ApiError && err.kind === 'session_not_found') {
-        logger.warn('api.list_route_missing', { route: '/sessions' });
+        logger.warn('api.list_route_missing', {
+          route: '/sessions',
+          ...(project ? { project } : {}),
+        });
         return { sessions: [], next: '' };
       }
       throw err;
@@ -605,11 +631,16 @@ export const api = {
    * A shared session's line — `GET /sessions/{id}/queue`. `null` on 404 (older service or no longer
    * a member): the caller stops polling without a banner.
    */
-  async getQueue(sessionId: string, getToken: TokenGetter): Promise<SessionQueueOut | null> {
+  async getQueue(
+    sessionId: string,
+    getToken: TokenGetter,
+    options: PollOption = {},
+  ): Promise<SessionQueueOut | null> {
     try {
       return await request<SessionQueueOut>(
         `/sessions/${encodeURIComponent(sessionId)}/queue`,
         getToken,
+        pollInit(options),
       );
     } catch (err) {
       if (err instanceof ApiError && err.kind === 'session_not_found') return null;
@@ -823,12 +854,21 @@ export const api = {
    * a result's `exhibit_id` only to a caller naming the run's origin session. Only a session id is
    * ever sent; the BFF refuses other queries.
    */
-  getJob(jobId: string, getToken: TokenGetter, sessionId?: string): Promise<DurableJobStatus> {
+  getJob(
+    jobId: string,
+    getToken: TokenGetter,
+    sessionId?: string,
+    options: PollOption = {},
+  ): Promise<DurableJobStatus> {
     const suffix =
       sessionId && SESSION_ID_RE.test(sessionId)
         ? `?session_id=${encodeURIComponent(sessionId)}`
         : '';
-    return request<DurableJobStatus>(`/jobs/${encodeURIComponent(jobId)}${suffix}`, getToken);
+    return request<DurableJobStatus>(
+      `/jobs/${encodeURIComponent(jobId)}${suffix}`,
+      getToken,
+      pollInit(options),
+    );
   },
 
   /**
@@ -1021,7 +1061,10 @@ export const api = {
       );
       return (await exhibitDecoders()).decodeExhibitList(body);
     } catch (err) {
-      if (err instanceof ApiError && err.kind === 'session_not_found') {
+      // Only a route that is not there reads as "artefacts off": the BFF's own refusal, or a
+      // service without the route. A session that is gone, or one the reader was removed from, is
+      // a real failure and is said as one.
+      if (err instanceof ApiError && err.kind === 'session_not_found' && routeAbsent(err)) {
         logger.warn('api.list_route_missing', { route: '/sessions/{id}/exhibits' });
         return { enabled: false, html_enabled: false, exhibits: [] };
       }
@@ -1095,23 +1138,51 @@ export const api = {
     edit: { parentRevision: number; spec: RawExhibitSpec; changeNote: string; title?: string },
     getToken: TokenGetter,
   ): Promise<ExhibitView> {
-    // The URL written out whole at the call, because the contract check reads the route off the
-    // literal — a path held in a variable is a request it cannot see.
-    const body = await request<ExhibitView>(
-      `/sessions/${encodeURIComponent(sessionId)}/exhibits/${encodeURIComponent(exhibitId)}/revisions`,
-      getToken,
-      {
-        method: 'POST',
-        // `title: undefined` is dropped by `JSON.stringify`, which is exactly "keep the title".
-        body: JSON.stringify({
-          parent_revision: edit.parentRevision,
-          spec: edit.spec,
-          change_note: edit.changeNote,
-          title: edit.title,
-        } satisfies ExhibitRevisionIn),
-      },
-    );
+    let body: ExhibitView;
+    try {
+      // The URL written out whole at the call, because the contract check reads the route off the
+      // literal — a path held in a variable is a request it cannot see.
+      body = await request<ExhibitView>(
+        `/sessions/${encodeURIComponent(sessionId)}/exhibits/${encodeURIComponent(exhibitId)}/revisions`,
+        getToken,
+        {
+          method: 'POST',
+          // `title: undefined` is dropped by `JSON.stringify`, which is exactly "keep the title".
+          body: JSON.stringify({
+            parent_revision: edit.parentRevision,
+            spec: edit.spec,
+            change_note: edit.changeNote,
+            title: edit.title,
+          } satisfies ExhibitRevisionIn),
+        },
+      );
+    } catch (err) {
+      // On this route every 409 means the artefact moved: one without the `stale_revision` code
+      // (a proxy, an older service) still gets the rebase prompt, which re-reads the head, rather
+      // than "a turn is already running".
+      if (err instanceof ApiError && err.status === 409 && !(err instanceof StaleRevisionError)) {
+        throw new StaleRevisionError(
+          null,
+          'This artefact was revised after you opened it.',
+          err.correlationId,
+        );
+      }
+      throw asInvalidSpec(err);
+    }
     return (await exhibitDecoders()).decodeExhibitView(body);
+  },
+
+  /**
+   * Delete an artefact and every revision of it: the session's owner or its creator. A 403 names
+   * that rule; a 404 means it is already gone, which the caller treats as done.
+   */
+  async deleteExhibit(sessionId: string, exhibitId: string, getToken: TokenGetter): Promise<void> {
+    // The URL written out whole at the call, for the contract check (see `postExhibitRevision`).
+    await request<void>(
+      `/sessions/${encodeURIComponent(sessionId)}/exhibits/${encodeURIComponent(exhibitId)}`,
+      getToken,
+      { method: 'DELETE' },
+    );
   },
 
   /**
@@ -1134,7 +1205,9 @@ export const api = {
           spec: exhibit.spec,
         } satisfies ExhibitIn),
       },
-    );
+    ).catch((err: unknown) => {
+      throw asInvalidSpec(err);
+    });
     return (await exhibitDecoders()).decodeExhibitView(body);
   },
 
@@ -1227,7 +1300,7 @@ export const api = {
         failure.code,
       );
     }
-    const name = ref.slice(ref.lastIndexOf('#') + 1) || 'artifact';
+    const name = ref.slice(ref.lastIndexOf('#') + 1) || 'calculation-file';
     return {
       blob: await res.blob(),
       filename: filenameFrom(res.headers.get('content-disposition'), name),
@@ -1239,13 +1312,59 @@ export const api = {
 /** The BFF's body for a request it refuses to forward (`server/app.ts`), verbatim. */
 const BFF_NOT_FOUND = 'not found';
 
+/**
+ * Whether a 404 says the route is not there — the BFF's refusal, or a framework's bare "Not Found"
+ * from a service that predates it — rather than that the thing asked about is gone.
+ */
+const routeAbsent = (err: ApiError): boolean => err.message.trim().toLowerCase() === BFF_NOT_FOUND;
+
+/** A 422 from an artefact write is about the artefact, not a message's length. */
+function asInvalidSpec(err: unknown): unknown {
+  return err instanceof ApiError && err.status === 422 && err.kind !== 'invalid_spec'
+    ? new ApiError(
+        'invalid_spec',
+        err.message || 'The service refused this artefact as written.',
+        422,
+        { correlationId: err.correlationId },
+      )
+    : err;
+}
+
+/**
+ * What a saved file's name may not hold: control characters (a NUL or a newline is a different file
+ * on some systems) and bidirectional overrides, which make `report‮txt.html` display as
+ * `reportlmth.txt`.
+ */
+// Control characters are exactly what this pattern is for.
+// eslint-disable-next-line no-control-regex
+const UNSAFE_NAME = /[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g;
+
+/** A file name a chemist can trust: no path, no hidden or invisible parts, of a sane length. */
+export function safeFileName(name: string, fallback: string): string {
+  const safe = name
+    .replace(UNSAFE_NAME, '')
+    .replace(/[\\/]/g, '_')
+    .trim()
+    // A leading dot hides the file on Unix; trailing dots and spaces are dropped by Windows.
+    .replace(/^[.\s]+/, '')
+    .replace(/[.\s]+$/, '')
+    .slice(0, 120);
+  // A Windows device name is not a file anyone can open.
+  return !safe
+    ? fallback
+    : /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(safe)
+      ? `_${safe}`
+      : safe;
+}
+
 /** What a reference that cannot name a calc file is called — never "no longer stored". */
 const NOT_A_CALC_REF =
   'That reference is not a calculation file (expected `<calculation key>#<file name>`), so there is nothing to download.';
 
 /**
  * The filename from `Content-Disposition: attachment`, or the fallback. Prefers
- * `filename*=UTF-8''…` (RFC 6266); path separators are stripped.
+ * `filename*=UTF-8''…` (RFC 6266); the name is made safe by `safeFileName`, so a service-chosen name
+ * cannot hide its extension or travel out of the download folder.
  */
 export function filenameFrom(header: string | null, fallback: string): string {
   if (!header) return fallback;
@@ -1259,8 +1378,7 @@ export function filenameFrom(header: string | null, fallback: string): string {
     }
   }
   name ??= /filename\s*=\s*"?([^";]+)"?/i.exec(header)?.[1]?.trim();
-  const safe = name?.replace(/[\\/]/g, '_').trim();
-  return safe ? safe : fallback;
+  return safeFileName(name ?? '', fallback);
 }
 
 export { StaleRevisionError };

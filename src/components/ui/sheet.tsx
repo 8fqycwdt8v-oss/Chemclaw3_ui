@@ -1,12 +1,12 @@
 /**
  * Edge-anchored panel. Used for the conversation list below `lg`, where the sidebar has nowhere
- * to live — it previously just `display:none`d, taking the conversation switcher, "New
- * conversation" and the "Reset app" recovery control off the phone entirely.
+ * to live, so the conversation list, "New conversation" and the other views stay on a phone.
  */
 
 import { Dialog as D } from 'radix-ui';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useReturnFocus } from './returnFocus';
 
 export const Sheet = D.Root;
 export const SheetTrigger = D.Trigger;
@@ -37,6 +37,7 @@ export function SheetContent({
   /** Required: Radix warns without a title, and a screen reader needs the panel named. */
   title: string;
 }): React.JSX.Element {
+  const focus = useReturnFocus(props);
   return (
     <D.Portal>
       <D.Overlay
@@ -58,12 +59,14 @@ export function SheetContent({
           className,
         )}
         {...props}
+        {...focus}
       >
         <D.Title className="sr-only-live">{title}</D.Title>
         <D.Close
           aria-label="Close"
           className={cn(
-            'tap-target absolute top-3 right-3 rounded-sm text-ink-muted transition-colors',
+            // 24 px of its own (WCAG 2.5.8), 44 px for a finger.
+            'tap-target absolute top-3 right-3 inline-flex size-6 items-center justify-center rounded-sm text-ink-muted transition-colors',
             'hover:text-ink focus-ring',
           )}
         >

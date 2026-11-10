@@ -12,12 +12,22 @@
  */
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
+import {
+  matchPath,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router';
 import { useChatStore, newConversation } from './state/chatStore.ts';
 import { keys, queryClient } from './api/queryClient.ts';
 import type { SharedSessionSummary } from './api/client.ts';
 import { useAuth } from './auth/AuthContext.tsx';
-import { AppShell } from './App.tsx';
+import { AppShell, useStandingWork } from './App.tsx';
+import { setNavigator } from './lib/navigateRef.ts';
 import { Loading } from '@/components/chem/Feedback';
 import { Button } from '@/components/ui/button';
 
@@ -36,18 +46,25 @@ const loadProtocolsPanel = () =>
   import('./components/ProtocolsPanel.tsx').then((m) => ({ default: m.ProtocolsPanel }));
 const loadProtocolDocument = () =>
   import('./components/ProtocolDocument.tsx').then((m) => ({ default: m.ProtocolDocument }));
+const loadActivityBoard = () =>
+  import('./components/ActivityBoard.tsx').then((m) => ({ default: m.ActivityBoard }));
 const loadWatchesPanel = () =>
   import('./components/WatchesPanel.tsx').then((m) => ({ default: m.WatchesPanel }));
 const loadMyExhibits = () =>
   import('./components/exhibits/MyExhibits.tsx').then((m) => ({ default: m.MyExhibits }));
 
+const loadOverview = () =>
+  import('./components/Overview.tsx').then((m) => ({ default: m.Overview }));
+
 const ReviewQueue = lazy(loadReviewQueue);
+const Overview = lazy(loadOverview);
 const SkillsPanel = lazy(loadSkillsPanel);
 const JobsPanel = lazy(loadJobsPanel);
 const ProtocolsPanel = lazy(loadProtocolsPanel);
 const ProtocolDocument = lazy(loadProtocolDocument);
 const MyExhibits = lazy(loadMyExhibits);
 const WatchesPanel = lazy(loadWatchesPanel);
+const ActivityBoard = lazy(loadActivityBoard);
 
 let prefetched = false;
 
@@ -57,9 +74,10 @@ export function prefetchPanels(): void {
   prefetched = true;
   void Promise.all([
     loadReviewQueue(),
+    loadOverview(),
     loadJobsPanel(),
+    loadActivityBoard(),
     loadProtocolsPanel(),
-    loadProtocolDocument(),
   ]).catch(() => {
     // A warm-up that failed is not an error anybody can act on: the route itself will import
     // again when it is actually navigated to, and *that* failure has a place to be shown.
@@ -250,7 +268,7 @@ function ConversationRoute(): React.JSX.Element {
   const { conversationId = '' } = useParams();
   const navigate = useNavigate();
   // Not subscribed to `activeId`: this route follows the URL.
-  const known = useChatStore((s) => Boolean(s.conversations[conversationId]));
+  const known = useChatStore((s) => Object.hasOwn(s.conversations, conversationId));
 
   // The URL is the source of truth for *which* conversation, and this is the one place that
   // follows it. The identity guard makes a redundant call cheap rather than merely tidy.
@@ -281,7 +299,43 @@ function ConversationRoute(): React.JSX.Element {
   return <AppShell conversationId={conversationId} />;
 }
 
+/**
+ * Wraps every screen that shows the app's chrome. It is a layout route, so it stays mounted while
+ * the person moves between conversations and panels, and the page's standing work
+ * (`useStandingWork`) is not restarted by a navigation.
+ */
+function Standing(): React.JSX.Element {
+  useStandingWork();
+  return <Outlet />;
+}
+
+/** Which conversation the address shows, for the store; `null` on a panel or a bare address. */
+function useScreenSync(): void {
+  const { pathname } = useLocation();
+  const id = matchPath('/c/:conversationId', pathname)?.params.conversationId ?? null;
+  useEffect(() => {
+    useChatStore.getState().setScreen(id);
+    return () => useChatStore.getState().setScreen(null);
+  }, [id]);
+}
+
+/**
+ * Hand the router's `navigate` to code outside React (a notification's click). Registered once for
+ * the life of the router and reading the latest `navigate`, so no remount of a screen leaves it
+ * unset; with none registered the address would be loaded, which ends the turns running here.
+ */
+function useRouterHandle(): void {
+  const navigate = useNavigate();
+  const latest = useRef(navigate);
+  useEffect(() => {
+    latest.current = navigate;
+  }, [navigate]);
+  useEffect(() => setNavigator((to) => latest.current(to)), []);
+}
+
 export function AppRoutes(): React.JSX.Element {
+  useRouterHandle();
+  useScreenSync();
   // Prefetch panel chunks when idle after first paint (`setTimeout` fallback for Safari).
   useEffect(() => {
     const idle = window.requestIdleCallback;
@@ -296,107 +350,131 @@ export function AppRoutes(): React.JSX.Element {
   return (
     <Routes>
       <Route path="/" element={<Bootstrap />} />
-      <Route path="/c/:conversationId" element={<ConversationRoute />} />
       <Route path="/open/:sessionId" element={<SessionResolver />} />
-      {/* Non-conversation screens render inside the shell, so Back returns to the conversation. */}
-      {/* `/jobs/:jobId` opens the jobs panel with one run expanded, so an operator can be sent to a run. The panel reads the parameter itself. */}
-      <Route
-        path="/review"
-        element={
-          <AppShell>
-            <Panel what="Opening the review queue…">
-              <ReviewQueue />
-            </Panel>
-          </AppShell>
-        }
-      />
-      {/* Stored skills, so the people they act on can see and remove them. */}
-      <Route
-        path="/skills"
-        element={
-          <AppShell>
-            <Panel what="Opening the skills screen…">
-              <SkillsPanel />
-            </Panel>
-          </AppShell>
-        }
-      />
-      {/* A chemist's standing queries, so a watch can be seen and stopped without a turn. */}
-      <Route
-        path="/watches"
-        element={
-          <AppShell>
-            <Panel what="Opening your watches…">
-              <WatchesPanel />
-            </Panel>
-          </AppShell>
-        }
-      />
-      <Route
-        path="/jobs"
-        element={
-          <AppShell>
-            <Panel what="Opening the jobs list…">
-              <JobsPanel />
-            </Panel>
-          </AppShell>
-        }
-      />
-      <Route
-        path="/jobs/:jobId"
-        element={
-          <AppShell>
-            <Panel what="Opening the run…">
-              <JobsPanel />
-            </Panel>
-          </AppShell>
-        }
-      />
-      {/* The protocol list and one document; the document reads its own `:designId` so links and reloads land on it. */}
-      <Route
-        path="/protocols"
-        element={
-          <AppShell>
-            <Panel what="Opening the protocols…">
-              <ProtocolsPanel />
-            </Panel>
-          </AppShell>
-        }
-      />
-      <Route
-        path="/protocols/:designId"
-        element={
-          <AppShell>
-            <Panel what="Opening the protocol…">
-              <ProtocolDocument />
-            </Panel>
-          </AppShell>
-        }
-      />
-      {/* Every artefact of the reader's, across conversations. Not a conversation, so it renders
+      <Route element={<Standing />}>
+        <Route path="/c/:conversationId" element={<ConversationRoute />} />
+        {/* Non-conversation screens render inside the shell, so Back returns to the conversation. */}
+        {/* `/jobs/:jobId` opens the jobs panel with one run expanded, so an operator can be sent to a run. The panel reads the parameter itself. */}
+        {/* The day's start: what waits, and every conversation by project. `/` still opens the latest conversation. */}
+        <Route
+          path="/overview"
+          element={
+            <AppShell>
+              <Panel what="Opening the overview…">
+                <Overview />
+              </Panel>
+            </AppShell>
+          }
+        />
+        <Route
+          path="/review"
+          element={
+            <AppShell>
+              <Panel what="Opening the review queue…">
+                <ReviewQueue />
+              </Panel>
+            </AppShell>
+          }
+        />
+        {/* Stored skills, so the people they act on can see and remove them. */}
+        <Route
+          path="/skills"
+          element={
+            <AppShell>
+              <Panel what="Opening the skills screen…">
+                <SkillsPanel />
+              </Panel>
+            </AppShell>
+          }
+        />
+        {/* A chemist's standing queries, so a watch can be seen and stopped without a turn. */}
+        <Route
+          path="/watches"
+          element={
+            <AppShell>
+              <Panel what="Opening your watches…">
+                <WatchesPanel />
+              </Panel>
+            </AppShell>
+          }
+        />
+        {/* What is running, waiting on the person, finished today or failed, across conversations. */}
+        <Route
+          path="/activity"
+          element={
+            <AppShell>
+              <Panel what="Opening the activity board…">
+                <ActivityBoard />
+              </Panel>
+            </AppShell>
+          }
+        />
+        <Route
+          path="/jobs"
+          element={
+            <AppShell>
+              <Panel what="Opening the jobs list…">
+                <JobsPanel />
+              </Panel>
+            </AppShell>
+          }
+        />
+        <Route
+          path="/jobs/:jobId"
+          element={
+            <AppShell>
+              <Panel what="Opening the run…">
+                <JobsPanel />
+              </Panel>
+            </AppShell>
+          }
+        />
+        {/* The protocol list and one document; the document reads its own `:designId` so links and reloads land on it. */}
+        <Route
+          path="/protocols"
+          element={
+            <AppShell>
+              <Panel what="Opening the protocols…">
+                <ProtocolsPanel />
+              </Panel>
+            </AppShell>
+          }
+        />
+        <Route
+          path="/protocols/:designId"
+          element={
+            <AppShell>
+              <Panel what="Opening the protocol…">
+                <ProtocolDocument />
+              </Panel>
+            </AppShell>
+          }
+        />
+        {/* Every artefact of the reader's, across conversations. Not a conversation, so it renders
           inside the shell with none; a row opens its conversation through `/open/:sessionId`. */}
-      <Route
-        path="/artefacts"
-        element={
-          <AppShell>
-            <Panel what="Opening your artefacts…">
-              <MyExhibits />
-            </Panel>
-          </AppShell>
-        }
-      />
-      {/* Old `/s/` links: explain and go nowhere. Not a redirect (this was never a share link), and not the catch-all, which would mint an empty conversation. */}
-      <Route
-        path="/s/:sessionId"
-        element={
-          <AppShell>
-            <NotFound
-              title="That link has moved"
-              detail="Conversation links start with /open/ now — the 32-character session id at the end is unchanged. They open a conversation on another of your own devices, or one its owner has added you to — the service serves a conversation to nobody else."
-            />
-          </AppShell>
-        }
-      />
+        <Route
+          path="/artefacts"
+          element={
+            <AppShell>
+              <Panel what="Opening your artefacts…">
+                <MyExhibits />
+              </Panel>
+            </AppShell>
+          }
+        />
+        {/* Old `/s/` links: explain and go nowhere. Not a redirect (this was never a share link), and not the catch-all, which would mint an empty conversation. */}
+        <Route
+          path="/s/:sessionId"
+          element={
+            <AppShell>
+              <NotFound
+                title="That link has moved"
+                detail="Conversation links start with /open/ now — the 32-character session id at the end is unchanged. They open a conversation on another of your own devices, or one its owner has added you to — the service serves a conversation to nobody else."
+              />
+            </AppShell>
+          }
+        />
+      </Route>
       <Route
         path="*"
         element={

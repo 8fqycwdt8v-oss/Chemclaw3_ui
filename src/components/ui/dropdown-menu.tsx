@@ -4,10 +4,22 @@
  */
 
 import { DropdownMenu as M } from 'radix-ui';
+import { Check, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export const DropdownMenu = M.Root;
+/**
+ * Not modal by default: a modal menu hides the page behind it with `aria-hidden` while that page's
+ * buttons stay focusable, which assistive tech reads as a defect. The menu still traps Tab and
+ * closes on Escape or an outside press, and the app's shortcuts stand down while one is open.
+ */
+export function DropdownMenu({
+  modal = false,
+  ...props
+}: React.ComponentProps<typeof M.Root>): React.JSX.Element {
+  return <M.Root modal={modal} {...props} />;
+}
 export const DropdownMenuTrigger = M.Trigger;
+export const DropdownMenuSub = M.Sub;
 
 export function DropdownMenuContent({
   className,
@@ -20,7 +32,7 @@ export function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
-          'z-50 min-w-44 overflow-hidden rounded-lg border border-border-subtle bg-surface-overlay p-1 shadow-md',
+          'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-44 overflow-y-auto rounded-lg border border-border-subtle bg-surface-overlay p-1 shadow-md',
           'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
           'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
           className,
@@ -85,17 +97,60 @@ export function DropdownMenuRadioItem({
     <M.RadioItem
       className={cn(
         'relative flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 pl-7 text-sm outline-none select-none',
-        'focus:bg-surface-sunken',
+        'focus:bg-surface-sunken data-[state=checked]:font-medium',
         className,
       )}
       {...props}
     >
+      {/* A tick, not a dot: the indicator wrapper is an inline element, which gives a block no
+          size, so the dot that was here never drew. The state is also `aria-checked`. */}
       <span className="absolute left-2 flex size-3.5 items-center justify-center">
         <M.ItemIndicator>
-          <span className="size-1.5 rounded-full bg-brand" />
+          <Check aria-hidden className="size-3.5 text-ink" />
         </M.ItemIndicator>
       </span>
       {children}
     </M.RadioItem>
+  );
+}
+
+export function DropdownMenuSubTrigger({
+  className,
+  children,
+  ...props
+}: React.ComponentProps<typeof M.SubTrigger>): React.JSX.Element {
+  return (
+    <M.SubTrigger
+      className={cn(
+        'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none',
+        'focus:bg-surface-sunken data-[state=open]:bg-surface-sunken',
+        "[&_svg:not([class*='size-'])]:size-4 [&_svg]:text-ink-subtle",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      <ChevronRight className="ml-auto" aria-hidden />
+    </M.SubTrigger>
+  );
+}
+
+export function DropdownMenuSubContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof M.SubContent>): React.JSX.Element {
+  return (
+    <M.Portal>
+      <M.SubContent
+        sideOffset={4}
+        className={cn(
+          'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-44 overflow-y-auto rounded-lg border border-border-subtle bg-surface-overlay p-1 shadow-md',
+          'data-[state=open]:animate-in data-[state=open]:fade-in-0',
+          'data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
+          className,
+        )}
+        {...props}
+      />
+    </M.Portal>
   );
 }

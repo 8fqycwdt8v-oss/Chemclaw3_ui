@@ -21,9 +21,11 @@
  *    just after Send discarded the turn that had already started.
  */
 
+import { anyBanner, anyLock } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useChatStore } from '../src/state/chatStore.ts';
-import { sendMessage, stopStreaming } from '../src/state/sendMessage.ts';
+import { sendMessage, stopTurn } from '../src/state/sendMessage.ts';
+import { composerLockFor } from '../src/state/turns.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
 import { errorEvent, sseFrames, sseResponse, stubFetch } from './helpers.ts';
 
@@ -45,11 +47,14 @@ beforeEach(() => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     drafts: {},
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -94,15 +99,15 @@ describe('the service shedding a turn', () => {
     // no Retry anywhere. The only escape was clicking another conversation, or reloading. Then,
     // once the service gave shedding its own code: `internal`, a generic agent error, and still
     // no Retry — the same dead end reached by not knowing the code rather than by mis-reading it.
-    expect(useChatStore.getState().composerLock).toBe(false);
-    expect(useChatStore.getState().banner?.action).toBe('retry');
+    expect(anyLock()).toBe(false);
+    expect(anyBanner()?.action).toBe('retry');
     // The kind is asserted as well as the affordance, because "the banner happens to offer Retry"
     // is also true of every unclassified failure the service marks retryable. This one is
     // classified: the same kind a 503 from the front door produces, which is the one condition
     // reaching this client on two paths.
     const message = useChatStore.getState().conversations[cid]?.messages.at(-1);
     expect(message?.role === 'assistant' && message.error?.kind).toBe('capacity');
-    expect(useChatStore.getState().banner?.text).toContain('server at capacity');
+    expect(anyBanner()?.text).toContain('server at capacity');
   });
 
   it('still locks the composer when the budget really is exhausted', async () => {
@@ -119,8 +124,8 @@ describe('the service shedding a turn', () => {
     const cid = useChatStore.getState().createConversation();
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
-    expect(useChatStore.getState().composerLock).toBe('budget_exhausted');
-    expect(useChatStore.getState().banner?.action).toBeUndefined();
+    expect(anyLock()).toBe('budget_exhausted');
+    expect(anyBanner()?.action).toBeUndefined();
   });
 });
 
@@ -140,57 +145,94 @@ describe('a turn that failed', () => {
 });
 
 describe('switching conversation while a turn runs', () => {
-  it('does not unlock the composer, start a second turn, or orphan the first', async () => {
-    let turnRequests = 0;
-    // A holder rather than a bare `let`: TypeScript narrows a variable assigned only inside a
-    // callback to `null` and then refuses the `.close()` below.
-    const stream: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
-      controller: null,
-    };
-    // A turn that never finishes on its own, so the switch happens mid-stream.
+  /** Two turns that stay open until the test ends them, keyed by the session they were sent to. */
+  function openTurns(): {
+    end: (session: string) => void;
+    requests: () => string[];
+  } {
+    const controllers = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
+    const requests: string[] = [];
+    let minted = 0;
     const stub = stubFetch((url, init) => {
       if (url.endsWith('/sessions') && init?.method === 'POST') {
-        return new Response(JSON.stringify({ session_id: SESSION }), {
+        minted += 1;
+        return new Response(JSON.stringify({ session_id: String(minted).repeat(32) }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         });
       }
-      turnRequests += 1;
+      if (url.endsWith('/turn/stop')) {
+        return new Response(JSON.stringify({ stopped: true, deferred: false }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const session = /sessions\/([0-9a-f]{32})\/messages/.exec(url)?.[1] ?? '';
+      requests.push(session);
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
-            stream.controller = controller;
+            controllers.set(session, controller);
           },
         }),
         { status: 200, headers: { 'content-type': 'text/event-stream' } },
       );
     });
     restore = stub.restore;
+    return {
+      end: (session) => controllers.get(session)?.close(),
+      requests: () => requests,
+    };
+  }
 
+  it('lets the other conversation send, and each keeps its own turn', async () => {
+    const turns = openTurns();
     const a = useChatStore.getState().createConversation();
     const b = useChatStore.getState().createConversation();
     useChatStore.getState().selectConversation(a);
 
     const first = sendMessage({ conversationId: a, text: 'a long question', auth: devAuth });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    const runningTurn = useChatStore.getState().streaming;
-    expect(runningTurn?.conversationId).toBe(a);
-
     useChatStore.getState().selectConversation(b);
-    // Before: `selectConversation` cleared this, and `Composer` derives its own blocking per
-    // conversation — so nothing in B was blocked and a second turn could start.
-    expect(useChatStore.getState().composerLock).toBe('turn_in_flight');
 
-    await sendMessage({ conversationId: b, text: 'another question', auth: devAuth });
-    expect(turnRequests).toBe(1);
-    // The `streaming` slot is a single one, so a second turn would have overwritten it and left
-    // this controller unreachable. Stop must still reach the turn that is actually running.
-    stopStreaming();
-    expect(runningTurn?.abort.signal.aborted).toBe(true);
+    // B is not blocked by A's turn: the lock is per conversation.
+    expect(composerLockFor(useChatStore.getState(), b)).toBe(false);
+    expect(composerLockFor(useChatStore.getState(), a)).toBe('turn_in_flight');
+    const second = sendMessage({ conversationId: b, text: 'another question', auth: devAuth });
+    await new Promise((resolve) => setTimeout(resolve, 10));
 
-    // The stub's stream does not itself observe the abort signal, so end it by hand and let the
-    // turn settle rather than leaving a promise hanging over the rest of the suite.
-    stream.controller?.close();
+    const { turns: live } = useChatStore.getState();
+    expect(Object.keys(live).sort()).toEqual([a, b].sort());
+    expect(turns.requests()).toHaveLength(2);
+    expect(new Set(turns.requests()).size).toBe(2);
+
+    // Stop reaches the conversation it names and leaves the other running.
+    const aTurn = live[a];
+    stopTurn(a);
+    expect(aTurn?.abort.signal.aborted).toBe(true);
+    expect(live[b]?.abort.signal.aborted).toBe(false);
+
+    // A stream that just ends is a dropped connection, which polls for 10 minutes; stop B as well.
+    stopTurn(b);
+    for (const session of turns.requests()) turns.end(session);
+    await Promise.all([first, second]);
+    expect(useChatStore.getState().turns).toEqual({});
+  });
+
+  it('still refuses a second message in the conversation that is already answering', async () => {
+    const turns = openTurns();
+    const a = useChatStore.getState().createConversation();
+    const first = sendMessage({ conversationId: a, text: 'one', auth: devAuth });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    await sendMessage({ conversationId: a, text: 'two', auth: devAuth });
+    expect(turns.requests()).toHaveLength(1);
+    expect(
+      useChatStore.getState().conversations[a]?.messages.filter((m) => m.role === 'user'),
+    ).toHaveLength(1);
+
+    stopTurn(a);
+    for (const session of turns.requests()) turns.end(session);
     await first;
   });
 });

@@ -50,7 +50,7 @@ const field = (): HTMLInputElement =>
 beforeEach(() => {
   cleanup();
   init.calls = 0;
-  useChatStore.setState({ composerLock: false, streaming: null, drafts: {}, banner: null });
+  useChatStore.setState({ turns: {}, drafts: {}, banners: {}, accountBanner: null });
 });
 
 afterEach(cleanup);

@@ -47,10 +47,13 @@ beforeEach(() => {
     conversations: {},
     order: [],
     activeId: null,
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 

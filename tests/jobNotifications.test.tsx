@@ -1,8 +1,8 @@
 /**
  * A backlog is not news.
  *
- * `jobFeed` is persisted and kept for seven days; `markJobsSeen` runs from the `visibilitychange`
- * effect and deliberately early-returns while `document.hidden`, so "unseen" accumulates exactly
+ * `jobFeed` is persisted and kept for seven days; `markDetachedJobsSeen` runs from the
+ * `visibilitychange` effect and deliberately early-returns while `document.hidden`, so "unseen" accumulates exactly
  * as designed; and `announced` is a fresh `Set` on every mount. Each of those three is right on
  * its own, and together they made a tab restored **in the background** announce its whole history
  * at once.
@@ -10,7 +10,7 @@
  * Measured before the fix: 12 persisted-unseen items aged six days constructed **12** OS
  * notifications on mount — stacked rather than collapsed, because the `tag` is per `job_id`, so
  * the reader gets twelve separate claims that something just finished. Afterwards: **0**, with
- * `document.title` still reading `(9+) Chemclaw`, which is the channel that can honestly say
+ * `document.title` still reading `(12 new) Chemclaw`, which is the channel that can honestly say
  * "there are things here" without dating any of them.
  *
  * The rule is a watermark on `receivedAt` — when THIS client took delivery — rather than an age
@@ -21,7 +21,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useChatStore } from '../src/state/chatStore.ts';
+import { newConversation, useChatStore } from '../src/state/chatStore.ts';
 import { useJobNotifications } from '../src/hooks/useJobNotifications.ts';
 import type { JobFeedItem } from '../src/state/chatStore.ts';
 
@@ -53,7 +53,7 @@ const backlog = (count: number, age: number): JobFeedItem[] =>
   }));
 
 /** The tab is in the background, which is the only state that notifies at all — and the state in
- *  which `markJobsSeen` will not clear the backlog. */
+ *  which `markDetachedJobsSeen` will not clear the backlog. */
 const hide = (hidden: boolean): void => {
   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
 };
@@ -78,7 +78,7 @@ describe('a tab restored in the background', () => {
 
     expect(constructed).toHaveLength(0);
     // The count is not lost — it is carried by the channel that never claims novelty.
-    expect(document.title).toBe('(9+) Chemclaw');
+    expect(document.title).toBe('(12 new) Chemclaw');
     unmount();
   });
 
@@ -97,7 +97,75 @@ describe('a tab restored in the background', () => {
         );
     });
 
-    expect(constructed.map((n) => n.tag)).toEqual(['fresh']);
+    expect(constructed).toHaveLength(1);
+    expect(constructed[0]?.tag.startsWith(`fresh:${SID}:`)).toBe(true);
     unmount();
+  });
+});
+
+describe('a turn that ends while the person is elsewhere', () => {
+  it('rings from the tab that ran it, whether or not that tab leads', () => {
+    hide(true);
+    const c = {
+      ...newConversation(),
+      id: 'c9',
+      title: 'Ligand screen',
+      messages: [
+        { id: 'u', role: 'user' as const, text: 'q', at: 0 },
+        {
+          id: 'a9',
+          role: 'assistant' as const,
+          at: 1,
+          status: 'done' as const,
+          streamedText: '',
+          finalText: 'The yield is 82 %.',
+          confidence: null,
+          unsupportedClaims: [],
+          reviewRequired: false,
+          verifiedBy: null,
+          degradedConnectors: [],
+          partialReason: null,
+          queued: false,
+          trace: [],
+          latestPlan: null,
+          latestPlanHash: null,
+          latestPlanScope: null,
+          endedAt: 2,
+          error: null,
+        },
+      ],
+    };
+    const abort = new AbortController();
+    useChatStore.setState({
+      conversations: { c9: c },
+      order: ['c9'],
+      activeId: 'c9',
+      turns: {
+        c9: {
+          conversationId: 'c9',
+          messageId: 'a9',
+          abort,
+          stop: () => undefined,
+          abandon: () => undefined,
+          startedAt: 0,
+        },
+      },
+    });
+    const { unmount } = renderHook(() => useJobNotifications());
+    act(() => useChatStore.getState().setTurn('c9', null));
+    expect(constructed.map((n) => n.tag)).toEqual(['answer:a9']);
+    // Generic: the answer's words stay out of a notification unless details were opted in.
+    expect(constructed[0]?.body).toBe('Answer ready');
+    unmount();
+  });
+});
+
+describe('the tab title', () => {
+  it('says how many need the person and how many are new, with real numbers', async () => {
+    const { tabTitle } = await import('../src/hooks/useJobNotifications.ts');
+    expect(tabTitle(0, 0)).toMatch(/^Chemclaw/);
+    expect(tabTitle(2, 0)).toBe('(2 need you) Chemclaw');
+    expect(tabTitle(0, 14)).toBe('(14 new) Chemclaw');
+    expect(tabTitle(3, 11)).toBe('(3 need you · 11 new) Chemclaw');
   });
 });

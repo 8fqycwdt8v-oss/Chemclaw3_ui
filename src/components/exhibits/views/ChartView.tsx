@@ -33,6 +33,7 @@ import { useRevise } from '../useRevise.ts';
 import {
   canDetach,
   detach,
+  detachReplay,
   pathOf,
   provenanceAt,
   rawOf,
@@ -115,7 +116,11 @@ export const ChartView = forwardRef<
     const base = view.revision;
     return () => {
       const next = detach(raw, spec, target);
-      if (next) void revise.save(next, `Detached ${pathOf(target)} from its tool result`, base);
+      if (next) {
+        void revise.save(next, `Detached ${pathOf(target)} from its tool result`, base, {
+          replay: detachReplay(target),
+        });
+      }
     };
   };
   const marker = (index: number, axis: 'x' | 'y'): React.JSX.Element | null => {

@@ -9,6 +9,7 @@
  */
 
 import { molblockOf } from '../../chem/rdkit.ts';
+import { safeFileName } from '../../api/client.ts';
 import type { StructureItem } from '../../../shared/exhibits.ts';
 
 /**
@@ -31,10 +32,15 @@ export async function sdfOf(
     // the fixed-format block below it, so it is flattened.
     const lines = (blocks[i] ?? '').split('\n');
     lines[0] = item.label.replace(/[\r\n]+/g, ' ');
-    const fields = Object.entries(item.props).map(
-      ([key, value]) =>
-        `>  <${key.replace(/[<>\r\n]/g, '_')}>\n${String(value).replace(/\r?\n/g, ' ')}\n`,
-    );
+    // A property with no value (a binding whose source is gone) is left out rather than written as
+    // the text "null", which another package would import as a real value; so is a nameless one,
+    // whose `>  <>` header is not a data field.
+    const fields = Object.entries(item.props)
+      .filter(([key, value]) => key.trim() !== '' && value !== null && value !== undefined)
+      .map(
+        ([key, value]) =>
+          `>  <${key.replace(/[<>\r\n]/g, '_')}>\n${String(value).replace(/\r?\n/g, ' ')}\n`,
+      );
     return `${lines.join('\n').replace(/\n*$/, '\n')}${fields.join('\n')}${fields.length ? '\n' : ''}$$$$`;
   });
   return { sdf: `${records.join('\n')}\n` };
@@ -69,7 +75,4 @@ export function svgFileOf(svg: SVGSVGElement): string {
 
 /** A filename stem from an artefact's title: what a chemist typed, minus what a filesystem minds. */
 export const fileStem = (title: string, fallback: string): string =>
-  title
-    .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
-    .trim()
-    .slice(0, 80) || fallback;
+  safeFileName(title.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80), fallback);

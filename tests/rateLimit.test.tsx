@@ -18,6 +18,7 @@
  * split here on the same principle — the service's own signal decides, not the status number.
  */
 
+import { anyBanner, anyLock } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -125,10 +126,13 @@ describe('sendMessage on a rate limit', () => {
       conversations: {},
       order: [],
       activeId: null,
-      composerLock: false,
-      banner: null,
+      turns: {},
+      budgetLocked: {},
+      accountLock: false,
+      heldSends: {},
+      banners: {},
+      accountBanner: null,
       jobFeed: [],
-      streaming: null,
       drafts: {},
     });
   });
@@ -149,9 +153,9 @@ describe('sendMessage on a rate limit', () => {
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
     // Before: 'budget_exhausted' — the textarea disabled for the life of the page.
-    expect(useChatStore.getState().composerLock).toBe(false);
-    expect(useChatStore.getState().banner?.retryAfterSeconds).toBe(20);
-    expect(useChatStore.getState().banner?.text).toContain('20 s');
+    expect(anyLock()).toBe(false);
+    expect(anyBanner()?.retryAfterSeconds).toBe(20);
+    expect(anyBanner()?.text).toContain('20 s');
     // And the question is back where it was typed, so the wait is all that is left to do.
     expect(useChatStore.getState().drafts[cid]).toBe('hello');
   });
@@ -174,10 +178,10 @@ describe('sendMessage on a rate limit', () => {
     const cid = useChatStore.getState().createConversation();
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyLock()).toBe(false);
     // No invented number, and no "0 s" either — the countdown has nothing to show.
-    expect(useChatStore.getState().banner?.retryAfterSeconds).toBeUndefined();
-    expect(useChatStore.getState().banner?.text).not.toContain('0 s');
+    expect(anyBanner()?.retryAfterSeconds).toBeUndefined();
+    expect(anyBanner()?.text).not.toContain('0 s');
     expect(useChatStore.getState().drafts[cid]).toBe('hello');
   });
 
@@ -196,7 +200,7 @@ describe('sendMessage on a rate limit', () => {
     const cid = useChatStore.getState().createConversation();
     await sendMessage({ conversationId: cid, text: 'hello', auth: devAuth });
 
-    expect(useChatStore.getState().composerLock).toBe('budget_exhausted');
+    expect(anyLock()).toBe('budget_exhausted');
   });
 });
 
@@ -225,7 +229,11 @@ describe('the banner', () => {
 
   it('counts the wait down, silently', () => {
     useChatStore.setState({
-      banner: { kind: 'warn', text: 'Too many requests. Try again in 3 s.', retryAfterSeconds: 3 },
+      accountBanner: {
+        kind: 'warn',
+        text: 'Too many requests. Try again in 3 s.',
+        retryAfterSeconds: 3,
+      },
     });
     render(
       <MemoryRouter>
@@ -253,7 +261,7 @@ describe('the banner', () => {
     // third refusal makes it 3 Hz. This is the one consequence of a missing cleanup that a
     // chemist can see, and it is the number the widget exists to show.
     useChatStore.setState({
-      banner: {
+      accountBanner: {
         kind: 'warn',
         text: 'Too many requests. Try again in 30 s.',
         retryAfterSeconds: 30,
@@ -269,7 +277,7 @@ describe('the banner', () => {
 
     act(() =>
       useChatStore.setState({
-        banner: {
+        accountBanner: {
           kind: 'warn',
           text: 'Too many requests. Try again in 10 s.',
           retryAfterSeconds: 10,
@@ -294,7 +302,7 @@ describe('the banner', () => {
     // observer unmounts. It is bounded and it drains, which is exactly the distinction this case
     // is drawing — so the advance is taken past it rather than the assertion weakened.
     useChatStore.setState({
-      banner: {
+      accountBanner: {
         kind: 'warn',
         text: 'Too many requests. Try again in 30 s.',
         retryAfterSeconds: 30,
@@ -315,7 +323,7 @@ describe('the banner', () => {
   });
 
   it('shows nothing extra on a banner that carries no wait', () => {
-    useChatStore.setState({ banner: { kind: 'error', text: 'Something failed.' } });
+    useChatStore.setState({ accountBanner: { kind: 'error', text: 'Something failed.' } });
     render(
       <MemoryRouter>
         <TopBar />

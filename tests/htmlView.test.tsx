@@ -260,8 +260,9 @@ describe('with a sandbox origin', () => {
       // source, and it cannot reach its parent's location).
       expect(SCRIPT_RISKS).not.toMatch(/navigate/);
       const link = screen.getByRole('link', { name: 'How the sandbox works' });
+      // No docs base configured (no BFF): relative to the page, never a guessed host.
       expect(link.getAttribute('href')).toBe(
-        'https://github.com/8fqycwdt8v-oss/Chemclaw3_ui/blob/main/README.md#html-sandbox-artefacts',
+        `${window.location.origin}/README.md#html-sandbox-artefacts`,
       );
       expect(link.getAttribute('rel')).toContain('noopener');
     },

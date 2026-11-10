@@ -28,6 +28,7 @@ import { ProvenanceMarker, SOURCE_GONE } from '../Provenance.tsx';
 import {
   canDetach,
   detach,
+  detachReplay,
   pathOf,
   provenanceAt,
   rawOf,
@@ -65,6 +66,14 @@ export function parseCell(text: string, previous: TableCell | undefined): TableC
   return text;
 }
 
+interface CellEdit {
+  row: number;
+  key: string;
+  text: string;
+  /** The revision this cell edit was started on — what the save names as its parent. */
+  base: number;
+}
+
 type Sort = { key: string; direction: 'ascending' | 'descending' } | null;
 
 function compare(a: TableCell | undefined, b: TableCell | undefined): number {
@@ -89,13 +98,9 @@ export function TableView({
 }): React.JSX.Element {
   const [sort, setSort] = useState<Sort>(null);
   const [all, setAll] = useState(false);
-  const [editing, setEditingState] = useState<{
-    row: number;
-    key: string;
-    text: string;
-    /** The revision this cell edit was started on — what the save names as its parent. */
-    base: number;
-  } | null>(null);
+  const [editing, setEditingState] = useState<CellEdit | null>(null);
+  // A cell save the service refused: the value is kept for Retry.
+  const [unsaved, setUnsaved] = useState<{ edit: CellEdit; next: TableCell } | null>(null);
   // Mirrored in a ref: a cell commits on Enter and on blur, and the second commit must find
   // nothing, or one keystroke writes two revisions.
   const pending = useRef<typeof editing>(null);
@@ -124,13 +129,16 @@ export function TableView({
   }, [spec.rows, sort]);
 
   if (revise.state.status === 'stale') {
+    const stale = revise.state;
     return (
       <RebasePrompt
         sessionId={sessionId}
         exhibitId={view.exhibit_id}
-        base={revise.state.base}
-        head={revise.state.head}
-        saving={false}
+        base={stale.base}
+        head={stale.head}
+        mode={stale.options.replay ? 'apply' : 'replace'}
+        saving={stale.retrying}
+        problem={stale.problem}
         onRetry={() => void revise.retryOnHead()}
         onDiscard={revise.discard}
       />
@@ -146,22 +154,43 @@ export function TableView({
           : null,
     );
 
+  /** Save one cell: built from the stored rows, and replayable onto a newer head on a 409. */
+  const saveCell = async (edit: CellEdit, next: TableCell): Promise<void> => {
+    if (!raw?.rows) return;
+    const column = spec.columns.find((c) => c.key === edit.key);
+    const withCell = (rows: NonNullable<typeof raw.rows>): typeof rows =>
+      rows.map((row, i) => (i === edit.row ? { ...row, [edit.key]: next } : row));
+    setUnsaved(null);
+    const ok = await revise.save(
+      // From the stored rows, so every binding in every other cell is sent back as it was stored.
+      { ...raw, rows: withCell(raw.rows) },
+      `Edited ${column ? headerOf(column) : edit.key} in row ${edit.row + 1}`,
+      edit.base,
+      {
+        // The same cell on the head, if it is still a plain cell there.
+        replay: (head) => {
+          const headRaw = rawOf(head, 'table');
+          const cell = headRaw?.rows?.[edit.row];
+          if (!headRaw?.rows || headRaw.rows_from || !cell) return null;
+          if (!headRaw.columns.some((c) => c.key === edit.key) || isBound(cell[edit.key])) {
+            return null;
+          }
+          return { ...headRaw, rows: withCell(headRaw.rows) };
+        },
+      },
+    );
+    // A refusal keeps what was typed, so it can be sent again rather than typed again.
+    if (!ok) setUnsaved({ edit, next });
+  };
+
   const commit = async (): Promise<void> => {
     const edit = pending.current;
     if (!edit) return;
-    const column = spec.columns.find((c) => c.key === edit.key);
     const previous = spec.rows[edit.row]?.[edit.key];
     const next = parseCell(edit.text, previous);
     setEditing(null);
     if (next === (previous ?? null)) return;
-    // From the stored rows, so every binding in every other cell is sent back as it was stored.
-    if (!raw?.rows) return;
-    const rows = raw.rows.map((row, i) => (i === edit.row ? { ...row, [edit.key]: next } : row));
-    await revise.save(
-      { ...raw, rows },
-      `Edited ${column ? headerOf(column) : edit.key} in row ${edit.row + 1}`,
-      edit.base,
-    );
+    await saveCell(edit, next);
   };
 
   /**
@@ -173,7 +202,11 @@ export function TableView({
     const base = view.revision;
     return () => {
       const next = detach(raw, spec, target);
-      if (next) void revise.save(next, `Detached ${pathOf(target)} from its tool result`, base);
+      if (next) {
+        void revise.save(next, `Detached ${pathOf(target)} from its tool result`, base, {
+          replay: detachReplay(target),
+        });
+      }
     };
   };
 
@@ -325,9 +358,22 @@ export function TableView({
         </p>
       )}
       {revise.state.status === 'failed' && (
-        <p role="alert" className="text-xs text-danger-ink">
-          {revise.state.message}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-xs text-danger-ink">
+            {revise.state.message}
+            {unsaved &&
+              ` Your value “${unsaved.edit.text}” in row ${unsaved.edit.row + 1} was not saved.`}
+          </p>
+          {unsaved && (
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => void saveCell(unsaved.edit, unsaved.next)}
+            >
+              Retry
+            </Button>
+          )}
+        </div>
       )}
 
       <div data-print="hide" className="flex flex-wrap items-center gap-2">

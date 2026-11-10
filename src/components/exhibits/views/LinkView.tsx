@@ -104,10 +104,13 @@ function JobLink({ jobId, sessionId }: { jobId: string; sessionId: string }): Re
 export function LinkView({
   sessionId,
   spec,
+  onUsed,
 }: {
   /** The conversation's session — what a linked report's **Open report** opens the artefact in. */
   sessionId: string;
   spec: LinkSpec;
+  /** Something went to the composer: a sheet over it closes so the reader can type. */
+  onUsed?: () => void;
 }): React.JSX.Element {
   // Following a neighbour re-targets this view, as it re-targets the citation panel.
   const [noteId, setNoteId] = useState(spec.id);
@@ -120,8 +123,11 @@ export function LinkView({
         noteId={noteId}
         enabled
         onFollow={setNoteId}
-        onAsk={(id) => prefill(`Tell me what you know about ${id}.`)}
-        onUsed={() => {}}
+        onAsk={(id) => {
+          prefill(`Tell me what you know about ${id}.`);
+          onUsed?.();
+        }}
+        onUsed={() => onUsed?.()}
       />
     </div>
   );

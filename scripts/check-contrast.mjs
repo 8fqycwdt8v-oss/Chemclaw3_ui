@@ -112,6 +112,9 @@ const PAIRS = [
   ['ink-subtle', 'surface-raised', AA_TEXT, 'small metadata text on a card'],
   ['ink-subtle', 'surface-sunken', AA_TEXT, 'small metadata text on a sunken panel'],
 
+  // The quick switcher's highlighted row sits on `brand-soft`, and its metadata is drawn on it.
+  ['ink-muted', 'brand-soft', AA_TEXT, 'metadata on the switcher’s highlighted row'],
+
   // Filled controls: this is where `text-white` used to sit at ~2:1 in dark mode.
   ['brand-fg', 'brand', AA_TEXT, 'label on a primary button / user bubble'],
   ['ok-fg', 'ok', AA_TEXT, 'label on a success button'],
@@ -135,6 +138,35 @@ const PAIRS = [
   ['ink-subtle', 'surface', AA_UI, 'switch track (unchecked)'],
   ['brand', 'surface-raised', AA_UI, 'brand fill against a card'],
   ['danger', 'surface-raised', AA_UI, 'destructive fill against a card'],
+
+  // Status glyphs and project dots sit on the sidebar's sunken ground, on the active row's card
+  // and on the quick switcher's raised surface; each is a graphic the reader must tell apart.
+  ...['brand', 'warn', 'danger', 'ink-muted', 'ink-subtle'].flatMap((glyph) =>
+    ['surface-sunken', 'surface-raised'].map((ground) => [
+      glyph,
+      ground,
+      AA_UI,
+      `status glyph on ${ground === 'surface-sunken' ? 'the sidebar' : 'a card'}`,
+    ]),
+  ),
+  // Toasts and menus sit on the overlay surface.
+  ['ink', 'surface-overlay', AA_TEXT, 'text in a toast or menu'],
+  ['ink-muted', 'surface-overlay', AA_TEXT, 'secondary text in a toast'],
+  ['ink-subtle', 'surface-overlay', AA_TEXT, 'small metadata in a toast'],
+  ...['ok', 'warn', 'danger'].map((tone) => [
+    tone,
+    'surface-overlay',
+    AA_UI,
+    `${tone} icon and edge on a toast`,
+  ]),
+  ...['sky', 'teal', 'amber', 'rose', 'violet', 'slate'].flatMap((name) =>
+    ['surface-sunken', 'surface-raised'].map((ground) => [
+      `project-${name}`,
+      ground,
+      AA_UI,
+      `project dot on ${ground === 'surface-sunken' ? 'the sidebar' : 'a card'}`,
+    ]),
+  ),
 ];
 
 /* ── Run ──────────────────────────────────────────────────────────────────── */

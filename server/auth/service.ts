@@ -96,9 +96,13 @@ export class AuthService {
     });
   }
 
-  /** The session this request's cookie names, if it is still alive. */
-  sessionFor(req: IncomingMessage): Session | undefined {
-    return this.sessions.get(readCookie(req, cfg.sessionCookieName));
+  /**
+   * The session this request's cookie names, if it is still alive. `touch: false` leaves its idle
+   * clock alone, for a request the page makes whether or not anyone is there.
+   */
+  sessionFor(req: IncomingMessage, options: { touch?: boolean } = {}): Session | undefined {
+    const id = readCookie(req, cfg.sessionCookieName);
+    return options.touch === false ? this.sessions.peek(id) : this.sessions.get(id);
   }
 
   /** Whether a path belongs to this module. */

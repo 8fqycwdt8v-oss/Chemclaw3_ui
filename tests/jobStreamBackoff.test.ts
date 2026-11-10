@@ -16,6 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useChatStore } from '../src/state/chatStore.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
+import { markUserStreamAbsent, resetUserStreamProbe } from '../src/state/userStream.ts';
+
+// What follows describes the per-conversation streams, which a service without `GET /events` gets.
+// The user stream is in `tests/userStream.test.ts`.
+beforeEach(() => markUserStreamAbsent());
+afterEach(() => resetUserStreamProbe());
 
 const SID = 'a'.repeat(32);
 
@@ -30,6 +36,14 @@ const auth: AuthProvider = {
   logout: async () => undefined,
   handleUnauthorized: async () => false,
 };
+
+// Taking over also reads the account-wide snapshot (`tests/activityTakeover.test.tsx`); this file
+// counts the streams' own requests.
+vi.mock('../src/state/activitySync.ts', () => ({
+  refreshActivity: () => Promise.resolve({ state: 'absent' }),
+  setActivityShare: () => undefined,
+  adoptSharedActivity: () => undefined,
+}));
 
 vi.mock('../src/auth/AuthContext.tsx', () => ({
   useAuth: () => ({ auth, ready: true, revision: 0, refresh: () => {} }),
@@ -108,6 +122,7 @@ afterEach(() => {
 describe('a stream the server closes cleanly', () => {
   it('is reconnected with a backoff rather than in a tight loop', async () => {
     const { useJobStreams } = await import('../src/hooks/useJobStreams.ts');
+    (await import('../src/state/userStream.ts')).markUserStreamAbsent();
     watchOneSession();
     const { unmount } = renderHook(() => useJobStreams());
 
@@ -145,6 +160,10 @@ describe('a stream that keeps failing to connect', () => {
    */
   const load = async () => {
     const { useJobStreams } = await import('../src/hooks/useJobStreams.ts');
+    // The leader's chunk is imported by the hook once it mounts, which a dynamic import cannot do
+    // under fake timers: load it first, so no order of tests leaves it cold.
+    await import('../src/state/leaderStreams.ts');
+    (await import('../src/state/userStream.ts')).markUserStreamAbsent();
     const { useChatStore: store } = await import('../src/state/chatStore.ts');
     store.setState({
       conversations: {

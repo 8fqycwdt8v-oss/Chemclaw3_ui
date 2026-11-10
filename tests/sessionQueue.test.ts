@@ -16,9 +16,10 @@
  *    `GET /turn/stream`, and falls back to the transcript when no turn is running to attach to.
  */
 
+import { anyBanner, anyLock, anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChatStore } from '../src/state/chatStore.ts';
-import { sendMessage, stopStreaming } from '../src/state/sendMessage.ts';
+import { sendMessage, stopTurn } from '../src/state/sendMessage.ts';
 import { errorFromEvent } from '../src/api/errors.ts';
 import type { AuthProvider } from '../src/auth/types.ts';
 import type { ChemclawEvent } from '../shared/events.ts';
@@ -51,10 +52,13 @@ beforeEach(() => {
     order: [],
     activeId: null,
     drafts: {},
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -144,7 +148,7 @@ describe('a message waiting in a shared conversation’s line', () => {
     await until(() => Boolean(latest(cid).queuePlace), 'the place in line');
     expect(latest(cid).queuePlace).toEqual({ ticket: 41, position: 1 });
 
-    stopStreaming();
+    stopTurn(cid);
     await turn;
 
     expect(stub.calls.some((c) => c.init?.method === 'DELETE')).toBe(true);
@@ -156,7 +160,7 @@ describe('a message waiting in a shared conversation’s line', () => {
     expect(message.error).toBeNull();
     // Nothing ran, so the question is not lost with it.
     expect(useChatStore.getState().drafts[cid]).toBe(QUESTION);
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyLock()).toBe(false);
   }, 20_000);
 
   it('falls back to stopping the turn when the message started in the race', async () => {
@@ -176,7 +180,7 @@ describe('a message waiting in a shared conversation’s line', () => {
     const cid = conversation();
     const turn = sendMessage({ conversationId: cid, text: QUESTION, auth });
     await until(() => Boolean(latest(cid).queuePlace), 'the place in line');
-    stopStreaming();
+    stopTurn(cid);
     await turn;
 
     // A 404 is "it is running now", and then it is this person's own turn to stop.
@@ -200,7 +204,7 @@ describe('a message waiting in a shared conversation’s line', () => {
     const cid = conversation();
     const turn = sendMessage({ conversationId: cid, text: QUESTION, auth });
     await until(() => Boolean(latest(cid).queuePlace), 'the place in line');
-    useChatStore.getState().streaming?.abandon();
+    anyTurn()?.abandon();
     await until(
       () => stub.calls.some((c) => c.init?.method === 'DELETE'),
       'the withdrawal on unload',
@@ -230,7 +234,7 @@ describe('a message waiting in a shared conversation’s line', () => {
     const cid = conversation();
     const turn = sendMessage({ conversationId: cid, text: QUESTION, auth });
     await until(() => Boolean(latest(cid).queuePlace), 'the place in line');
-    useChatStore.getState().streaming?.abandon();
+    anyTurn()?.abandon();
     await until(
       () => stub.calls.some((c) => c.url.endsWith('/turn/stop?reason=unload')),
       'the stop that follows a withdrawal the service no longer had a place for',
@@ -266,11 +270,11 @@ describe('a message waiting in a shared conversation’s line', () => {
     expect(message.status).toBe('aborted');
     expect(message.error).toBeNull();
     expect(message.withdrawn).toMatch(/no longer a participant/);
-    const banner = useChatStore.getState().banner;
+    const banner = anyBanner();
     expect(banner?.kind).toBe('info');
     expect(banner?.text).toMatch(/no longer a participant.*back in the box/);
     expect(useChatStore.getState().drafts[cid]).toBe(QUESTION);
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyLock()).toBe(false);
   });
 });
 
@@ -302,7 +306,7 @@ describe('a view of the turn cut off for falling behind (`stream_lagged`)', () =
     expect(message.finalText).toBe('Cs2CO3 in dioxane.');
     expect(message.error).toBeNull();
     // The "reconnecting" notice is gone once the view it promised delivered.
-    expect(useChatStore.getState().banner).toBeNull();
+    expect(anyBanner()).toBeNull();
   });
 
   it('reads the answer from the transcript when no turn is left to attach to', async () => {

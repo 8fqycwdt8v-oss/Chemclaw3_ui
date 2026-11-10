@@ -16,6 +16,7 @@
  */
 
 import { Badge } from '@/components/ui/badge';
+import { CALC_ARTIFACT_REF } from '../../shared/exhibitConstants.ts';
 import { CalcArtifactDownload } from '../components/CalcArtifactDownload.tsx';
 import { num, rows, str, type Json } from './shape.ts';
 import type { ResultViewProps } from './renderers.tsx';
@@ -27,10 +28,18 @@ export function fileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** One row's fields, or `null` for a row that names no artifact this route could fetch. */
-function entryOf(
-  row: Json,
-): { ref: string; name: string; type: string; size: number | null } | null {
+/**
+ * One row's fields, or `null` for a row that names no calculation file. `downloadable` is the BFF's
+ * own test (`CALC_ARTIFACT_REF`): a ref it would refuse is listed, without a button every click of
+ * which would fail.
+ */
+function entryOf(row: Json): {
+  ref: string;
+  name: string;
+  type: string;
+  size: number | null;
+  downloadable: boolean;
+} | null {
   const ref = str(row.artifact_ref);
   if (!ref.includes('#')) return null;
   return {
@@ -38,7 +47,13 @@ function entryOf(
     name: str(row.name) || ref.slice(ref.lastIndexOf('#') + 1),
     type: str(row.media_type),
     size: num(row.byte_size),
+    downloadable: CALC_ARTIFACT_REF.test(ref),
   };
+}
+
+/** Where a download cannot be offered, said in the cell rather than left empty. */
+function NotDownloadable(): React.JSX.Element {
+  return <span className="text-2xs text-ink-subtle">no download: not a stored file name</span>;
 }
 
 export function CalcArtifactsResult({ data, compact }: ResultViewProps): React.JSX.Element {
@@ -55,7 +70,11 @@ export function CalcArtifactsResult({ data, compact }: ResultViewProps): React.J
           {single.type && <Badge>{single.type}</Badge>}
           {single.size !== null && <span className="text-ink-muted">{fileSize(single.size)}</span>}
           {data.truncated === true && <Badge tone="warn">part of the file</Badge>}
-          <CalcArtifactDownload reference={single.ref} label="Download the whole file" />
+          {single.downloadable ? (
+            <CalcArtifactDownload reference={single.ref} label="Download the whole file" />
+          ) : (
+            <NotDownloadable />
+          )}
         </div>
         {shown && (
           <pre
@@ -110,7 +129,11 @@ export function CalcArtifactsResult({ data, compact }: ResultViewProps): React.J
                 {entry.size === null ? '—' : fileSize(entry.size)}
               </td>
               <td className="px-2.5 py-1.5">
-                <CalcArtifactDownload reference={entry.ref} />
+                {entry.downloadable ? (
+                  <CalcArtifactDownload reference={entry.ref} />
+                ) : (
+                  <NotDownloadable />
+                )}
               </td>
             </tr>
           ))}

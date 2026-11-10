@@ -8,6 +8,7 @@
  * earlier, and a 401 or a 500 would raise a warn banner on a conversation nobody has used yet.
  */
 
+import { anyBanner } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -66,10 +67,13 @@ beforeEach(() => {
     order: [],
     activeId: null,
     drafts: {},
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 
@@ -175,7 +179,7 @@ describe('transcript rehydrate', () => {
 
     expect(transcriptReads(stub.calls)).toHaveLength(0);
     // And no banner, which is the part the chemist would actually have seen.
-    expect(useChatStore.getState().banner).toBeNull();
+    expect(anyBanner()).toBeNull();
   });
 
   it('says so when the read fails, rather than showing an empty conversation', async () => {
@@ -193,8 +197,8 @@ describe('transcript rehydrate', () => {
 
     renderShell(seed('server'));
 
-    await waitFor(() => expect(useChatStore.getState().banner?.kind).toBe('warn'));
-    expect(useChatStore.getState().banner?.action).toBe('retry');
+    await waitFor(() => expect(anyBanner()?.kind).toBe('warn'));
+    expect(anyBanner()?.action).toBe('retry');
   });
 });
 
@@ -258,6 +262,6 @@ describe('the plan behind a rehydrated transcript', () => {
       .conversations[cid]?.messages.findLast((m) => m.role === 'assistant');
     if (assistant?.role !== 'assistant') throw new Error('no assistant message');
     expect(assistant.latestPlan).toBeNull();
-    expect(useChatStore.getState().banner).toBeNull();
+    expect(anyBanner()).toBeNull();
   });
 });

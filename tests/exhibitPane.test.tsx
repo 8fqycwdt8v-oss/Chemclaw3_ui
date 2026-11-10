@@ -61,7 +61,7 @@ beforeEach(() => {
     sheetOpen: false,
     tab: 'artefacts',
     focus: {},
-    dismissedThisTurn: false,
+    dismissedThisTurn: {},
     widthPx: PANE_DEFAULT_PX,
     refs: {},
   });
@@ -123,11 +123,12 @@ describe('the auto-open rule', () => {
       conversations: { 'c-on-screen': conversation },
       order: ['c-on-screen'],
       activeId: 'c-on-screen',
+      screenId: 'c-on-screen',
     });
   });
 
   it('opens the column on an artefact the agent created during the turn', () => {
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(SID, created());
     const state = useExhibitPane.getState();
     expect(state.open).toBe(true);
@@ -137,14 +138,14 @@ describe('the auto-open rule', () => {
   });
 
   it('does not reopen it when the reader closed the pane during this turn', () => {
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(SID, created());
-    useExhibitPane.getState().close();
+    useExhibitPane.getState().close('c-on-screen');
     exhibitArrived(SID, created({ exhibit_id: 'xb-1111111111111111' }));
     expect(useExhibitPane.getState().open).toBe(false);
 
     // The next question re-arms it.
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(SID, created({ exhibit_id: 'xb-2222222222222222' }));
     expect(useExhibitPane.getState().open).toBe(true);
     expect(useExhibitPane.getState().focus[SID]?.exhibitId).toBe('xb-2222222222222222');
@@ -154,27 +155,37 @@ describe('the auto-open rule', () => {
     // Review finding: a turn the reader switched away from opened the column over a different
     // conversation. Off screen, the artefact is only put in front for when they come back.
     const OTHER = 'b'.repeat(32);
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(OTHER, created());
     expect(useExhibitPane.getState().open).toBe(false);
     expect(useExhibitPane.getState().focus[OTHER]).toEqual({ exhibitId: XID, revision: 0 });
   });
 
   it('never opens on a revision, nor on a push from somebody else', () => {
-    useExhibitPane.getState().turnStarted();
+    useExhibitPane.getState().turnStarted('c-on-screen');
     exhibitArrived(SID, created({ op: 'revised', revision: 2 }));
     exhibitPushed(SID);
     expect(useExhibitPane.getState().open).toBe(false);
   });
 
-  it('refetches the session’s artefacts on every frame, whichever way it arrived', () => {
+  it('refetches what a frame can change, whichever way it arrived, and nothing immutable', () => {
     const spy = vi.spyOn(queryClient, 'invalidateQueries');
     exhibitArrived(SID, created({ op: 'revised' }));
     exhibitPushed(SID);
-    const invalidated = spy.mock.calls.map(([filters]) => filters?.queryKey);
-    expect(
-      invalidated.filter((key) => JSON.stringify(key) === JSON.stringify(keys.exhibits(SID))),
-    ).toHaveLength(2);
+    const predicates = spy.mock.calls.flatMap(([filters]) =>
+      filters?.predicate ? [filters.predicate] : [],
+    );
+    expect(predicates).toHaveLength(2);
+    const hits = (queryKey: readonly unknown[]): boolean[] =>
+      predicates.map((p) => p({ queryKey } as unknown as Parameters<typeof p>[0]));
+    // The list, the head and the history: refetched by both frames.
+    expect(hits(keys.exhibits(SID))).toEqual([true, true]);
+    expect(hits(keys.exhibit(SID, XID, 0))).toEqual([true, true]);
+    expect(hits(keys.exhibitRevisions(SID, XID))).toEqual([true, true]);
+    // A numbered revision and a diff never change, and another session is not this one.
+    expect(hits(keys.exhibit(SID, XID, 1))).toEqual([false, false]);
+    expect(hits(keys.exhibitDiff(SID, XID, 1, 2))).toEqual([false, false]);
+    expect(hits(keys.exhibits('b'.repeat(32)))).toEqual([false, false]);
     spy.mockRestore();
   });
 });
@@ -206,6 +217,7 @@ describe('the right column', () => {
       conversations: { [CONVERSATION]: conversation },
       order: [CONVERSATION],
       activeId: CONVERSATION,
+      screenId: CONVERSATION,
     });
   });
 
@@ -256,7 +268,9 @@ describe('the right column', () => {
     // The picker names each revision the way the contract writes it.
     const picker = await screen.findByRole('combobox', { name: 'Revision' });
     await waitFor(() =>
-      expect(picker.textContent).toMatch(/r2 · you · \d\d:\d\d \(latest\)r1 · agent · \d\d:\d\d/),
+      expect(picker.textContent).toMatch(
+        /r2 · you · \d\d:\d\d — “Corrected the 2-MeTHF yield” \(latest\)r1 · agent · \d\d:\d\d/,
+      ),
     );
     // The unverified figure, above the table.
     expect(screen.getByRole('note').textContent).toBe(
@@ -268,7 +282,7 @@ describe('the right column', () => {
     await waitFor(() =>
       expect(screen.queryByRole('complementary', { name: 'Artefacts' })).toBeNull(),
     );
-    expect(useExhibitPane.getState().dismissedThisTurn).toBe(true);
+    expect(useExhibitPane.getState().dismissedThisTurn).toEqual({ 'c-exhibits': true });
   });
 
   it('does not carry a picked revision to the next conversation’s artefact', async () => {
@@ -431,16 +445,35 @@ describe('the card in the answer', () => {
     );
     // The title comes off the list — a card rebuilt from a reloaded transcript has none.
     expect(await screen.findByText('Solvent ranking')).toBeTruthy();
-    expect(screen.getByText('created rev 1')).toBeTruthy();
-    expect(screen.getByText('now rev 2')).toBeTruthy();
+    expect(screen.getByText('created revision 1')).toBeTruthy();
+    expect(screen.getByText('now revision 2')).toBeTruthy();
     expect(screen.getByText('edited by chemist@example.com')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open artefact Solvent ranking' }));
     expect(useExhibitPane.getState()).toMatchObject({
       open: true,
-      sheetOpen: true,
+      // A wide screen (no `matchMedia` reads as wide): the sheet stays shut, or it would slide
+      // open by itself the next time the window is narrowed.
+      sheetOpen: false,
+      focusRequested: true,
       focus: { [SID]: { exhibitId: XID, revision: 0 } },
     });
+  });
+
+  it('opens the sheet as well on a narrow screen', () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    try {
+      useExhibitPane.getState().show(SID, XID);
+      expect(useExhibitPane.getState().sheetOpen).toBe(true);
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });
 

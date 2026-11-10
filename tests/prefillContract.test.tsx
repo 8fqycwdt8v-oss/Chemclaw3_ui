@@ -55,9 +55,12 @@ beforeEach(() => {
     order: [CONVERSATION],
     activeId: CONVERSATION,
     drafts: {},
-    composerLock: false,
-    banner: null,
-    streaming: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
   });
 });
 
@@ -88,9 +91,19 @@ describe('chemclaw:prefill', () => {
   });
 
   it('refuses to auto-send while a turn is already running', () => {
-    // The backend sheds a concurrent POST with a hard 409 rather than queuing it, so an approval
-    // arriving mid-turn must not fire.
-    useChatStore.setState({ composerLock: 'turn_in_flight' });
+    // An approval arriving while this conversation's own turn runs must not fire a second one.
+    useChatStore.setState({
+      turns: {
+        [CONVERSATION]: {
+          conversationId: CONVERSATION,
+          messageId: 'm1',
+          abort: new AbortController(),
+          stop: () => undefined,
+          abandon: () => undefined,
+          startedAt: 0,
+        },
+      },
+    });
     const send = vi.spyOn(sendMessageModule, 'sendMessage').mockResolvedValue();
     render(<Composer conversationId={CONVERSATION} />);
 

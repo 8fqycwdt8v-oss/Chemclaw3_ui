@@ -21,6 +21,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:firefox-container": "scripts/e2e-firefox-container.sh",
+    "test:e2e:browsers": "PW_BROWSERS=all playwright test --project=firefox --project=webkit --project=webkit-mobile",
     "ci": "node scripts/ci.mjs",
     "ci:container": "node scripts/check-container.mjs",
     "ci:all": "npm run ci && npm run ci:container",

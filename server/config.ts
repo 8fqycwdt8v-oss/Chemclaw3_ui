@@ -6,8 +6,15 @@
 
 import { readFileSync } from 'node:fs';
 import { MAX_MESSAGE_CHARS, isUsableMessageCap } from '../shared/events.ts';
-import { DEFAULT_DOCS_BASE_URL } from '../shared/sandbox.ts';
 import { MIN_SHARED_POLL_MS, SHARED_POLL_MS, isUsablePollInterval } from '../shared/sharedPoll.ts';
+
+/**
+ * Where the README is read from when `DOCS_BASE_URL` is unset: this repository on the NAS Gitea,
+ * where the code lives. A deployment that cannot reach it points `DOCS_BASE_URL` at its own copy.
+ * Held here, not in `shared/`, so the browser bundle does not carry the string.
+ */
+export const DEFAULT_DOCS_BASE_URL =
+  'http://git-server.internal:3030/robert/Chemclaw3_ui/src/branch/main/';
 
 export type AuthMode = 'dev' | 'bff';
 
@@ -62,6 +69,30 @@ const allowFraming = bool('ALLOW_FRAMING', false);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 export const isLoopbackHost = (host: string): boolean => LOOPBACK_HOSTS.has(host.trim());
+
+/**
+ * Whether two hosts are plausibly one site: the same host, one inside the other, or the same last
+ * two labels. A heuristic without the public-suffix list (`a.co.uk` and `b.co.uk` warn although
+ * they are different sites), which is the right side to err on for a warning.
+ */
+function plausiblySameSite(a: string, b: string): boolean {
+  if (a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)) return true;
+  const tail = (host: string): string => host.split('.').slice(-2).join('.');
+  return a.includes('.') && b.includes('.') && tail(a) === tail(b);
+}
+
+/** The boot warning for a sandbox on the app's site, or `null` (loopback and IPs are exempt). */
+export function sameSiteWarning(sandboxOrigin: string, appOrigin: string): string | null {
+  const sandbox = new URL(sandboxOrigin).hostname;
+  const app = new URL(appOrigin).hostname;
+  if (isLoopbackHost(app) || isLoopbackHost(sandbox)) return null;
+  if (/^[\d.]+$|:/.test(app) || /^[\d.]+$|:/.test(sandbox)) return null;
+  if (!plausiblySameSite(sandbox, app)) return null;
+  return (
+    `SANDBOX_ORIGIN ${sandboxOrigin} looks like the same site as APP_ORIGIN ${appOrigin}. ` +
+    'Serve the sandbox from a separate registrable domain in deployment (README, "HTML sandbox").'
+  );
+}
 
 /** Entra's login host: the default authority's host when only a tenant is configured. */
 const ENTRA_HOST = 'https://login.microsoftonline.com';
@@ -398,7 +429,7 @@ export const cfg: BffConfig = {
   bindHost: str('BIND_HOST', '0.0.0.0'),
   metricsPort: num('METRICS_PORT', 8082),
   rawMetricsPort: str('METRICS_PORT'),
-  clientDir: str('CLIENT_DIR', new URL('./client', import.meta.url).pathname),
+  clientDir: str('CLIENT_DIR', decodeURIComponent(new URL('./client', import.meta.url).pathname)),
   // The Chemclaw3 service. In compose this is the service name; locally, a uvicorn on :8080.
   apiUrl: str('CHEMCLAW_API_URL', 'http://127.0.0.1:8080'),
   authMode,

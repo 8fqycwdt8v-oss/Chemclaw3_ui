@@ -70,3 +70,66 @@ export function toolLabel(tool: string): string {
   const words = tool.replace(/_/g, ' ').trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+/**
+ * How long something has been going, for a line that counts up: `0:42`, `12:05`, `1 h 12 m`,
+ * `2 d 3 h`. Seconds are dropped once they stop mattering.
+ */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ${minutes % 60} m`;
+  return `${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
+/** Words a job kind keeps in capitals or in their own spelling. */
+const KIND_WORDS: Record<string, string> = {
+  dft: 'DFT',
+  xtb: 'xTB',
+  qm: 'QM',
+  md: 'MD',
+  nmr: 'NMR',
+  hplc: 'HPLC',
+  gc: 'GC',
+  ms: 'MS',
+  uv: 'UV',
+  ir: 'IR',
+  pka: 'pKa',
+  hf: 'HF',
+  mp2: 'MP2',
+  smiles: 'SMILES',
+  optimization: 'optimisation',
+  optimisation: 'optimisation',
+  crest: 'CREST',
+  orca: 'ORCA',
+};
+
+/**
+ * A job kind as a person reads it: `dft_optimization` is "DFT optimisation". A kind this does not
+ * know comes out as plain sentence-case words, and an empty one as "Calculation", so a new kind
+ * from the service is never shown raw.
+ */
+export function kindLabel(kind: string): string {
+  const known = (word: string): string | undefined =>
+    Object.hasOwn(KIND_WORDS, word) ? KIND_WORDS[word] : undefined;
+  const words = kind
+    .trim()
+    .split(/[_\-\s]+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'Calculation';
+  const spelled = words.map((w) => known(w.toLowerCase()) ?? w.toLowerCase());
+  const [first = '', ...rest] = spelled;
+  // A known word keeps its own capitals ("xTB", "DFT"); any other opens the label.
+  const lead =
+    known((words[0] ?? '').toLowerCase()) !== undefined
+      ? first
+      : first.charAt(0).toUpperCase() + first.slice(1);
+  return [lead, ...rest].join(' ');
+}
+
+/** Four significant figures, trailing zeros dropped — the precision these models report to. */
+export function sig(value: number, digits = 4): string {
+  return Number(value.toPrecision(digits)).toString();
+}

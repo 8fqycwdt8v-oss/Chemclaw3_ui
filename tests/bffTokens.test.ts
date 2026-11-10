@@ -10,7 +10,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startFixtureOidc } from '../e2e/fixture-oidc.ts';
 import { OidcClient } from '../server/auth/oidc.ts';
 import { SessionStore, SpentStates } from '../server/auth/sessions.ts';
@@ -696,27 +696,90 @@ describe('the endpoints discovery names', () => {
   });
 });
 
-describe('a live stream is use of its session', () => {
-  it('keeps a session whose only traffic is an open stream from idling out', async () => {
+describe('what keeps a session from idling out', () => {
+  const alive = async (stack: Stack, browser: Browser): Promise<boolean> =>
+    (
+      (await (await browser.request(`${stack.origin}/auth/session`)).json()) as {
+        authenticated: boolean;
+      }
+    ).authenticated;
+
+  const cookieOf = (stack: Stack, browser: Browser): string =>
+    [...browser.cookies(stack.origin)].map(([k, c]) => `${k}=${c.value}`).join('; ');
+
+  it('is a held turn stream: a long run is the person being there', async () => {
     const quiet = await startStack({ env: { SESSION_IDLE_MINUTES: '0.05' } }); // 3 s idle
     try {
+      quiet.core.holdTurns = true;
       const browser = new Browser();
       await quiet.signIn('alice', '/', browser);
-      const cookie = [...browser.cookies(quiet.origin)]
-        .map(([k, c]) => `${k}=${c.value}`)
-        .join('; ');
-      const res = await fetch(`${quiet.bffUrl}/api/sessions/${SID}/events`, {
-        headers: { cookie, accept: 'text/event-stream', ...CSRF },
+      const res = await fetch(`${quiet.bffUrl}/api/sessions/${SID}/messages`, {
+        method: 'POST',
+        headers: {
+          cookie: cookieOf(quiet, browser),
+          accept: 'text/event-stream',
+          'content-type': 'application/json',
+          origin: quiet.origin,
+          ...CSRF,
+        },
+        body: '{"message":"go"}',
       });
       const reader = (res.body as ReadableStream<Uint8Array>).getReader();
       await reader.read();
 
       await sleep(5_000); // longer than the idle time, with no other request
-      expect(await (await browser.request(`${quiet.origin}/auth/session`)).json()).toMatchObject({
-        authenticated: true,
-      });
-      expect(quiet.core.openStreams).toBe(1);
+      expect(await alive(quiet, browser)).toBe(true);
       await reader.cancel();
+    } finally {
+      await quiet.stop();
+    }
+  }, 20_000);
+
+  it.each([['/api/events'], [`/api/sessions/${SID}/events`]])(
+    'is not an always-open %s stream, nor the activity poll beside it',
+    async (path) => {
+      const quiet = await startStack({ env: { SESSION_IDLE_MINUTES: '0.05' } }); // 3 s idle
+      try {
+        const browser = new Browser();
+        await quiet.signIn('alice', '/', browser);
+        const headers = { cookie: cookieOf(quiet, browser), accept: 'text/event-stream', ...CSRF };
+        const res = await fetch(`${quiet.bffUrl}${path}`, { headers });
+        const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+        await reader.read();
+        expect(quiet.core.openStreams).toBe(1);
+
+        // The page polls the snapshot all the while; nobody is doing anything.
+        const polling = setInterval(() => {
+          void fetch(`${quiet.bffUrl}/api/activity`, {
+            headers: { cookie: headers.cookie, ...CSRF },
+          });
+        }, 500);
+        await sleep(5_000);
+        clearInterval(polling);
+
+        expect(await alive(quiet, browser)).toBe(false);
+        // And the stream was hung up on with the session, not left open under a revoked bearer.
+        await vi.waitFor(() => expect(quiet.core.openStreams).toBe(0), { timeout: 2_000 });
+        await reader.cancel().catch(() => undefined);
+      } finally {
+        await quiet.stop();
+      }
+    },
+    20_000,
+  );
+
+  it('is any other request, which still renews the clock', async () => {
+    const quiet = await startStack({ env: { SESSION_IDLE_MINUTES: '0.05' } });
+    try {
+      const browser = new Browser();
+      await quiet.signIn('alice', '/', browser);
+      for (let i = 0; i < 4; i += 1) {
+        await sleep(1_200);
+        expect(
+          (await browser.request(`${quiet.origin}/api/sessions`, { headers: CSRF })).status,
+        ).toBe(200);
+      }
+      expect(await alive(quiet, browser)).toBe(true);
     } finally {
       await quiet.stop();
     }

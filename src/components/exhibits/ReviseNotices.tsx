@@ -1,10 +1,9 @@
 /**
  * What a write from a view that is not an editor says while it saves — a detach, today.
  *
- * `TableView` and `DocumentView` grew these lines inline beside their editors. A structures panel
- * and a chart have no editor, and gained a write only with Detach (wave 3), so the same three
- * states — saving, refused, and moved underneath — are drawn here once for both, with the same
- * rebase prompt every other artefact edit gets on a 409.
+ * A structures panel and a chart have no editor; their one write is Detach. The same three states
+ * every artefact edit has — saving, refused, and moved underneath — are drawn here once for both,
+ * with the rebase prompt in `apply` mode: a detach is replayed onto the head (`detachReplay`).
  */
 
 import { RebasePrompt } from './RebasePrompt.tsx';
@@ -27,7 +26,9 @@ export function ReviseNotices({
         exhibitId={exhibitId}
         base={state.base}
         head={state.head}
-        saving={false}
+        mode={state.options.replay ? 'apply' : 'replace'}
+        saving={state.retrying}
+        problem={state.problem}
         onRetry={() => void revise.retryOnHead()}
         onDiscard={revise.discard}
       />

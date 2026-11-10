@@ -88,6 +88,7 @@ test('the review queue is reachable and shows what is waiting on a person', asyn
   // asserts is the section that is still there and still blocks work.
   await page.goto('/');
   await openSidebar(page, isMobile);
+  await page.getByRole('button', { name: /^More/ }).click();
   await page.getByRole('button', { name: 'Review queue' }).click();
 
   await expect(page).toHaveURL(/\/review$/);
@@ -125,7 +126,8 @@ test('the review queue is reachable and shows what is waiting on a person', asyn
 test('the durable-run registry leads with why a run happened', async ({ page, isMobile }) => {
   await page.goto('/');
   await openSidebar(page, isMobile);
-  await page.getByRole('button', { name: 'Durable runs' }).click();
+  await page.getByRole('button', { name: /^More/ }).click();
+  await page.getByRole('button', { name: 'Calculations' }).click();
 
   await expect(page).toHaveURL(/\/jobs$/);
   await expect(

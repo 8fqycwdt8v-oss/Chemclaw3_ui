@@ -155,12 +155,25 @@ const tableSpec = v.object({
   rows: v.optional(resolvedArray(v.record(v.string(), cell)), []),
 });
 
+/**
+ * A field the contract types as nullable and the service omits when absent: `null` reads as absent,
+ * so a service that sends it spelled out does not make the whole spec unreadable.
+ */
+function absentWhenNull<T extends v.GenericSchema>(schema: T) {
+  return v.optional(
+    v.pipe(
+      v.nullable(schema),
+      v.transform((value) => value ?? undefined),
+    ),
+  );
+}
+
 /** A stored table: cells may be bound, or the whole body may be one `rows_from` binding. */
 const rawTableSpec = v.object({
   kind: v.literal('table'),
   columns: v.pipe(v.array(tableColumn), v.minLength(1)),
   rows: v.optional(v.array(v.record(v.string(), v.union([cell, bindValue])))),
-  rows_from: v.optional(rowsFrom),
+  rows_from: absentWhenNull(rowsFrom),
 });
 
 const structureItem = v.object({
@@ -246,12 +259,12 @@ const geometrySource = v.object({
 const geometrySpec = v.object({
   kind: v.literal('geometry'),
   format: v.optional(v.literal('xyz'), 'xyz'),
-  xyz: v.optional(v.string()),
-  source: v.optional(geometrySource),
+  xyz: absentWhenNull(v.string()),
+  source: absentWhenNull(geometrySource),
   /** A structure in the service's structure store (hardening item 1); see above. */
-  structure_id: v.optional(v.pipe(v.string(), v.minLength(1))),
+  structure_id: absentWhenNull(v.pipe(v.string(), v.minLength(1))),
   label: v.optional(v.string(), ''),
-  energy_hartree: v.optional(v.pipe(v.number(), v.finite())),
+  energy_hartree: absentWhenNull(v.pipe(v.number(), v.finite())),
   highlight_atoms: v.optional(v.array(v.pipe(v.number(), v.integer(), v.minValue(0))), []),
 });
 
@@ -485,7 +498,8 @@ const exhibitListOut = v.object({
   enabled: v.fallback(v.boolean(), false),
   /**
    * Whether the agent may create `html` artefacts here (`agent_html_artefacts_enabled`); absent
-   * reads as off. Existing ones still view.
+   * reads as off. Read for completeness and gates nothing: this UI never creates an `html`
+   * artefact, and existing ones stay viewable whatever it says (the service's rule).
    */
   html_enabled: v.fallback(v.boolean(), false),
   exhibits: rowsOf(exhibitHeader),

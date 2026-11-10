@@ -13,13 +13,18 @@ import { prefetchMarkdown } from '../components/LazyMarkdown.tsx';
 import { ApiError } from '../api/errors.ts';
 import { streamTurn, TURN_STALL_MS } from '../api/streamTurn.ts';
 import type { AuthProvider } from '../auth/types.ts';
-import type { Banner, ChatMessage, ComposerLock } from './types.ts';
+import type { Banner, ChatMessage } from './types.ts';
 import { useChatStore } from './chatStore.ts';
 import { useEntityStore } from '../chem/entities.ts';
 import { announceStatus, describeAnswer } from './announce.ts';
+import { configureHeldSender, holdSend, returnUnsent } from './heldSends.ts';
+import { MAX_PARALLEL_TURNS, runningTurnCount } from './turns.ts';
 import { logger } from '../lib/logger.ts';
 import { backoff } from '../lib/backoff.ts';
+import { nudgeActivity, refreshActivity } from './activitySync.ts';
+import { useKnownJobs } from './knownJobs.ts';
 import { linePlace } from './turnActivity.ts';
+import { mergeReturned } from './draftMerge.ts';
 import { endedError, endingOfTurn } from './transcript.ts';
 import type { UnansweredEnding } from './transcript.ts';
 
@@ -91,6 +96,36 @@ export interface SendOptions {
   auth: AuthProvider;
   /** Artefacts handed to the agent with this message — the composer's `@artefact` chips. */
   exhibitRefs?: readonly ExhibitRef[];
+  /** Set by `heldSends.ts` when it re-sends a held message; callers leave these alone. */
+  heldAttempts?: number;
+  heldSince?: number;
+}
+
+/** Whether `conversationId` is the conversation the route is showing (not merely the last opened). */
+const onScreen = (conversationId: string): boolean =>
+  useChatStore.getState().screenId === conversationId;
+
+/**
+ * A progress line for the polite live region, said only for the conversation on screen: with
+ * several turns running, lines from the others would interleave with the one being read.
+ */
+function announceProgress(conversationId: string, message: string): void {
+  if (onScreen(conversationId)) announceStatus(message);
+}
+
+/**
+ * The end of an answer. On screen it says how long the answer is; off screen it names the
+ * conversation, since the reader is not looking at it.
+ */
+function announceAnswerReady(conversationId: string, text: string): void {
+  if (onScreen(conversationId)) {
+    announceStatus(describeAnswer(text));
+    return;
+  }
+  const title = useChatStore.getState().conversations[conversationId]?.title;
+  announceStatus(
+    title ? `Answer ready in ${title}.` : 'An answer is ready in another conversation.',
+  );
 }
 
 /**
@@ -183,12 +218,30 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
   const { conversationId, text, dryRun, auth } = opts;
   const store = useChatStore.getState();
 
-  if (store.composerLock) return;
+  // One turn per conversation; a spent budget locks the conversation (or the account).
+  if (store.turns[conversationId] || store.accountLock || store.budgetLocked[conversationId]) {
+    // A message released from the hold has left the held slot, so a refusal here would lose it.
+    if (opts.heldSince !== undefined) returnUnsent(opts);
+    return;
+  }
+  // One message waits per conversation, and it is the one already held.
+  if (store.heldSends[conversationId] && opts.heldSince === undefined) return;
   if (!text.trim()) return;
+  // Past the per-user cap the service would answer 429. Holding without asking spares the round
+  // trip and keeps the message out of the transcript until it can run.
+  if (runningTurnCount(store) >= MAX_PARALLEL_TURNS) {
+    holdSend(opts);
+    return;
+  }
 
   // Snapshot the newest held answer before this turn's writes, so detach recovery can tell this
   // turn's answer from one already there (`recoverDetachedAnswer`).
   const heldAnswer = newestHeldAnswer(store.conversations[conversationId]?.messages ?? []);
+  // The sort key and edit clock as they were, for putting back if the service turns this away.
+  const before = store.conversations[conversationId];
+  const beforeExchange = before
+    ? { updatedAt: before.updatedAt, lastActivityAt: before.lastActivityAt }
+    : undefined;
 
   const abort = new AbortController();
 
@@ -204,6 +257,15 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
   let answeredAt: number | null = null;
   /** The service's id for this turn, for the log lines below and for the store. */
   let correlationId = '';
+  /** This turn's own log, stamped with its own ids however many other turns are running. */
+  const log = logger.scoped(() => ({
+    correlationId,
+    sessionId: useChatStore.getState().conversations[conversationId]?.sessionId ?? '',
+  }));
+  /** The module-wide context (the crash screen's reference) follows the conversation on screen. */
+  const setLogContext = (next: { correlationId?: string; sessionId?: string }): void => {
+    if (onScreen(conversationId)) logger.setContext(next);
+  };
   /** Frames this build could not use. One is forward compatibility; every one is a version skew. */
   const dropped = { malformed: 0, unknown: 0, types: new Set<string>() };
   /**
@@ -236,7 +298,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
    */
   let turnAccepted = false;
 
-  const stop = (): void => {
+  const stop = (): Promise<void> => {
     // Server first, then socket: a disconnect only detaches, so aborting alone would leave the turn
     // running.
     const sessionId = useChatStore.getState().conversations[conversationId]?.sessionId;
@@ -255,7 +317,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         })
         .catch((err: unknown) => {
           if (err instanceof ApiError && err.kind === 'forbidden') return 'refused' as const;
-          logger.error('turn.withdraw_failed', {
+          log.error('turn.withdraw_failed', {
             sessionId,
             kind: err instanceof ApiError ? err.kind : 'unknown',
             status: err instanceof ApiError ? err.status : undefined,
@@ -269,13 +331,13 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
           if (stopped) return 'stopped' as const;
           // `false`: nothing to stop (finished in the race, or the route is missing). Not a
           // confirmation.
-          logger.warn('turn.stop_not_confirmed', { sessionId });
+          log.warn('turn.stop_not_confirmed', { sessionId });
           return 'unconfirmed' as const;
         })
         .catch((err: unknown) => {
           // A member stopping someone else's turn is refused by rule, not a fault.
           if (err instanceof ApiError && err.kind === 'forbidden') return 'refused' as const;
-          logger.error('turn.stop_failed', {
+          log.error('turn.stop_failed', {
             sessionId,
             kind: err instanceof ApiError ? err.kind : 'unknown',
             status: err instanceof ApiError ? err.status : undefined,
@@ -285,6 +347,8 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     }
     // The local half of Stop happens immediately, whatever the server says.
     abort.abort();
+    // Settles when the server has answered, for a caller that must not move on before it has.
+    return stopOutcome ? stopOutcome.then(() => undefined) : Promise.resolve();
   };
 
   /**
@@ -327,7 +391,10 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
 
   const warnStopUnconfirmed = (): void => {
     showBanner({ kind: 'warn', text: STOP_UNCONFIRMED });
-    announceStatus('Stopped here; the server did not confirm the turn was cancelled.');
+    announceProgress(
+      conversationId,
+      'Stopped here; the server did not confirm the turn was cancelled.',
+    );
   };
 
   /**
@@ -336,7 +403,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
    */
   const announceStop = async (): Promise<void> => {
     if (!stopOutcome) {
-      announceStatus('Stopped before the answer was complete.');
+      announceProgress(conversationId, 'Stopped before the answer was complete.');
       return;
     }
     const pending = stopOutcome;
@@ -354,15 +421,18 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
       return;
     }
     if (outcome === 'withdrawn') {
-      announceStatus('Withdrawn before it ran.');
+      announceProgress(conversationId, 'Withdrawn before it ran.');
       return;
     }
     if (outcome === 'refused') {
       showBanner({ kind: 'warn', text: STOP_REFUSED });
-      announceStatus('Stopped here; the service refused to cancel a turn that is not yours.');
+      announceProgress(
+        conversationId,
+        'Stopped here; the service refused to cancel a turn that is not yours.',
+      );
       return;
     }
-    announceStatus('Stopped before the answer was complete.');
+    announceProgress(conversationId, 'Stopped before the answer was complete.');
     // Still in flight: whatever it eventually says, say it then rather than blocking on it.
     if (outcome === 'pending') {
       void pending.then((late) => {
@@ -372,49 +442,63 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     }
   };
 
-  /** Whether this turn still owns the single global composer/banner slot. */
+  /** Whether this turn still owns its conversation's slot (a newer one may have replaced it). */
   const stillOurs = (): boolean => {
-    const streaming = useChatStore.getState().streaming;
-    return !streaming || streaming.messageId === messageId;
+    const state = useChatStore.getState();
+    // A deleted or reset conversation has nothing left to write to.
+    if (!state.conversations[conversationId]) return false;
+    const turn = state.turns[conversationId];
+    return !turn || turn.messageId === messageId;
   };
 
   /**
-   * Put the question and its `@artefact` chips back in the composer, only if both are empty
-   * (anything typed since is newer).
+   * Mark this turn as holding one of the account's event-stream slots (a reattach to the running
+   * turn does), so `eventStreamBudget` leaves room for it.
+   */
+  const setFollowing = (following: boolean): void => {
+    const turn = useChatStore.getState().turns[conversationId];
+    if (!turn || turn.messageId !== messageId || Boolean(turn.watching) === following) return;
+    useChatStore.getState().setTurn(conversationId, { ...turn, watching: following });
+  };
+
+  /**
+   * Put the question and its `@artefact` chips back in the composer, above anything typed since.
+   * A deleted conversation has no box to return to.
    */
   const restoreDraft = (): void => {
-    if (!useChatStore.getState().drafts[conversationId]) {
-      useChatStore.getState().setDraft(conversationId, opts.text);
-    }
+    const state = useChatStore.getState();
+    if (!Object.hasOwn(state.conversations, conversationId)) return;
+    state.setDraft(conversationId, mergeReturned(opts.text, state.drafts[conversationId]));
     if (opts.exhibitRefs?.length) {
       useExhibitPane.getState().restoreRefs(conversationId, opts.exhibitRefs);
     }
   };
 
-  /** Set the composer lock only while this turn still owns it. */
-  const releaseComposer = (lock: ComposerLock): void => {
-    if (!stillOurs()) return;
-    useChatStore.getState().setComposerLock(lock);
+  /**
+   * Lock this conversation's composer if the turn ended on a spent budget. The ordinary unlock is
+   * the turn leaving `turns` in the `finally` below, so `false` has nothing to do.
+   */
+  const releaseComposer = (
+    lock: false | 'budget_exhausted',
+    scope?: 'session' | 'account',
+  ): void => {
+    if (lock === 'budget_exhausted' && stillOurs()) {
+      useChatStore.getState().lockBudget(conversationId, scope);
+    }
   };
 
   /**
-   * Write the banner only while this turn still owns the slot, so a stale turn's recovery cannot
-   * paint over a newer turn.
+   * Write this conversation's banner only while this turn still owns the slot, so a stale turn's
+   * recovery cannot paint over a newer turn. Keyed by conversation: another conversation's turn
+   * never shows or clears it.
    */
   const showBanner = (banner: Banner | null): void => {
     if (!stillOurs()) return;
-    useChatStore.getState().setBanner(banner);
+    useChatStore.getState().setBanner(banner, conversationId);
   };
 
-  /**
-   * Release the composer and clear the banner for a turn ending without one, only while this turn
-   * owns them (a long recovery poll can wake after a newer turn started).
-   */
-  const releaseTurn = (): void => {
-    if (!stillOurs()) return;
-    useChatStore.getState().setComposerLock(false);
-    useChatStore.getState().setBanner(null);
-  };
+  /** Clear the banner for a turn ending without one, only while this turn owns the slot. */
+  const releaseTurn = (): void => showBanner(null);
 
   /**
    * Settle this turn as ended by the service without an answer (e.g. `interrupted` when the process
@@ -459,17 +543,19 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
       },
       onAccepted() {
         turnAccepted = true;
+        // The account's other tabs read the snapshot sooner for a while: this turn is new to them.
+        nudgeActivity();
       },
       onCorrelationId(id) {
         // Kept for the trace panel, the logger context and the banner.
         correlationId = id;
-        logger.setContext({ correlationId: id });
+        setLogContext({ correlationId: id });
         useChatStore.getState().setCorrelationId(conversationId, messageId, id);
       },
       onStall(stalled) {
         useChatStore.getState().setTurnStalled(conversationId, messageId, stalled);
-        if (stalled) logger.warn('turn.stalled', { sessionId, afterMs: TURN_STALL_MS });
-        else logger.info('turn.resumed', { sessionId });
+        if (stalled) log.warn('turn.stalled', { sessionId, afterMs: TURN_STALL_MS });
+        else log.info('turn.resumed', { sessionId });
       },
       onFrameDropped(drop) {
         if (drop.reason === 'malformed') dropped.malformed += 1;
@@ -498,7 +584,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         // The one event that says why the model routed around a broken tool. It is rendered in
         // the trace panel — one click away — and until now it reached nobody outside this tab.
         if (event.type === 'tool_failed') {
-          logger.warn('tool.failed', {
+          log.warn('tool.failed', {
             tool: event.tool,
             // A plan-gate refusal is the control working, not a fault, and the two must not read
             // the same in a log any more than they do on screen.
@@ -509,14 +595,16 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         // A queued turn is the one state a listener cannot infer from silence: nothing is
         // running yet, and without this the wait is indistinguishable from a hang.
         if (event.type === 'queued') {
-          announceStatus(
+          announceProgress(
+            conversationId,
             event.ticket === null
               ? 'Waiting for a free slot on the server.'
               : `${linePlace(event.position ?? 0)}.`,
           );
         }
         // The line handed this message the turn: from here Stop ends it rather than withdraws it.
-        if (event.type === 'turn_started') announceStatus('Your message has started.');
+        if (event.type === 'turn_started')
+          announceProgress(conversationId, 'Your message has started.');
         useChatStore.getState().applyEvent(conversationId, messageId, event);
         // Refetch the session's artefacts and, for one the agent just created, open the pane on it
         // — unless the reader closed the pane during this turn (`useExhibitPane.autoOpen`).
@@ -542,19 +630,25 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
   try {
     // The setup writes run inside the try, so a throw (e.g. quota) reaches the catch instead of
     // becoming an unhandled rejection.
-    logger.setContext({ correlationId: '', sessionId: '' });
+    setLogContext({ correlationId: '', sessionId: '' });
     store.appendUserMessage(conversationId, text);
     messageId = store.startAssistantMessage(conversationId);
-    store.setStreaming({ conversationId, messageId, abort, stop, abandon });
-    store.setComposerLock('turn_in_flight');
-    store.setBanner(null);
-    // A new question re-arms the artefact pane's auto-open.
-    useExhibitPane.getState().turnStarted();
+    store.setTurn(conversationId, {
+      conversationId,
+      messageId,
+      abort,
+      stop,
+      abandon,
+      startedAt,
+    });
+    store.setBanner(null, conversationId);
+    // A new question re-arms this conversation's artefact-pane auto-open.
+    useExhibitPane.getState().turnStarted(conversationId);
     batcher = createTokenBatcher(conversationId, messageId);
 
     for (;;) {
       const sessionId = await ensureSession(conversationId, auth);
-      logger.setContext({ sessionId });
+      setLogContext({ sessionId });
       try {
         await runOnce(sessionId);
         useChatStore.getState().finishTurn(conversationId, messageId, 'done');
@@ -563,7 +657,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         if (watching) showBanner(null);
         // Announced, not focused: moving focus here would interrupt a listener mid-sentence.
         // The answer carries tabIndex={-1} so they can navigate to it when ready.
-        announceStatus(describeAnswer(answerText(conversationId, messageId)));
+        announceAnswerReady(conversationId, answerText(conversationId, messageId));
         return;
       } catch (err) {
         if (!(err instanceof ApiError)) throw err;
@@ -573,12 +667,13 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         if (err.kind === 'stream_lagged' && reattached < MAX_REATTACH) {
           reattached += 1;
           watching = true;
+          setFollowing(true);
           batcher?.flush();
           showBanner({
             kind: 'info',
             text: 'This browser fell behind the answer; reconnecting to the turn, which is still running…',
           });
-          announceStatus('Fell behind the answer; reconnecting.');
+          announceProgress(conversationId, 'Fell behind the answer; reconnecting.');
           continue;
         }
         // A reattach 404: the turn ended or runs on another replica. Recover from the transcript;
@@ -630,6 +725,8 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         : new ApiError('stream', err instanceof Error ? err.message : 'The turn failed.');
 
     batcher?.flush();
+    // No stream is followed from here on; recovery only polls.
+    if (watching) setFollowing(false);
 
     // Check the signal too: a Stop racing the end of the stream is a stop, not a drop.
     if (apiError.kind === 'aborted' || abort.signal.aborted) {
@@ -638,12 +735,24 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
         useChatStore.getState().withdrawTurn(conversationId, messageId, WITHDRAWN_BY_YOU);
         restoreDraft();
         releaseComposer(false);
-        announceStatus('Withdrawn before it ran.');
+        announceProgress(conversationId, 'Withdrawn before it ran.');
         return;
       }
       useChatStore.getState().finishTurn(conversationId, messageId, 'aborted');
       releaseComposer(false);
       await announceStop();
+      return;
+    }
+
+    // The per-user cap turned this turn away before it began. Not a failure: the question comes out
+    // of the transcript and waits for a free slot (`heldSends.ts`), keeping its place in line.
+    if (apiError.kind === 'actor_turn_cap') {
+      useChatStore.getState().discardExchange(conversationId, messageId, beforeExchange);
+      // Said once per hold: a retry of the same message that is turned away again adds nothing.
+      const alreadyHeld = Object.hasOwn(useChatStore.getState().heldSends, conversationId);
+      holdSend(opts, apiError.retryAfterSeconds);
+      if (!alreadyHeld) announceProgress(conversationId, 'Waiting for a free slot.');
+      log.info('turn.held_for_cap', { retryAfterSeconds: apiError.retryAfterSeconds });
       return;
     }
 
@@ -660,7 +769,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
       restoreDraft();
       releaseComposer(false);
       showBanner({ kind: 'info', text: `${apiError.message} Your question is back in the box.` });
-      logger.info('turn.queue_cancelled', {});
+      log.info('turn.queue_cancelled', {});
       return;
     }
 
@@ -670,8 +779,10 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     //   poll.
     // - `stream`: only a real claim when a stream existed (`turnAccepted`).
     // - `stream_lagged`: the service says the turn runs on and reattaches are spent.
+    // - `stream_cap`: a reattach was refused for the account's open-stream cap; the turn runs on.
     const mayStillBeRunning =
       apiError.kind === 'network' ||
+      (watching && apiError.kind === 'stream_cap') ||
       (turnAccepted && (apiError.kind === 'stream' || apiError.kind === 'stream_lagged'));
     if (mayStillBeRunning) {
       const sessionId = useChatStore.getState().conversations[conversationId]?.sessionId;
@@ -680,7 +791,10 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
           kind: 'info',
           text: 'Connection lost — the turn is still running on the server; recovering the answer…',
         });
-        announceStatus('Connection lost; waiting for the server to finish the turn.');
+        announceProgress(
+          conversationId,
+          'Connection lost; waiting for the server to finish the turn.',
+        );
         const recovered = await recoverDetachedAnswer(
           sessionId,
           opts.text,
@@ -708,7 +822,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
           });
           useChatStore.getState().finishTurn(conversationId, messageId, 'done');
           releaseTurn();
-          announceStatus(describeAnswer(recovered));
+          announceAnswerReady(conversationId, recovered);
           return;
         }
         if (abort.signal.aborted) {
@@ -723,7 +837,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     // Failures are NOT announced here. `failTurn` raises a banner that already carries
     // `role="alert"`, and a second polite announcement of the same sentence reads it twice.
 
-    logger.error('turn.failed', {
+    log.error('turn.failed', {
       kind: apiError.kind,
       ...(apiError.status ? { status: apiError.status } : {}),
       retryable: apiError.retryable,
@@ -775,7 +889,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     // A non-retryable `budget_exhausted` is terminal: keep the composer locked. A shed turn is
     // `at_capacity` and offers Retry; the `retryable` check handles older services.
     if (apiError.kind === 'budget_exhausted' && !apiError.retryable) {
-      releaseComposer('budget_exhausted');
+      releaseComposer('budget_exhausted', apiError.budgetScope);
       showBanner({ kind: 'error', text });
       return;
     }
@@ -802,8 +916,16 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
                   : undefined,
     });
   } finally {
-    const streaming = useChatStore.getState().streaming;
-    if (streaming?.messageId === messageId) useChatStore.getState().setStreaming(null);
+    if (useChatStore.getState().turns[conversationId]?.messageId === messageId) {
+      useChatStore.getState().setTurn(conversationId, null);
+      // The snapshot read while it ran said it was running; it is not, and must not read as another
+      // window's turn until the next read. Read again once the service has let go of the slot.
+      const ended = useChatStore.getState().conversations[conversationId]?.sessionId;
+      if (ended) {
+        useKnownJobs.getState().endTurn(ended);
+        setTimeout(() => void refreshActivity(auth, { force: true }), 1_500);
+      }
+    }
     // However the turn ended — answered, stopped, failed, recovered — a draft whose `exhibit` frame
     // never came is not a document anybody has, and it leaves the pane now.
     if (draftSession) draftsEnded(draftSession);
@@ -812,7 +934,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     const settled = useChatStore
       .getState()
       .conversations[conversationId]?.messages.find((m) => m.id === messageId);
-    logger.info('turn.timing', {
+    log.info('turn.timing', {
       outcome: settled?.role === 'assistant' ? settled.status : 'unstarted',
       firstTokenMs: firstTokenAt === null ? null : firstTokenAt - startedAt,
       answerMs: answeredAt === null ? null : answeredAt - startedAt,
@@ -822,7 +944,7 @@ export async function sendMessage(opts: SendOptions): Promise<void> {
     // Dropped frames are logged so "one bad frame" and "cannot read a newer service" are
     // distinguishable.
     if (dropped.malformed > 0 || dropped.unknown > 0) {
-      logger.warn('stream.frames_dropped', {
+      log.warn('stream.frames_dropped', {
         malformed: dropped.malformed,
         unknown: dropped.unknown,
         types: [...dropped.types],
@@ -860,6 +982,8 @@ export async function recoverDetachedAnswer(
 ): Promise<string | TurnEnded | null> {
   const deadline = Date.now() + budgetMs;
   let attempt = 0;
+  // Stamped with this turn's ids: other turns may be recovering at the same moment.
+  const log = logger.scoped(() => ({ correlationId, sessionId }));
   /**
    * The answer this turn's own must differ from. `null` means unknown, so the first read becomes
    * the anchor. Without turn ids, an answer that landed before the first read, or one identical to
@@ -876,7 +1000,7 @@ export async function recoverDetachedAnswer(
       transcript = await api.getMessages(sessionId, () => auth.getAccessToken());
     } catch (err) {
       // Keep trying through a flapping network, and log it.
-      logger.debug('recovery.poll_failed', {
+      log.debug('recovery.poll_failed', {
         kind: err instanceof ApiError ? err.kind : 'unknown',
       });
       continue;
@@ -963,6 +1087,7 @@ function newestHeldAnswer(messages: ChatMessage[]): string | null {
 export function resumeInterruptedTurn(
   conversationId: string,
   auth: AuthProvider,
+  options: { follow?: boolean } = {},
 ): (() => void) | undefined {
   const conversation = useChatStore.getState().conversations[conversationId];
   const sessionId = conversation?.sessionId;
@@ -978,7 +1103,7 @@ export function resumeInterruptedTurn(
   if (!question || question.role !== 'user') return undefined;
   // Already being followed — this effect re-runs when the reader switches back to a conversation
   // whose follow kept going, and a second reader of the same turn would be a second bubble writer.
-  if (useChatStore.getState().streaming?.messageId === message.id) return undefined;
+  if (useChatStore.getState().turns[conversationId]?.messageId === message.id) return undefined;
 
   // What the conversation held when the turn started, so a repeated question does not get the
   // earlier answer.
@@ -987,9 +1112,14 @@ export function resumeInterruptedTurn(
   const abort = new AbortController();
   const messageId = message.id;
   const turnId = message.correlationId ?? '';
-  // Follow live only when the turn is identifiable, is the newest, and the streaming slot is free.
+  // Follow live only when the turn is identifiable, is the newest, the conversation has no turn of
+  // its own, and the caller has a stream to spare (`options.follow`).
   const newest = index === conversation.messages.length - 1;
-  const followable = turnId !== '' && newest && useChatStore.getState().streaming === null;
+  const followable =
+    options.follow !== false &&
+    turnId !== '' &&
+    newest &&
+    useChatStore.getState().turns[conversationId] === undefined;
   void (async () => {
     // Not followed: a newer turn in this conversation means this one is over (`'gone'`); otherwise
     // nothing is known about it, and the live path's whole poll is the honest wait.
@@ -1043,7 +1173,7 @@ export function resumeInterruptedTurn(
       checks_run: [], // a transcript rebuilt locally had no gate run on it, which is what empty means
     });
     store.finishTurn(conversationId, messageId, 'done');
-    announceStatus(describeAnswer(recovered));
+    announceAnswerReady(conversationId, recovered);
   })();
 
   // The transcript poll stops with the conversation; a live follow runs on like any turn.
@@ -1068,12 +1198,14 @@ async function followReloadedTurn(
   let lastToken: string | null = null;
   let stopped = false;
   let someoneElses = false;
+  // Stamped with the followed turn's ids, whichever conversation is on screen.
+  const log = logger.scoped(() => ({ correlationId: turnId, sessionId }));
   const stop = (): void => {
     stopped = true;
     void api
       .stopTurn(sessionId, () => auth.getAccessToken())
       .catch((err: unknown) => {
-        logger.warn('turn.stop_failed', { kind: err instanceof ApiError ? err.kind : 'unknown' });
+        log.warn('turn.stop_failed', { kind: err instanceof ApiError ? err.kind : 'unknown' });
       });
     follow.abort();
   };
@@ -1084,11 +1216,20 @@ async function followReloadedTurn(
         // Nothing to report to and nobody to report it: the page is unloading.
       });
   };
-  const ours = (): boolean => useChatStore.getState().streaming?.messageId === messageId;
+  const ours = (): boolean =>
+    useChatStore.getState().turns[conversationId]?.messageId === messageId;
+  let followedDrafts = false;
 
   store.followInterruptedTurn(conversationId, messageId, true);
-  store.setStreaming({ conversationId, messageId, abort: follow, stop, abandon });
-  store.setComposerLock('turn_in_flight');
+  store.setTurn(conversationId, {
+    conversationId,
+    messageId,
+    abort: follow,
+    stop,
+    abandon,
+    startedAt: Date.now(),
+    watching: true,
+  });
   try {
     await streamTurn({
       sessionId,
@@ -1109,8 +1250,16 @@ async function followReloadedTurn(
         // Nothing after an abort: a frame already buffered when the turn turned out to be somebody
         // else's is still theirs.
         if (event.type === 'token' || follow.signal.aborted) return;
+        // A report the agent is still writing is shown while reattached, as on the turn that
+        // started it; a refused call takes its draft with it.
+        if (event.type === 'exhibit_draft') {
+          followedDrafts = true;
+          draftArrived(sessionId, event);
+          return;
+        }
         useChatStore.getState().applyEvent(conversationId, messageId, event);
         if (event.type === 'exhibit') exhibitArrived(sessionId, event);
+        if (event.type === 'tool_failed') draftToolFailed(sessionId, event);
         void useEntityStore.getState().ingest(conversationId, messageId, event);
       },
     });
@@ -1120,13 +1269,13 @@ async function followReloadedTurn(
       return 'gone';
     }
     useChatStore.getState().finishTurn(conversationId, messageId, 'done');
-    announceStatus(describeAnswer(answerText(conversationId, messageId)));
+    announceAnswerReady(conversationId, answerText(conversationId, messageId));
     return 'settled';
   } catch (err) {
     const kind = err instanceof ApiError ? err.kind : 'stream';
     if (stopped) {
       useChatStore.getState().finishTurn(conversationId, messageId, 'aborted');
-      announceStatus('Stopped before the answer was complete.');
+      announceProgress(conversationId, 'Stopped before the answer was complete.');
       return 'settled';
     }
     useChatStore.getState().followInterruptedTurn(conversationId, messageId, false);
@@ -1140,6 +1289,7 @@ async function followReloadedTurn(
       kind === 'network' ||
       kind === 'stream' ||
       kind === 'stream_lagged' ||
+      kind === 'stream_cap' ||
       kind === 'rate_limited' ||
       kind === 'unauthorized' ||
       kind === 'token_unavailable'
@@ -1152,29 +1302,29 @@ async function followReloadedTurn(
     });
     return 'settled';
   } finally {
-    if (ours()) {
-      useChatStore.getState().setStreaming(null);
-      useChatStore.getState().setComposerLock(false);
-    }
+    if (ours()) useChatStore.getState().setTurn(conversationId, null);
+    // However the follow ended, a draft whose `exhibit` frame never came leaves the pane.
+    if (followedDrafts) draftsEnded(sessionId);
   }
 }
 
 /**
- * Stop the in-flight turn: `POST /sessions/{id}/turn/stop`, then abort the local stream (a
- * disconnect alone only detaches).
+ * Stop a conversation's in-flight turn: `POST /sessions/{id}/turn/stop`, then abort the local
+ * stream (a disconnect alone only detaches). Nothing to do when it has none.
  */
-export function stopStreaming(): void {
-  const { streaming } = useChatStore.getState();
-  streaming?.stop();
+export function stopTurn(conversationId: string): void {
+  void useChatStore.getState().turns[conversationId]?.stop();
 }
 
 /**
  * Abandon the server session and start a fresh one for the same conversation — for a turn wedged on
- * another replica that `stopStreaming` cannot reach. Marks the conversation context-lost.
+ * another replica that `stopTurn` cannot reach. Marks the conversation context-lost.
  */
 export async function resetSession(conversationId: string, auth: AuthProvider): Promise<void> {
   const { session_id } = await api.createSession(auth, profileFor(conversationId));
   useChatStore.getState().setSessionId(conversationId, session_id, true);
-  useChatStore.getState().setComposerLock(false);
-  useChatStore.getState().setBanner(null);
+  useChatStore.getState().setBanner(null, conversationId);
 }
+
+// The held-message queue sends through the orchestrator; it cannot import it without a cycle.
+configureHeldSender(sendMessage);

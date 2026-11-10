@@ -26,7 +26,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync, existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { argv, env, exit } from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -154,4 +154,4 @@ function main() {
   );
 }
 
-if (argv[1] && resolve(argv[1]) === fileURLToPath(import.meta.url)) main();
+if (argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(argv[1])) main();

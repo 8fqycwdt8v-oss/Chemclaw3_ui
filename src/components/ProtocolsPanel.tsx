@@ -49,6 +49,11 @@ function when(value: string): string {
   return Number.isNaN(at) ? '' : relativeTime(at);
 }
 
+/** Fetch the protocol document's chunk ahead of the click; a failure is the route's to show. */
+const warmProtocolDocument = (): void => {
+  void import('./ProtocolDocument.tsx').catch(() => undefined);
+};
+
 export function ProtocolsPanel(): React.JSX.Element {
   const { auth, ready } = useAuth();
   const navigate = useNavigate();
@@ -172,6 +177,10 @@ export function ProtocolsPanel(): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => void navigate(`/protocols/${design.design_id}`)}
+                  // The document is a large chunk that only a protocol opens: fetched when the
+                  // pointer or the keyboard arrives at a row, not for every visit to the list.
+                  onPointerEnter={warmProtocolDocument}
+                  onFocus={warmProtocolDocument}
                   className={cn(
                     'w-full rounded-lg border border-border-subtle bg-surface-raised p-3 text-left',
                     'transition-colors hover:bg-surface-sunken focus-ring',

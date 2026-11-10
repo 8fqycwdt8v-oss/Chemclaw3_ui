@@ -57,8 +57,11 @@ offline and repeatable, and a core that has moved on cannot red this repository.
 
 When core publishes a new `schema/api/openapi.json` (its `API_CONTRACT_VERSION` moved):
 
-1. Take the commit sha of core's `main` that carries it, and copy the file verbatim:
+1. Take the commit sha of core's `main` that carries it (or, for a contract still on a branch, that
+   branch's commit; re-pin to `main` once it merges), and copy the file verbatim:
    `git -C ../Chemclaw3 show <sha>:schema/api/openapi.json > contracts/core-openapi.json`.
+   From a git worktree of this repo the sibling `../Chemclaw3` does not exist: name core's checkout
+   with `CHEMCLAW3_DIR` (any worktree of it holds the same commits).
 2. Edit `contracts/core.lock`: `commit` to that sha, `contract_version` to the document's
    `info.version`, `sha256` to `sha256sum contracts/core-openapi.json`.
 3. `npm run generate:api`, then `npm run typecheck`. A removed field, an added event kind or a

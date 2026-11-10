@@ -127,10 +127,13 @@ beforeEach(() => {
     order: [],
     activeId: null,
     drafts: {},
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 

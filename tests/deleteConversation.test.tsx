@@ -12,6 +12,7 @@
  * conversations" — every one of them less final than this.
  */
 
+import { anyBanner } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -43,6 +44,8 @@ function serve(): void {
             }),
       );
     }
+    // This service has no projects, so the list stays flat.
+    if (/\/projects(\?.*)?$/.test(url)) return Promise.resolve(new Response('', { status: 404 }));
     // The sessions listing this panel reads on mount.
     return Promise.resolve(
       new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }),
@@ -85,10 +88,13 @@ beforeEach(() => {
     order: [],
     activeId: null,
     drafts: {},
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
   serve();
 });
@@ -140,7 +146,7 @@ describe('deleting one conversation', () => {
 
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(useChatStore.getState().conversations[id]).toBeDefined();
-    expect(useChatStore.getState().banner?.text).toContain('not deleted on the server');
+    expect(anyBanner()?.text).toContain('not deleted on the server');
   });
 
   it('treats a 404 as already gone', async () => {
@@ -153,7 +159,7 @@ describe('deleting one conversation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Delete it' }));
 
     await waitFor(() => expect(useChatStore.getState().conversations[id]).toBeUndefined());
-    expect(useChatStore.getState().banner).toBeNull();
+    expect(anyBanner()).toBeNull();
   });
 
   it('does not call the service for a conversation that never had a session', async () => {

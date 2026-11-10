@@ -12,7 +12,8 @@ import http from 'node:http';
 import { existsSync } from 'node:fs';
 import sirv from 'sirv';
 import { cfg, isRdkitWorkerScript, RDKIT_WORKER_CSP } from './config.ts';
-import { resolveRoute } from './routes.ts';
+import { POLL_HEADER } from '../shared/auth.ts';
+import { EVENTS_CURSOR, resolveRoute } from './routes.ts';
 import { proxy } from './proxy.ts';
 import { serveConfigJs } from './runtimeConfig.ts';
 import { log } from './log.ts';
@@ -41,12 +42,32 @@ import { SANDBOX_FRAME_PATH } from '../shared/sandbox.ts';
  * `dangerouslySetInnerHTML` (`src/components/Molecule.tsx`) from executing script, and a proxied
  * HTML-typed body must not run script on the origin that holds the bearer token.
  */
+/**
+ * The app needs no camera, microphone, location or screen, and keeps the clipboard to itself (the
+ * copy buttons): so it can never delegate any of them to a frame, the sandbox's included.
+ */
+export const APP_PERMISSIONS_POLICY = [
+  'camera=()',
+  'microphone=()',
+  'geolocation=()',
+  'display-capture=()',
+  'clipboard-read=(self)',
+  'clipboard-write=(self)',
+  'payment=()',
+  'usb=()',
+  'serial=()',
+  'hid=()',
+  'bluetooth=()',
+  'browsing-topics=()',
+].join(', ');
+
 export function setSecurityHeaders(res: http.ServerResponse, path = ''): void {
   // The RDKit worker script gets `RDKIT_WORKER_CSP`, keyed on the request path (not `sirv`'s hook,
   // which a 304 bypasses).
   res.setHeader('content-security-policy', isRdkitWorkerScript(path) ? RDKIT_WORKER_CSP : cfg.csp);
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('referrer-policy', 'same-origin');
+  res.setHeader('permissions-policy', APP_PERMISSIONS_POLICY);
   // Both anti-framing controls move together, and on their own switch: tying them to
   // `AUTH_MODE=dev` dropped them for the deployment that requires no sign-in at all.
   if (!cfg.allowFraming) res.setHeader('x-frame-options', 'DENY');
@@ -201,20 +222,52 @@ function proxyAsSession(
   auth: AuthService,
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  route: { path: string; sse: boolean; upload: boolean },
+  route: {
+    path: string;
+    sse: boolean;
+    upload: boolean;
+    background: boolean;
+    capped: boolean;
+    pollable: boolean;
+    resumable: boolean;
+  },
   query: string,
   trace: RequestTrace,
+  eventStreams: Map<string, number>,
 ): void {
   const refusal = csrfRefusal(req, cfg.appOrigin);
   if (refusal) {
     auth.refuse(res, refusal);
     return;
   }
-  const session = auth.sessionFor(req);
+  if (route.resumable) {
+    const resume = req.headers['last-event-id'];
+    if (resume !== undefined && !(typeof resume === 'string' && EVENTS_CURSOR.test(resume))) {
+      res.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end('{"detail":"invalid Last-Event-ID","code":"invalid_cursor"}');
+      return;
+    }
+  }
+  // A read the page makes on its own schedule does not count as the person being there.
+  const background = route.background || (route.pollable && req.headers[POLL_HEADER] === '1');
+  const session = auth.sessionFor(req, { touch: !background });
   if (!session) {
     authEventRecorded('session_missing');
     res.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end('{"detail":"sign-in required","code":"session_required"}');
+    return;
+  }
+  // Per account, not per session: signing in again must not double what one person may hold.
+  if (route.capped && !holdEventStream(eventStreams, session.account.id, res)) {
+    // Not `Retry-After`: that is the request limiter's word, and waiting does not free a slot that
+    // another tab of this person holds. The header says which refusal this is.
+    warnStreamCap(session.account.id, trace);
+    res.writeHead(429, {
+      'content-type': 'application/json',
+      'cache-control': 'no-store',
+      [STREAM_CAP_HEADER]: '1',
+    });
+    res.end('{"detail":"too many open event streams","code":"stream_cap"}');
     return;
   }
   void auth.custody
@@ -232,7 +285,7 @@ function proxyAsSession(
           renew: (refused) => auth.custody.renewAfterRefusal(session, refused),
           replayable: !route.upload,
           watch: (end) => auth.sessions.watch(session, end),
-          touch: () => void auth.sessions.get(session.id),
+          touch: background ? () => undefined : () => void auth.sessions.get(session.id),
           touchEveryMs: Math.max(250, Math.min(60_000, cfg.sessionIdleMs / 4)),
           endedSetCookie: clearCookie(cfg.sessionCookieName, {
             secure: cfg.cookieSecure,
@@ -265,8 +318,58 @@ function proxyAsSession(
     });
 }
 
+/**
+ * How many event streams (`GET /events` and a conversation's `GET /sessions/{id}/events`) one
+ * account may hold at once through this process, whatever sessions it has. The service caps a
+ * person's streams, but cannot tell this process's tabs apart, so a runaway page (or a script with
+ * a cookie) would otherwise open as many as the pool allows. One tab holds one; the margin is for
+ * a reconnect that overlaps the stream it replaces.
+ */
+export const MAX_EVENT_STREAMS_PER_SESSION = 6;
+
+/** The header that tells a refusal for the stream cap from one for the request limiter. */
+export const STREAM_CAP_HEADER = 'x-chemclaw-stream-cap';
+
+/** One warning per account per interval: a page in a retry loop must not fill the log. */
+const STREAM_CAP_WARN_EVERY_MS = 10_000;
+const lastStreamCapWarn = new Map<string, number>();
+
+function warnStreamCap(accountId: string, trace: RequestTrace): void {
+  const now = Date.now();
+  if (now - (lastStreamCapWarn.get(accountId) ?? 0) < STREAM_CAP_WARN_EVERY_MS) return;
+  if (lastStreamCapWarn.size > 1_000) lastStreamCapWarn.clear();
+  lastStreamCapWarn.set(accountId, now);
+  log.warn('refused event stream over the per-account cap', {
+    route: trace.route,
+    cap: MAX_EVENT_STREAMS_PER_SESSION,
+    correlation_id: trace.correlationId,
+  });
+}
+
+/**
+ * Count one more stream for an account, or say it is over the cap. The slot is given back exactly
+ * once when the response closes however it ends (finished, aborted, answered early with an error,
+ * ended with its session), so a refused or abandoned request cannot leak one.
+ */
+function holdEventStream(
+  held: Map<string, number>,
+  sessionId: string,
+  res: http.ServerResponse,
+): boolean {
+  const open = held.get(sessionId) ?? 0;
+  if (open >= MAX_EVENT_STREAMS_PER_SESSION) return false;
+  held.set(sessionId, open + 1);
+  res.once('close', () => {
+    const left = (held.get(sessionId) ?? 1) - 1;
+    if (left > 0) held.set(sessionId, left);
+    else held.delete(sessionId);
+  });
+  return true;
+}
+
 export function createRequestListener(): http.RequestListener {
   const assets = createAssetHandler();
+  const eventStreams = new Map<string, number>();
   // Sessions live in this object, so exactly one per process, and only when the mode needs it.
   const auth = cfg.authMode === 'bff' ? new AuthService() : null;
   if (auth) sessionsCountedBy(() => auth.sessions.live());
@@ -363,7 +466,7 @@ export function createRequestListener(): http.RequestListener {
       // would be a confusing bug the day it does.
       const query = rawUrl.slice(path.length);
       if (auth && !route.public) {
-        proxyAsSession(auth, req, res, route, query, trace);
+        proxyAsSession(auth, req, res, route, query, trace, eventStreams);
         return;
       }
       proxy(

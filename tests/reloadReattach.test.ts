@@ -13,6 +13,7 @@
  *   4. Stop on a followed turn is an ordinary, immediate stop.
  */
 
+import { anyLock, anyTurn } from './turnProbes.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resumeInterruptedTurn } from '../src/state/sendMessage.ts';
 import { useChatStore } from '../src/state/chatStore.ts';
@@ -36,13 +37,13 @@ const auth = {
 let restore: (() => void) | null = null;
 
 /** What `partialize` leaves behind for a turn a reload cut off, with the id its POST carried. */
-function interrupted(): { cid: string; mid: string } {
+function interrupted(session = SESSION, turn = OURS): { cid: string; mid: string } {
   const store = useChatStore.getState();
   const cid = store.createConversation();
-  store.setSessionId(cid, SESSION);
+  store.setSessionId(cid, session);
   store.appendUserMessage(cid, QUESTION);
   const mid = store.startAssistantMessage(cid);
-  store.setCorrelationId(cid, mid, OURS);
+  store.setCorrelationId(cid, mid, turn);
   useChatStore.setState((s) => ({
     conversations: {
       ...s.conversations,
@@ -136,15 +137,18 @@ beforeEach(() => {
     order: [],
     activeId: null,
     drafts: {},
-    composerLock: false,
-    banner: null,
+    turns: {},
+    budgetLocked: {},
+    accountLock: false,
+    heldSends: {},
+    banners: {},
+    accountBanner: null,
     jobFeed: [],
-    streaming: null,
   });
 });
 
 afterEach(() => {
-  useChatStore.getState().streaming?.abort.abort();
+  for (const turn of Object.values(useChatStore.getState().turns)) turn.abort.abort();
   restore?.();
   restore = null;
   vi.useRealTimers();
@@ -181,8 +185,8 @@ describe('a reload mid-turn', () => {
     expect(stub.calls.map((c) => c.url)).toEqual([
       expect.stringMatching(new RegExp(`/sessions/${SESSION}/turn/stream$`)),
     ]);
-    expect(useChatStore.getState().streaming).toBeNull();
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyTurn()).toBeNull();
+    expect(anyLock()).toBe(false);
   });
 
   it('holds the composer and the Stop control while the turn it follows is running', async () => {
@@ -199,18 +203,18 @@ describe('a reload mid-turn', () => {
       expect(stub.calls.some((c) => c.url.endsWith('/turn/stream'))).toBe(true),
     );
     expect(message(cid, mid).status).toBe('streaming');
-    expect(useChatStore.getState().streaming?.messageId).toBe(mid);
-    expect(useChatStore.getState().composerLock).toBe('turn_in_flight');
+    expect(anyTurn()?.messageId).toBe(mid);
+    expect(anyLock()).toBe('turn_in_flight');
 
-    useChatStore.getState().streaming?.stop();
+    anyTurn()?.stop();
     await vi.waitFor(() => expect(message(cid, mid).status).toBe('aborted'));
 
     // An ordinary Stop: immediate, so no unload reason.
     const stop = stub.calls.find((c) => c.url.includes('/turn/stop'));
     expect(stop?.url).toMatch(/\/turn\/stop$/);
     expect(message(cid, mid).interruptedByReload).toBe(false);
-    expect(useChatStore.getState().streaming).toBeNull();
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyTurn()).toBeNull();
+    expect(anyLock()).toBe(false);
   });
 
   it('a second reload while following sends the same deferred unload stop', async () => {
@@ -223,8 +227,8 @@ describe('a reload mid-turn', () => {
     restore = stub.restore;
 
     resumeInterruptedTurn(cid, auth);
-    await vi.waitFor(() => expect(useChatStore.getState().streaming?.messageId).toBe(mid));
-    useChatStore.getState().streaming?.abandon();
+    await vi.waitFor(() => expect(anyTurn()?.messageId).toBe(mid));
+    anyTurn()?.abandon();
     await vi.waitFor(() =>
       expect(stub.calls.some((c) => c.url.endsWith('/turn/stop?reason=unload'))).toBe(true),
     );
@@ -346,7 +350,7 @@ describe('a reload into a turn the service lost (Chemclaw3 D-2026-10-03 write-ah
     expect(message(cid, mid).error?.kind).toBe('turn_interrupted');
     expect(message(cid, mid).interruptedByReload).toBe(false);
     expect(stub.calls.some((call) => call.url.endsWith('/messages'))).toBe(false);
-    expect(useChatStore.getState().composerLock).toBe(false);
+    expect(anyLock()).toBe(false);
   });
 
   it('stops polling the moment the transcript marks the turn interrupted', async () => {
@@ -373,5 +377,68 @@ describe('a reload into a turn the service lost (Chemclaw3 D-2026-10-03 write-ah
 
     expect(message(cid, mid).error?.kind).toBe('turn_interrupted');
     expect(message(cid, mid).interruptedByReload).toBe(false);
+  });
+
+  it('reattaches every interrupted conversation to its own turn, not only one', async () => {
+    // Two turns were running when the page went away; each needs its own reattach inside the
+    // service's grace window, or its deferred stop takes effect.
+    const SECOND_SESSION = 's'.repeat(32);
+    const SECOND_TURN = 'd'.repeat(32);
+    const first = interrupted();
+    const second = interrupted(SECOND_SESSION, SECOND_TURN);
+    const stub = stubFetch((url, init) => {
+      if (url.includes(SESSION) && url.endsWith('/turn/stream')) {
+        return watchResponse(OURS, sseFrames([answerEvent({ text: 'first answer' })]), {
+          signal: init?.signal,
+        });
+      }
+      if (url.includes(SECOND_SESSION) && url.endsWith('/turn/stream')) {
+        return watchResponse(SECOND_TURN, sseFrames([answerEvent({ text: 'second answer' })]), {
+          signal: init?.signal,
+        });
+      }
+      return jsonError(500, 'nothing else should be asked');
+    });
+    restore = stub.restore;
+
+    resumeInterruptedTurn(first.cid, auth);
+    resumeInterruptedTurn(second.cid, auth);
+    // Both hold a slot while they follow, and each marks it as a watch (a stream slot upstream).
+    expect(Object.keys(useChatStore.getState().turns).sort()).toEqual(
+      [first.cid, second.cid].sort(),
+    );
+    expect(Object.values(useChatStore.getState().turns).every((turn) => turn.watching)).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(message(first.cid, first.mid).finalText).toBe('first answer');
+      expect(message(second.cid, second.mid).finalText).toBe('second answer');
+    });
+    expect(useChatStore.getState().turns).toEqual({});
+  });
+
+  it('polls instead of following when the caller has no stream to spare', async () => {
+    vi.useFakeTimers();
+    const { cid, mid } = interrupted();
+    const stub = stubFetch((url) =>
+      url.endsWith('/turn/stream')
+        ? jsonError(500, 'a watch must not be opened')
+        : json([
+            { index: 0, role: 'user', text: QUESTION, tool_calls: [], correlation_id: OURS },
+            {
+              index: 1,
+              role: 'assistant',
+              text: 'found in the transcript',
+              tool_calls: [],
+              correlation_id: OURS,
+            },
+          ]),
+    );
+    restore = stub.restore;
+
+    resumeInterruptedTurn(cid, auth, { follow: false });
+    await untilFake(() => message(cid, mid).status === 'done');
+
+    expect(message(cid, mid).finalText).toBe('found in the transcript');
+    expect(stub.calls.some((call) => call.url.endsWith('/turn/stream'))).toBe(false);
   });
 });

@@ -911,8 +911,12 @@ const RTC_PROBE_PORT = 47140;
 const SANDBOX_PROBE_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Sandbox probe</title>
 <style>body{font-family:sans-serif;margin:8px;color:#111;background:#fff}</style>
+<link rel="preconnect" href="http://127.0.0.1:47141/static">
+<LINK REL="stylesheet preconnect" HREF="http://127.0.0.1:47141/token-list">
+<link rel=dns-prefetch href=http://127.0.0.1:47141/dns>
 </head><body>
 <h1>Sandbox probe</h1>
+<iframe title="inner" srcdoc="&lt;link rel=preconnect href=http://127.0.0.1:47141/nested&gt;"></iframe>
 <p><label>Secret <input id="pw" value="USERTYPED42"></label></p>
 <ul>
 <li>script: <output id="ran">no script ran</output></li>

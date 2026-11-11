@@ -167,6 +167,8 @@ under `default-src 'none'; connect-src 'none'` and `frame-ancestors <APP_ORIGIN>
 still do, and offers **Disable scripts** (not persisted). `HTML_SCRIPTS_DEFAULT=off` is the kill
 switch: nothing runs until someone presses **Run scripts**.
 
+The shell strips resource-hint links (`preconnect` and the like, which WebKit honours despite the CSP) from the markup and guards the page's own script against adding them.
+
 What a running script can still do (accepted risk, `ISSUES.md` Issue 25): send data over WebRTC,
 including anything typed into the artefact, and write the clipboard after a click. CSP does not
 govern WebRTC in today's browsers; the shell sends `webrtc 'block'` for the ones that will, and a

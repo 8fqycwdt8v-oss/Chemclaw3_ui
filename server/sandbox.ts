@@ -18,6 +18,7 @@
  */
 
 import type http from 'node:http';
+import { HINT_GUARD, HINT_LIB } from './sandboxHints.ts';
 import { SANDBOX_FRAME_PATH, SANDBOX_MAX_HEIGHT, SANDBOX_MIN_HEIGHT } from '../shared/sandbox.ts';
 
 /** The shell's CSP, with the app origin as the only allowed framing ancestor. */
@@ -129,11 +130,12 @@ const REFUSAL_HEADERS: Readonly<Record<string, string>> = {
 
 /** The shell page itself, for one app origin. */
 export function renderSandboxShell(appOrigin: string): string {
-  const script = `(function () {
+  const script = `${HINT_LIB}
+(function () {
   var APP = ${scriptLiteral(appOrigin)};
   var MIN = ${SANDBOX_MIN_HEIGHT};
   var MAX = ${SANDBOX_MAX_HEIGHT};
-  var PRELUDE = ${scriptLiteral(RTC_PRELUDE)};
+  var PRELUDE = ${scriptLiteral(RTC_PRELUDE + HINT_GUARD)};
   var up = window.parent;
   var done = false;
   var timer = 0;
@@ -157,11 +159,12 @@ export function renderSandboxShell(appOrigin: string): string {
     if (!data || data.type !== 'html' || typeof data.html !== 'string') return;
     done = true;
     var scripts = data.scripts === true;
-    var html = data.html;
-    if (scripts) {
-      // After a doctype, never before it: a script ahead of the doctype would put the page in quirks mode.
-      var doctype = /^\\s*<!doctype[^>]*>/i.exec(html);
-      html = doctype ? doctype[0] + PRELUDE + html.slice(doctype[0].length) : PRELUDE + html;
+    // Hint links and the like are removed first (stripHints); the scripted page then starts
+    // with the WebRTC prelude and the hint guard. Never shown unfiltered.
+    var html = stripHints(data.html, scripts, scripts ? PRELUDE : '');
+    if (html === null) {
+      scripts = false;
+      html = '<p>This artefact could not be shown safely.</p>';
     }
     var frame = document.createElement('iframe');
     frame.setAttribute('sandbox', scripts ? 'allow-scripts' : '');

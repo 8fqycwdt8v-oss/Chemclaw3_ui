@@ -32,8 +32,10 @@ to `/work`, installs dependencies into the Docker volume `ffe2e-nm` (the host's 
   overlay gives focus back to on close.
 - **Tab and links.** Safari's Tab skips links unless "Press Tab to highlight each item" is on, so
   the skip-link spec is skipped on WebKit.
-- **Resource hints.** WebKit opens a TCP connection for `preconnect` and fetch-`preload` hints
-  whatever the CSP says; the sandbox spec skips WebKit and `ISSUES.md` (issue 25) records it.
+- **Resource hints.** WebKit opens a TCP connection for `<link rel=preconnect>` whatever the CSP
+  says. The sandbox shell removes hint links before the artefact is shown and guards the page's own
+  script (`server/sandboxHints.ts`); `e2e/sandbox.spec.ts` and `e2e/sandboxHints.spec.ts` run on
+  WebKit and Chromium.
 - **`document.cookie` in an opaque-origin frame.** WebKit returns an empty string where the
   others throw; both leave the app's cookie unreadable.
 - **Popups from a sandboxed frame.** Without `allow-popups`, `window.open` returns `null` in

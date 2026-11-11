@@ -32,12 +32,25 @@ const run = (scripts: boolean) => `(function (input) {
   return { out: out, again: again, left: out === null ? [] : ${FIND}(out, 0) };
 })`;
 
+test('the check itself sees a hint in the unfiltered corpus', async ({ page }) => {
+  const seen = await Promise.all(
+    Object.values(HOSTILE).map((html) => page.evaluate(`${FIND}(${JSON.stringify(html)}, 0)`)),
+  );
+  // Most inputs carry a live hint; the few that only hold one inside a comment, script or
+  // textarea are inert on purpose.
+  expect((seen as string[][]).filter((found) => found.length > 0).length).toBeGreaterThan(30);
+});
+
 for (const scripts of [false, true]) {
   test.describe(`stripHints, scripts ${scripts ? 'on' : 'off'}`, () => {
     for (const [name, html] of Object.entries(HOSTILE)) {
       test(`removes: ${name}`, async ({ page }) => {
         const r = await page.evaluate(`${run(scripts)}(${JSON.stringify(html)})`);
-        const { out, again, left } = r as { out: string | null; again: string | null; left: string[] };
+        const { out, again, left } = r as {
+          out: string | null;
+          again: string | null;
+          left: string[];
+        };
         expect(out, 'a refusal is allowed only for pages that cannot settle').not.toBeNull();
         expect(left).toEqual([]);
         expect(again).toBe(out);

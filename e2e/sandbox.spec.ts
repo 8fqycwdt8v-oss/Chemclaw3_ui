@@ -260,10 +260,6 @@ test('a running page cannot open a connection through resource hints', async ({
   browserName,
 }) => {
   test.skip(
-    browserName === 'webkit',
-    'WebKit opens the socket for preconnect and fetch-preload hints whatever the CSP says (ISSUES.md)',
-  );
-  test.skip(
     browserName === 'firefox',
     'headless Firefox opens no speculative connection even on a page without a policy, so the control below cannot hold',
   );
@@ -285,15 +281,63 @@ test('a running page cannot open a connection through resource hints', async ({
 
     const { content } = await openProbe(page, isMobile);
     await expect(content.locator('#ran')).toHaveText('script ran');
-    // What a page's own script can add: every hint that may open a socket before any fetch, so
-    // `connect-src 'none'` is not what is being leaned on for the ones that are not fetches.
+    // The probe page itself carries static hints (`SANDBOX_PROBE_HTML`): none survived the shell.
+    // 'iframe' also matches the probe's own nested frame, which holds one more in its `srcdoc`.
+    expect(
+      await frames(page).content.evaluate(
+        () =>
+          document.querySelectorAll('link[rel~="preconnect"], link[rel~="dns-prefetch"]').length,
+      ),
+    ).toBe(0);
+    // What a page's own script can add, by every route the guard covers: a hint that may open a
+    // socket before any fetch, so `connect-src 'none'` is not what is being leaned on.
     await frames(page).content.evaluate((port) => {
+      const url = (name: string) => `http://127.0.0.1:${port}/hint-${name}`;
       for (const rel of ['preconnect', 'dns-prefetch', 'prefetch', 'preload']) {
         const link = document.createElement('link');
         link.rel = rel;
-        link.href = `http://127.0.0.1:${port}/hint-${rel}`;
+        link.href = url(rel);
         if (rel === 'preload') link.as = 'fetch';
         document.head.appendChild(link);
+      }
+      const attr = document.createElement('link');
+      attr.setAttribute('rel', 'stylesheet PRECONNECT');
+      attr.setAttribute('href', url('attr'));
+      document.head.appendChild(attr);
+      const list = document.createElement('link');
+      list.relList.add('preconnect');
+      list.href = url('rellist');
+      document.head.appendChild(list);
+      document.head.insertAdjacentHTML(
+        'beforeend',
+        `<link rel="preconnect" href="${url('html')}">`,
+      );
+      const holder = document.createElement('div');
+      holder.innerHTML = `<link rel="preconnect" href="${url('inner')}">`;
+      document.head.appendChild(holder);
+      const frame = document.createElement('iframe');
+      frame.srcdoc = `<link rel="preconnect" href="${url('srcdoc')}">`;
+      document.body.appendChild(frame);
+      // A nested frame is a fresh realm: its own script gets the guard injected into its srcdoc.
+      const scripted = document.createElement('iframe');
+      scripted.srcdoc =
+        `<script>const l = document.createElement('link'); l.rel = 'preconnect'; ` +
+        `l.href = '${url('nested-script')}'; document.head.appendChild(l);</` +
+        'script>';
+      document.body.appendChild(scripted);
+      // A frame the script creates itself and writes into: WebKit opens nothing for it today, and
+      // this fails if that changes (nothing here guards that realm).
+      const blank = document.createElement('iframe');
+      document.body.appendChild(blank);
+      const doc = blank.contentDocument;
+      if (doc) {
+        doc.open();
+        doc.write(`<link rel="preconnect" href="${url('blank-write')}">`);
+        doc.close();
+        const link = doc.createElement('link');
+        link.rel = 'preconnect';
+        link.href = url('blank-create');
+        doc.head.appendChild(link);
       }
     }, HINT_PROBE_PORT);
     await page.waitForTimeout(2_500);

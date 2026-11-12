@@ -46,10 +46,12 @@ const CAMPAIGN_DESCRIPTION =
   'takes.';
 
 /**
- * Backoff for re-reading a run just asked to cancel (~30 s in all): the first read often lands
+ * Backoff for re-reading a run just asked to cancel (~2 min in all): the first read often lands
  * before Temporal records the cancellation. Bounded; after it, "Try again". Exported for the test.
  */
-export const CANCEL_REREAD_DELAYS_MS: readonly number[] = [500, 1000, 2000, 4000, 8000, 8000, 8000];
+export const CANCEL_REREAD_DELAYS_MS: readonly number[] = [
+  500, 1000, 2000, 4000, 8000, 8000, 8000, 15000, 15000, 15000, 15000, 15000, 15000,
+];
 
 /** A wait that unmounting cuts short: the cleanup wakes every pending wait at once. */
 const sleep = (ms: number, wakers: Set<() => void>): Promise<void> =>

@@ -66,11 +66,12 @@ the per-conversation streams. What is not built:
   generator gives a header no reader, so they are read by name (`src/state/userStream.ts`,
   `src/api/errors.ts`) and `tests/pinnedContract.test.ts` holds the names against the document.
 
-### Issue 28: ESLint 10 waits on eslint-plugin-jsx-a11y
+### Issue 28: ESLint 10 runs on a peer override for eslint-plugin-jsx-a11y
 
-`@eslint/js` 10 requires `eslint` 10, and `eslint-plugin-jsx-a11y` (6.10.2, its latest) admits
-`eslint` up to 9, so `npm ci` fails with ERESOLVE. `typescript-eslint` and
-`eslint-plugin-react-hooks` already admit 10. Move `eslint` and `@eslint/js` together once it does.
+`eslint-plugin-jsx-a11y` (6.10.2, its latest) declares `eslint` up to 9, so `npm ci` fails with
+ERESOLVE on ESLint 10. `package.json` `overrides` points the plugin's `eslint` peer at ours. All its
+rules still load and fire under 10 (checked with an `<img>` without `alt`, and by a clean `npm run
+lint`). Drop the override once the plugin declares 10.
 
 ### Issue 29: RDKit 2026.9 breaks its own drawing after a long chain
 

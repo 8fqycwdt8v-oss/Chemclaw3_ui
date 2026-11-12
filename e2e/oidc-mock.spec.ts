@@ -163,6 +163,7 @@ async function signInFrom(browser: Browser, person: Person, path: string): Promi
     throw new Error(
       `never signed in: ${trace.navigations.length} navigations, ${trace.callbacks} callbacks; ` +
         `last: ${tail}\n${String(error)}`,
+      { cause: error },
     );
   }
   return trace;

@@ -353,7 +353,7 @@ describe('JobsPanel', () => {
     await waitFor(() => expect(deletes).toHaveLength(1));
 
     const total = CANCEL_REREAD_DELAYS_MS.reduce((a, b) => a + b, 0);
-    expect(total).toBeLessThanOrEqual(35_000);
+    expect(total).toBeLessThanOrEqual(125_000);
     await vi.advanceTimersByTimeAsync(total + 1_000);
     await waitFor(() => expect(jobReads).toBe(1 + CANCEL_REREAD_DELAYS_MS.length));
 

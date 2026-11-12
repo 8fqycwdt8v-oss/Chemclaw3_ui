@@ -22,7 +22,9 @@
  * deliberately handles `unknown` at a process boundary — this file's own rule is that a lint rule
  * earns its place by catching a bug this codebase can produce.
  *
- * Pinned to ESLint 9 because eslint-plugin-jsx-a11y does not declare support for 10 yet.
+ * Runs on ESLint 10 although eslint-plugin-jsx-a11y (6.10.2, its latest) declares support only up
+ * to 9: `package.json` `overrides` points that plugin's `eslint` peer at ours. The plugin's rules
+ * were checked to still load and fire under 10; drop the override once it declares 10.
  */
 
 import js from '@eslint/js';

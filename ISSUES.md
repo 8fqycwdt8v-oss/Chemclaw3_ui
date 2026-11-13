@@ -75,13 +75,13 @@ lint`). Drop the override once the plugin declares 10.
 
 ### Issue 29: RDKit 2026.9 breaks its own drawing after a long chain
 
-`@rdkit/rdkit` 2026.9.1 canonicalises a chain of ~590 carbons (inside `MAX_PARSED_SMILES_CHARS`)
-where 2025.3.4 throws a `RangeError` (`too-complex`), and afterwards every depiction in that runtime
-fails (`table index is out of bounds`, or a `WebAssembly.Exception`) while `get_mol` still parses,
-so `stillAlive` does not poison it and each structure on the page draws as nothing. Held at
-2025.3.4 until upstream fixes it, or the engine's liveness probe draws as well as parses and the cap
-is re-measured on the new build. The bump also needs `Mol` / `MainModule` for `JSMol` /
-`RDKitModule`, and the binary from the exported subpath `@rdkit/rdkit/RDKit_minimal.wasm`.
+`@rdkit/rdkit` 2026.9.2 draws a chain of 585 carbons and, from 586, throws from that depiction and
+every later one (`table index is out of bounds`, or a `WebAssembly.Exception`) while `get_mol` still
+parses; branched and ring-rich strings drew up to 700 characters. Mitigated here, not fixed
+upstream: `MAX_PARSED_SMILES_CHARS` (500) keeps every SMILES under the cliff, and the liveness
+probe draws as well as parses, so a runtime that did break reports the toolkit unavailable instead
+of drawing nothing. Open: structures of 501 to 600 characters that drew in 2025.3.4 no longer draw.
+Lift the cap when upstream fixes the depiction; the cap has to be re-measured on every RDKit bump.
 
 ### Issue 20: TypeScript 7 waits on typescript-eslint
 

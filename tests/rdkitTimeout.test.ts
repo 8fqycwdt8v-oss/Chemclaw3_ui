@@ -46,7 +46,7 @@ vi.mock('@rdkit/rdkit', () => ({
 async function loadUnderFakeClock(): Promise<typeof import('../src/chem/rdkit.ts')> {
   const rdkit = await import('../src/chem/rdkit.ts');
   await import('@rdkit/rdkit');
-  await import('@rdkit/rdkit/dist/RDKit_minimal.wasm?url');
+  await import('@rdkit/rdkit/RDKit_minimal.wasm?url');
   vi.useFakeTimers();
   return rdkit;
 }

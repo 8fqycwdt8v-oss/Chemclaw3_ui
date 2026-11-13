@@ -36,6 +36,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const wasm = vi.hoisted(() => ({
   dead: false,
+  /** The runtime still parses but every depiction throws, as RDKit 2026.9 does after a long chain. */
+  drawDead: false,
   parses: 0,
   /** A SMILES whose *canonicalisation* overflows the JS stack, the runtime staying alive. */
   overflows: null as string | null,
@@ -56,7 +58,10 @@ vi.mock('@rdkit/rdkit', () => {
     },
     normalize_depiction: () => {},
     straighten_depiction: () => {},
-    get_svg_with_highlights: () => '<svg />',
+    get_svg_with_highlights: () => {
+      if (wasm.drawDead) throw new RangeError('table index is out of bounds');
+      return '<svg />';
+    },
     delete: () => {
       if (wasm.freeThrows) throw new Error('cannot free on a dead runtime');
     },
@@ -79,6 +84,7 @@ vi.mock('@rdkit/rdkit', () => {
 
 beforeEach(() => {
   wasm.dead = false;
+  wasm.drawDead = false;
   wasm.parses = 0;
   wasm.overflows = null;
   wasm.freeThrows = false;
@@ -147,6 +153,20 @@ describe('a trap that happens anyway', () => {
     // The claim that matters. Before this, the surfaces asked `rdkitAvailable()` first, were told
     // `true`, and therefore said "not a molecule" about ethanol.
     expect(await rdkitAvailable()).toBe(false);
+  });
+
+  it('sees a runtime that still parses but can no longer draw', async () => {
+    // RDKit 2026.9 draws a ~586-carbon chain once and then throws from every depiction while
+    // `get_mol` keeps parsing, so a probe that only parsed called it alive and each structure on
+    // the page drew as nothing.
+    const { moleculeSvg, canonicalSmiles, rdkitAvailable } = await import('../src/chem/rdkit.ts');
+
+    expect(await moleculeSvg('CCO', { width: 320, height: 220 })).toContain('<svg');
+    wasm.drawDead = true;
+    // A different string: drawings are cached per structure and size.
+    expect(await moleculeSvg('CCCO', { width: 320, height: 220 })).toBeNull();
+    expect(await rdkitAvailable()).toBe(false);
+    expect(await canonicalSmiles('CCO')).toBeNull();
   });
 
   it('does not condemn the module for an ordinary parse failure', async () => {

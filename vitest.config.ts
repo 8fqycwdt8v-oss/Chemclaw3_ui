@@ -20,7 +20,7 @@ export default defineConfig({
       // would make a real break in the drawing code indistinguishable from "no RDKit here".
       // The stub is behavioural (see its docstring) so the drawing path is genuinely exercised.
       {
-        find: /^@rdkit\/rdkit\/dist\/RDKit_minimal\.wasm\?url$/,
+        find: /^@rdkit\/rdkit\/RDKit_minimal\.wasm\?url$/,
         replacement: stub('./tests/stubs/wasmUrl.ts'),
       },
       { find: /^@rdkit\/rdkit$/, replacement: stub('./tests/stubs/rdkit.ts') },

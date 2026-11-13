@@ -3,7 +3,7 @@
  *
  * **The defect, measured rather than reported** (`ISSUES.md` Issue 11, and
  * `scripts/measure-rdkit-rangeerror.mjs` is what produced the numbers). `MAX_PARSED_SMILES_CHARS`
- * is 600 and its whole job is to keep every refusal above it honest — so a 580-character chain is
+ * is 500 and its whole job is to keep every refusal above it honest — so a 480-character chain is
  * *inside* the cap by design. Driven in real Chromium through this app's own seam, on a fresh page
  * per length: at 200 to 570 characters `canonicalSmiles` answered, and at 580, 590 and 600 it
  * answered `null` — while the engine called directly on the same page, on the same thread, from a
@@ -40,6 +40,7 @@ import {
   moleculesFromMolfile,
   readCanonicalSmiles,
   readCanonicalSmilesFromMolblock,
+  tooLongToParse,
 } from '../src/chem/rdkit.ts';
 import { readStructure } from '../src/chem/structure.ts';
 import { entitiesOf, useEntityStore } from '../src/chem/entities.ts';
@@ -139,9 +140,8 @@ describe('the structure panel', () => {
 });
 
 describe('the number this file is about', () => {
-  it('is the length the measurement produced', () => {
-    // `scripts/measure-rdkit-rangeerror.mjs` answered up to 570 and refused at 580.
-    expect(LONG.length).toBe(580);
+  it('is inside the parser cap, so the refusal is a claim about the chemistry', () => {
+    expect(tooLongToParse(LONG)).toBe(false);
   });
 });
 
@@ -245,7 +245,7 @@ describe('the composer', () => {
  * 580-carbon V2000 chain as the measured subject, so each of those is driven here.
  */
 describe('a molblock that is a molecule and has no name here', () => {
-  const LONG_BLOCK = molblock(Array<string>(580).fill('C'));
+  const LONG_BLOCK = molblock(Array<string>(480).fill('C'));
   const ETHANOL = molblock(['C', 'C', 'O']);
   /** The counts line promises three atoms and two are present. */
   const TRUNCATED = ETHANOL.split('\n').slice(0, -2).join('\n');

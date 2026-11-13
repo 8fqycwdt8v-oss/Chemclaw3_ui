@@ -9,20 +9,23 @@
  * one, and each helper frees its handles in a `finally`.
  */
 
-import type { JSMol, RDKitLoader, RDKitModule } from '@rdkit/rdkit';
+import type { Mol as JSMol, MainModule as RDKitModule } from '@rdkit/rdkit';
 import { withLoadTimeout } from './toolkitLoad.ts';
 
 /**
- * The longest SMILES handed to `get_mol`. Around 1,100 characters RDKit's WASM traps (`memory
- * access out of bounds`), which kills the runtime for the rest of the page, and inline SMILES in
- * answers are parsed on mount. 600 is well below the trap and above any structure drawn here (a
- * 60-mer peptide is 421).
+ * The longest SMILES handed to `get_mol`. RDKit's WASM corrupts its own runtime when it draws a long
+ * enough unbranched chain, for the rest of the page, and inline SMILES in answers are parsed on
+ * mount. In 2026.9.2 a chain of 585 carbons draws and 586 does not; after that every depiction
+ * throws (`table index is out of bounds`, or a `WebAssembly.Exception`) while `get_mol` still
+ * parses. Branched and ring-rich strings drew up to 700 characters; it is the depth of the
+ * backbone that counts, not the length. 500 is under that cliff and above any structure drawn here
+ * (a 60-mer peptide is 421). `stillAlive` is the second line: it draws as well as parses.
  *
  * A refusal above this cap is not a chemical verdict: surfaces consult `tooLongToParse` before
  * saying "not a molecule". Inside the cap, a long chain can still exhaust the JS stack in canonical
  * ranking; that is reported as `too-complex` (see `Refused`).
  */
-export const MAX_PARSED_SMILES_CHARS = 600;
+export const MAX_PARSED_SMILES_CHARS = 500;
 
 /**
  * Whether this string exceeds `MAX_PARSED_SMILES_CHARS`. A negative about such a string is this
@@ -59,12 +62,16 @@ function loadRDKit(): Promise<RDKitModule | null> {
       return await withLoadTimeout(
         (async () => {
           const [loader, { default: wasmUrl }] = await Promise.all([
-            // The package's typings do not match its CommonJS default export, so the runtime shape
-            // is asserted.
-            import('@rdkit/rdkit') as unknown as Promise<{ default: RDKitLoader }>,
+            // The package's typings declare an ES default export, but the file is a CommonJS/UMD
+            // bundle whose `module.exports.default` is the factory, so the runtime shape is
+            // asserted (2026.x names the module type `MainModule` and the molecule handle `Mol`;
+            // they are aliased above to the names this file has always used).
+            import('@rdkit/rdkit') as unknown as Promise<{
+              default: (options?: { locateFile?: () => string }) => Promise<RDKitModule>;
+            }>,
             // `?url` keeps the 6.9 MB binary out of the JS bundle and hands us the hashed asset
             // path Vite emitted for it, which is what `locateFile` has to answer with.
-            import('@rdkit/rdkit/dist/RDKit_minimal.wasm?url'),
+            import('@rdkit/rdkit/RDKit_minimal.wasm?url'),
           ]);
           return await loader.default({ locateFile: () => wasmUrl });
         })(),
@@ -94,8 +101,7 @@ export async function rdkitAvailable(): Promise<boolean> {
 /**
  * Why a call produced nothing. `unreadable`: RDKit read it and it is not a molecule. `too-complex`:
  * this thread ran out of stack in RDKit's recursive canonical ranking — it is a molecule, and a
- * call from a shallower stack may succeed (`scripts/measure-rdkit-rangeerror.mjs`, e.g. a chain of
- * 580 characters).
+ * call from a shallower stack may succeed (`scripts/measure-rdkit-rangeerror.mjs`).
  */
 export type Refused = 'unreadable' | 'too-complex';
 
@@ -160,14 +166,18 @@ const OFF_MAIN_THREAD =
   typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope !== 'undefined';
 
 /**
- * Whether the module can still read a molecule: parses `CCO`; a throw or invalid ethanol means the
- * heap is gone.
+ * Whether the module can still read and draw a molecule: parses `CCO` and runs the depiction path
+ * `drawSvg` uses. A runtime damaged by a long chain keeps parsing but throws from every depiction,
+ * so a parse-only probe calls it alive; a throw or an empty drawing here means it is gone.
  */
 function stillAlive(rdkit: RDKitModule): boolean {
   let probe: JSMol | null = null;
   try {
     probe = rdkit.get_mol('CCO');
-    return probe !== null && probe.is_valid();
+    if (probe === null || !probe.is_valid()) return false;
+    probe.normalize_depiction(1);
+    probe.straighten_depiction();
+    return Boolean(probe.get_svg_with_highlights('{}'));
   } catch {
     return false;
   } finally {

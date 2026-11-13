@@ -81,12 +81,12 @@ const MOLBLOCK_FORMULAE: Record<string, string> = {
   C6: 'c1ccccc1',
   O1: 'O',
   Br1C7O1: 'COc1ccc(Br)cc1',
-  // The measured subject below, as a molblock: a 580-carbon chain. Real RDKit reads a molblock
+  // The overflow subject below, as a molblock: a 480-carbon chain. Real RDKit reads a molblock
   // through the same `get_mol` and ranks it through the same recursion — `withSmilesMol`'s
   // docstring records a 999-atom V2000 chain raising exactly this `RangeError` — so the handle
   // this makes throws from `get_smiles` like the SMILES does, and the molblock surfaces can be
   // driven with a record that is a molecule and has no name on this thread.
-  C580: 'C'.repeat(580),
+  C480: 'C'.repeat(480),
 };
 
 /**
@@ -141,16 +141,13 @@ function molblockSmiles(input: string): string | null {
  * `get_smiles` throws, which is where the real recursion lives — the depiction path is measured
  * not to hit it.
  *
- * **580 because that is the measured subject, and this was 500.** The sweep behind Issue 11
- * (`scripts/measure-rdkit-rangeerror.mjs`, lengths 200…600, a fresh page each) answered at every
- * length up to 570 and refused at 580, 590 and 600 — so at 500 this stub modelled a page
- * overflowing where the measurement says it does not, while `rdkit.engine.ts`'s `Refused`
- * docstring, the engine's `withMol` comment and `tests/rdkitTooComplex.test.tsx`'s own header all
- * cite 580. Four statements of one number with nothing reconciling them, and the odd one out was
- * the only one a test could see. Still inside `MAX_PARSED_SMILES_CHARS`, which is what makes the
- * refusal a claim rather than this module's own cap, and still past the worker's smaller stack.
+ * **480: inside `MAX_PARSED_SMILES_CHARS`, which is what makes the refusal a claim rather than this
+ * module's own cap.** RDKit 2026.9.2 ranks a 500-carbon chain on the default stack and in Chromium
+ * at every stack the page itself can run on; it still raises the `RangeError` under a small enough
+ * `--stack-size` (Node: 450 and up at 150), and a worker's stack is smaller than the page's. So the
+ * refusal stays reachable and is driven here with a stub, not with a real browser.
  */
-export const CANONICALISATION_OVERFLOWS = 'C'.repeat(580);
+export const CANONICALISATION_OVERFLOWS = 'C'.repeat(480);
 
 interface StubMol {
   is_valid(): boolean;

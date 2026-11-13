@@ -40,6 +40,13 @@ provider shape.
 - **Enforced.** No browser chunk carries an OIDC client (`npm run check:bundle`).
 - It replaces `@azure/msal-browser`, which is gone: the browser holds no token.
 
+### TypeScript 7 for `tsc`, the 6.0 API for tools
+
+`npx tsc` (typecheck) is TypeScript 7, installed as `@typescript/native`. TypeScript 7 ships no JS
+compiler API, so `typescript` is aliased to Microsoft's `@typescript/typescript6` (the 6.0 API) for
+the tools that import it: typescript-eslint and `openapi-typescript` (whose `^5.x` peer is overridden
+in `package.json`). Drop the alias when both support the TypeScript 7.1 API.
+
 ### `openapi-typescript` for the wire types
 
 Dev only: `npm run generate:api` turns the pinned contract (`docs/api-contract.md`) into

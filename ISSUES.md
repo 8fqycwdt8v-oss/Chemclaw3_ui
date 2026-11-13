@@ -83,13 +83,6 @@ so `stillAlive` does not poison it and each structure on the page draws as nothi
 is re-measured on the new build. The bump also needs `Mol` / `MainModule` for `JSMol` /
 `RDKitModule`, and the binary from the exported subpath `@rdkit/rdkit/RDKit_minimal.wasm`.
 
-### Issue 20: TypeScript 7 waits on typescript-eslint
-
-The repo is on TypeScript 6.0. TypeScript 7 is the native compiler and ships no classic JS compiler
-API (`require('typescript')` has only an `unstable` surface), which typescript-eslint
-(`typescript <6.1.0`) and openapi-typescript (peer `^5.x`, overridden to the installed version in
-`package.json`) load. Move to 7 when typescript-eslint supports it, or replace the linter.
-
 ### Issue 22: shared sessions — what still needs the service
 
 Queued turns, withdraw, the `turn_started` hand-over, `stream_lagged` reattach and live following

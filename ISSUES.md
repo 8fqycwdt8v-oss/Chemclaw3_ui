@@ -83,11 +83,6 @@ probe draws as well as parses, so a runtime that did break reports the toolkit u
 of drawing nothing. Open: structures of 501 to 600 characters that drew in 2025.3.4 no longer draw.
 Lift the cap when upstream fixes the depiction; the cap has to be re-measured on every RDKit bump.
 
-### Issue 20: TypeScript 7 waits on typescript-eslint
-
-`npm ci` fails with ERESOLVE until typescript-eslint's peer range admits TypeScript 7. The
-migration is its own PR, not a lockfile bump.
-
 ### Issue 22: shared sessions — what still needs the service
 
 Queued turns, withdraw, the `turn_started` hand-over, `stream_lagged` reattach and live following

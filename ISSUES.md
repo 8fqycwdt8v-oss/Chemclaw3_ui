@@ -85,8 +85,10 @@ is re-measured on the new build. The bump also needs `Mol` / `MainModule` for `J
 
 ### Issue 20: TypeScript 7 waits on typescript-eslint
 
-`npm ci` fails with ERESOLVE until typescript-eslint's peer range admits TypeScript 7. The
-migration is its own PR, not a lockfile bump.
+The repo is on TypeScript 6.0. TypeScript 7 is the native compiler and ships no classic JS compiler
+API (`require('typescript')` has only an `unstable` surface), which typescript-eslint
+(`typescript <6.1.0`) and openapi-typescript (peer `^5.x`, overridden to the installed version in
+`package.json`) load. Move to 7 when typescript-eslint supports it, or replace the linter.
 
 ### Issue 22: shared sessions — what still needs the service
 

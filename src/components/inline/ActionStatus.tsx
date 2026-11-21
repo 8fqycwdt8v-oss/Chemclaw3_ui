@@ -13,6 +13,9 @@ export function UndoLine({ action }: { action: QueuedAction }): React.JSX.Elemen
   const left = useSecondsLeft(action.deadline);
   const row = useRef<HTMLDivElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
+  // Safari does not focus a button when it is clicked, so after a click on Undo the focus is on the
+  // page, not in this line: a click is remembered instead of read back from `activeElement`.
+  const undone = useRef(false);
   // The choice that started the window has just been replaced by this line, so focus would be on
   // the page; it goes to Undo, where Enter or Escape takes the choice back.
   useLayoutEffect(() => {
@@ -26,7 +29,7 @@ export function UndoLine({ action }: { action: QueuedAction }): React.JSX.Elemen
     const el = row.current;
     const card = el?.closest<HTMLElement>('[data-inline-card]') ?? null;
     return () => {
-      if (!el?.contains(document.activeElement)) return;
+      if (!undone.current && !el?.contains(document.activeElement)) return;
       requestAnimationFrame(() => {
         const first = card?.querySelector<HTMLElement>('[data-inline-first]:not(:disabled)');
         (first ?? card)?.focus();
@@ -43,7 +46,10 @@ export function UndoLine({ action }: { action: QueuedAction }): React.JSX.Elemen
         variant="outline"
         size="sm"
         aria-label={`Undo: ${action.chose} in ${action.title} is not sent yet`}
-        onClick={() => cancelAction(action.key)}
+        onClick={() => {
+          undone.current = true;
+          cancelAction(action.key);
+        }}
       >
         Undo
       </Button>

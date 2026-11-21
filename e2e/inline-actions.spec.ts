@@ -241,8 +241,13 @@ test('a question is answered from the list after the undo window', async ({ page
 test('keyboard only: Tab reaches the choice, Escape takes it back, nothing is sent', async ({
   page,
   isMobile,
+  browserName,
 }) => {
   test.skip(isMobile, 'a physical keyboard flow');
+  test.skip(
+    browserName === 'webkit',
+    "Safari's Tab skips buttons unless Full Keyboard Access is on",
+  );
   const world = await arrange(page);
   await page.goto('/overview');
   const expander = page.getByRole('button', { name: 'Review and decide' });
@@ -313,6 +318,57 @@ test('a page that goes away sends nothing: unsent means undone', async ({ page }
   await page.reload();
   await page.waitForTimeout(7_000);
   expect(world.decisions).toHaveLength(0);
+});
+
+test('with a finger: open the list, switch conversation, approve, undo, approve, without a mis-tap', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'a touch screen');
+  const world = await arrange(page, { elsewhere: true });
+  await page.goto('/c/c-other');
+  // The list is a drawer; a tap opens it and a tap on a row switches conversation.
+  await page.getByRole('button', { name: 'Conversations', exact: true }).tap();
+  await page.getByRole('button', { name: /^Base screen plan/ }).tap();
+  await expect(page).toHaveURL(/\/c\/c-plan$/);
+
+  await page.goto('/overview');
+  await page.getByRole('button', { name: 'Review and decide' }).tap();
+  const approve = page.getByRole('button', { name: 'Approve plan' });
+  const decline = page.getByRole('button', { name: 'Decline' });
+  await expect(approve).toBeEnabled(WAIT);
+  // A finger is about 44 px: each control's hit area (the box, or the room its pseudo-element
+  // adds, as `e2e/target-size.spec.ts` reads it) is at least that, and no two choices share one.
+  const hit = async (c: import('@playwright/test').Locator) =>
+    c.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      const after = getComputedStyle(el, '::after');
+      const grown = after.content !== 'none' && after.position === 'absolute';
+      const w = Math.max(b.width, grown ? parseFloat(after.width) : 0);
+      const h = Math.max(b.height, grown ? parseFloat(after.height) : 0);
+      const cx = b.x + b.width / 2;
+      const cy = b.y + b.height / 2;
+      return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2, w, h };
+    });
+  const a = await hit(approve);
+  const d = await hit(decline);
+  expect(Math.min(a.w, a.h, d.w, d.h)).toBeGreaterThanOrEqual(44);
+  expect(a.right <= d.left || d.right <= a.left || a.bottom <= d.top || d.bottom <= a.top).toBe(
+    true,
+  );
+
+  await approve.tap();
+  await expect(page.getByText(/sending in \d s/)).toBeVisible();
+  const undo = page.getByRole('button', { name: /^Undo/ });
+  expect((await hit(undo)).h).toBeGreaterThanOrEqual(44);
+  await undo.tap();
+  await expect(approve).toBeVisible();
+  await page.waitForTimeout(1_500);
+  expect(world.decisions).toHaveLength(0);
+
+  await approve.tap();
+  await expect.poll(() => world.decisions.length, WAIT).toBe(1);
+  expect(world.decisions[0]?.body).toEqual({ approved: true, plan_hash: world.plan.hash });
 });
 
 for (const theme of ['light', 'dark'] as const) {
